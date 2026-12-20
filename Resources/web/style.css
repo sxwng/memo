@@ -68,6 +68,21 @@ body { font: var(--font-size)/1.6 -apple-system, BlinkMacSystemFont, "Helvetica 
 .md-box.on::after { content: ""; position: absolute; left: 0.27em; top: 0.06em; width: 0.26em; height: 0.52em; border: solid var(--accent-text); border-width: 0 2px 2px 0; transform: rotate(42deg); }
 .md-done { color: var(--muted); }
 .cm-line.md-source, .md-math-source { font-family: var(--mono); font-size: 0.88em; }
+.md-math-source { background: var(--code-bg); border-radius: 4px; padding: 1px 2px; }
+.cm-line.md-math-lines { background: var(--code-bg); padding: 0 10px; }
+.md-math-bad, .md-math-bad * { color: var(--error) !important; }
+.md-math-bad { background: var(--error-bg); border-radius: 3px; }
+.md-math-problem { color: var(--error); font-size: 0.85em; }
+
+/* Collapsing headings */
+.cm-line:is(.md-h1, .md-h2, .md-h3, .md-h4, .md-h5, .md-h6) { position: relative; }
+.md-arrow { position: absolute; left: -24px; bottom: 0; width: 20px; height: 1.3em; display: flex; align-items: center; justify-content: center; cursor: pointer; opacity: 0; transition: opacity 0.12s; }
+.md-arrow::before { content: ""; width: 7px; height: 7px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); }
+.md-arrow.closed::before { transform: translateX(-1px) rotate(-45deg); }
+.cm-line:hover > .md-arrow, .md-arrow.closed { opacity: 1; }
+.md-arrow:hover::before { border-color: var(--accent); }
+.md-folded { display: inline-block; margin-left: 8px; padding: 0 7px; font-size: 13px; line-height: 1.3; font-weight: 600; color: var(--muted); background: var(--hover); border-radius: 6px; cursor: pointer; vertical-align: middle; }
+.md-folded:hover { color: var(--accent); }
 
 /* Math, images */
 .md-math { cursor: pointer; }
@@ -125,21 +140,21 @@ body { font: var(--font-size)/1.6 -apple-system, BlinkMacSystemFont, "Helvetica 
 .memo-output:hover .memo-output-foot button, .memo-output-foot button:focus-visible { opacity: 1; }
 .memo-output-ask input { width: 100%; font: inherit; font-family: var(--mono); color: var(--fg); background: var(--code-bg); border: 1px solid var(--accent); border-radius: 6px; padding: 5px 9px; margin: 4px 0; outline: none; }
 
-/* Code colors */
-.tok-keyword, .tok-modifier, .tok-operatorKeyword { color: #8a3fc0; }
-.tok-string, .tok-string2, .tok-regexp { color: #2c7a3f; }
-.tok-number, .tok-bool, .tok-atom { color: #b3540e; }
-.tok-comment { color: #8b8b94; font-style: italic; }
-.tok-typeName, .tok-className, .tok-namespace { color: #1d6fa5; }
-.cm-code .tok-variableName.tok-definition, .tok-function, .tok-propertyName, .tok-labelName { color: #2456b8; }
-.tok-meta { color: #7a6a1a; }
-[data-theme="dark"] :is(.tok-keyword, .tok-modifier, .tok-operatorKeyword) { color: #c79bf2; }
-[data-theme="dark"] :is(.tok-string, .tok-string2, .tok-regexp) { color: #9bd19f; }
-[data-theme="dark"] :is(.tok-number, .tok-bool, .tok-atom) { color: #efb07f; }
-[data-theme="dark"] .tok-comment { color: #7f7f88; }
-[data-theme="dark"] :is(.tok-typeName, .tok-className, .tok-namespace) { color: #86c6ea; }
-[data-theme="dark"] :is(.tok-function, .tok-propertyName, .tok-labelName) { color: #93b4f5; }
-[data-theme="dark"] .tok-meta { color: #d3c37d; }
+/* Code colors. Only in code: the same names are given to parts of ordinary text, such as a \ before a symbol. */
+:is(.cm-code, .md-fence) :is(.tok-keyword, .tok-modifier, .tok-operatorKeyword) { color: #8a3fc0; }
+:is(.cm-code, .md-fence) :is(.tok-string, .tok-string2, .tok-regexp) { color: #2c7a3f; }
+:is(.cm-code, .md-fence) :is(.tok-number, .tok-bool, .tok-atom) { color: #b3540e; }
+:is(.cm-code, .md-fence) :is(.tok-comment) { color: #8b8b94; font-style: italic; }
+:is(.cm-code, .md-fence) :is(.tok-typeName, .tok-className, .tok-namespace) { color: #1d6fa5; }
+:is(.cm-code, .md-fence) :is(.tok-variableName.tok-definition, .tok-function, .tok-propertyName, .tok-labelName) { color: #2456b8; }
+:is(.cm-code, .md-fence) :is(.tok-meta) { color: #7a6a1a; }
+[data-theme="dark"] :is(.cm-code, .md-fence) :is(.tok-keyword, .tok-modifier, .tok-operatorKeyword) { color: #c79bf2; }
+[data-theme="dark"] :is(.cm-code, .md-fence) :is(.tok-string, .tok-string2, .tok-regexp) { color: #9bd19f; }
+[data-theme="dark"] :is(.cm-code, .md-fence) :is(.tok-number, .tok-bool, .tok-atom) { color: #efb07f; }
+[data-theme="dark"] :is(.cm-code, .md-fence) .tok-comment { color: #7f7f88; }
+[data-theme="dark"] :is(.cm-code, .md-fence) :is(.tok-typeName, .tok-className, .tok-namespace) { color: #86c6ea; }
+[data-theme="dark"] :is(.cm-code, .md-fence) :is(.tok-function, .tok-propertyName, .tok-labelName) { color: #93b4f5; }
+[data-theme="dark"] :is(.cm-code, .md-fence) .tok-meta { color: #d3c37d; }
 
 /* Find in note, and the link menu */
 .cm-editor .cm-panels { background: var(--code-bg); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; position: sticky; top: 8px; z-index: 20; margin-bottom: 10px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.12); }

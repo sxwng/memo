@@ -4,7 +4,8 @@ import { EditorView, Decoration, ViewPlugin, WidgetType } from "@codemirror/view
 import { syntaxTree, ensureSyntaxTree } from "@codemirror/language";
 import { parseLine, parseTable, formatTable, readFence, runnable, RUNNABLE } from "./syntax.js";
 import { resolveLink } from "./links.js";
-import { renderMath } from "./math.js";
+import { renderMath, mathProblem, unfinishedMath } from "./math.js";
+import { folds, sectionOf, ArrowWidget } from "./folds.js";
 import { renderInline, readImage, imageURL } from "./render.js";
 import { cells, drawOutput } from "./output.js";
 import { context, redraw } from "./context.js";
@@ -67,12 +68,13 @@ export const cellPlaces = StateField.define({
 // MARK: widgets
 
 class MathWidget extends WidgetType {
-  constructor(tex, display) { super(); this.tex = tex; this.display = display; }
-  eq(o) { return o.tex == this.tex && o.display == this.display; }
+  constructor(tex, display, editing = false) { super(); this.tex = tex; this.display = display; this.editing = editing; }
+  eq(o) { return o.tex == this.tex && o.display == this.display && o.editing == this.editing; }
   toDOM(view) {
     const dom = document.createElement(this.display ? "div" : "span");
     dom.className = this.display ? "md-math-block" : "md-math";
-    dom.innerHTML = renderMath(this.tex, this.display) || "";
+    const problem = this.editing && mathProblem(this.tex, this.display);
+    if (problem) { dom.classList.add("md-math-problem"); dom.textContent = problem.message; } else dom.innerHTML = renderMath(this.tex, this.display) || "";
     dom.addEventListener("mousedown", (e) => {
       e.preventDefault();
       const pos = view.posAtDOM(dom);
@@ -448,7 +450,7 @@ function buildBlocks(state) {
     } else if (node.name == "BlockMath") {
       const tex = doc.sliceString(node.from, node.to).replace(/^\$\$|\$\$\s*$/g, "");
       const widget = new MathWidget(tex, true);
-      if (touches(shown, first.from, last.to)) decorations.push(Decoration.widget({ widget, block: true, side: 1 }).range(last.to));
+      if (touches(shown, first.from, last.to)) decorations.push(Decoration.widget({ widget: new MathWidget(tex, true, true), block: true, side: 1 }).range(last.to));
       else decorations.push(Decoration.replace({ widget, block: true }).range(first.from, last.to));
     } else {
       const place = places.find((p) => p.pos == node.from);
@@ -480,6 +482,7 @@ const STYLES = {
 const MARKS = new Set(["EmphasisMark", "UnderlineMark", "HighlightMark", "StrikethroughMark", "CodeMark"]);
 const hide = Decoration.replace({});
 const dim = Decoration.mark({ class: "md-symbol" });
+const mathSource = Decoration.mark({ class: "md-math-source", attributes: { spellcheck: "false" } });
 
 function buildInline(view) {
   const { state } = view, doc = state.doc, shown = state.field(reveal), places = state.field(cellPlaces);
@@ -487,6 +490,16 @@ function buildInline(view) {
   const slice = (a, b) => doc.sliceString(a, b);
   const add = (decoration, from, to) => { if (to > from) out.push(decoration.range(from, to)); };
   const line = (number, spec) => out.push(Decoration.line(spec).range(doc.line(number).from));
+
+  /** Marks in red what is wrong in the LaTeX at [from, to), except a command whose name is still being typed. */
+  const badMath = (from, to, display) => {
+    const source = slice(from, to), width = source.startsWith("$$") ? 2 : 1;
+    const problem = mathProblem(source.slice(width, -width), display || width == 2);
+    if (!problem) return;
+    const a = from + width + problem.from, b = from + width + problem.to;
+    if (/^\\[a-zA-Z]*$/.test(slice(a, b)) && state.selection.main.head == b) return;
+    add(Decoration.mark({ class: "md-math-bad", attributes: { title: problem.message } }), a, b);
+  };
 
   for (const { from, to } of view.visibleRanges) {
     for (const node of blocksIn(state, from, to)) {
@@ -502,7 +515,7 @@ function buildInline(view) {
         if (STYLES[name]) {
           if (seen.has(key)) return;
           seen.add(key);
-          add(Decoration.mark({ class: STYLES[name] }), ref.from, ref.to);
+          add(Decoration.mark({ class: STYLES[name], ...(name == "InlineCode" ? { attributes: { spellcheck: "false" } } : {}) }), ref.from, ref.to);
           const open = touches(shown, ref.from, ref.to);
           for (let c = ref.node.firstChild; c; c = c.nextSibling) if (MARKS.has(c.name)) add(open ? dim : hide, c.from, c.to);
           return;
@@ -510,7 +523,7 @@ function buildInline(view) {
         if (name == "InlineMath") {
           if (seen.has(key)) return false;
           seen.add(key);
-          if (touches(shown, ref.from, ref.to)) { add(Decoration.mark({ class: "md-math-source" }), ref.from, ref.to); return false; }
+          if (touches(shown, ref.from, ref.to)) { add(mathSource, ref.from, ref.to); badMath(ref.from, ref.to, false); return false; }
           const source = slice(ref.from, ref.to);
           if (source.includes("\n")) return false;
           add(Decoration.replace({ widget: new MathWidget(source.replace(/^\$+|\$+$/g, ""), false) }), ref.from, ref.to);
@@ -571,7 +584,15 @@ function buildInline(view) {
       seen.add(n);
       const block = blockLines.get(n), l = doc.line(n);
       if (block) {
-        if (block.node.name != "FencedCode") { line(n, { class: "md-source" }); continue; }
+        if (block.node.name != "FencedCode") {
+          const math = block.node.name == "BlockMath";
+          line(n, { class: "md-source" + (math ? " md-math-lines" : ""), attributes: math ? { spellcheck: "false" } : {} });
+          if (math && !seen.has(block.node.from + "$") && touches(shown, doc.line(block.first).from, doc.line(block.last).to)) {
+            seen.add(block.node.from + "$");
+            badMath(block.node.from, block.node.to, true);
+          }
+          continue;
+        }
         const { node, first, last } = block;
         const fence = n == first || n == last ? readFence(node, slice) : null;
         const isLast = n == last && n != first && fence.closed;
@@ -587,8 +608,13 @@ function buildInline(view) {
         continue;
       }
       const info = parseLine(l.text), on = touches(shown, l.from, l.to);
+      if (on && l.text.includes("$")) {
+        const { head } = state.selection.main, start = head >= l.from && head <= l.to ? unfinishedMath(l.text.slice(0, head - l.from)) : -1;
+        if (start >= 0 && !seen.has("InlineMath" + (l.from + start))) add(mathSource, l.from + start, head);
+      }
       if (info.kind == "heading") {
         line(n, { class: `md-h${info.depth}` });
+        if (sectionOf(state, l)) out.push(Decoration.widget({ widget: new ArrowWidget(state.field(folds).lines.includes(l.from)), side: -1 }).range(l.from));
         add(on ? dim : hide, l.from, l.from + info.markTo);
         continue;
       }
@@ -624,10 +650,11 @@ const inlinePlugin = ViewPlugin.fromClass(class {
   update(update) {
     if (update.docChanged || update.viewportChanged
       || update.startState.field(reveal) != update.state.field(reveal)
+      || update.startState.field(folds) != update.state.field(folds)
       || update.startState.field(cellPlaces) != update.state.field(cellPlaces)
       || syntaxTree(update.startState) != syntaxTree(update.state)
       || update.transactions.some((tr) => tr.effects.some((e) => e.is(redraw)))) this.decorations = buildInline(update.view);
   }
 }, { decorations: (plugin) => plugin.decorations });
 
-export const preview = [reveal, cellPlaces, blockField, inlinePlugin, linkClicks, freezeWhileDragging];
+export const preview = [folds, reveal, cellPlaces, blockField, inlinePlugin, linkClicks, freezeWhileDragging];

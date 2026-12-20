@@ -180,7 +180,8 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         let s = workspace.settings.value, theme = workspace.settings.theme
         web.underPageBackgroundColor = NSColor(theme.page)
         call("memo.setSettings(settings)", ["settings": ["dark": theme.dark, "accent": s.accent, "accentText": NSColor(hex: s.accent).readableText,
-                                                         "fontSize": s.fontSize, "guides": s.indentGuides, "tabSize": s.codeTabSize]])
+                                                         "fontSize": s.fontSize, "guides": s.indentGuides, "tabSize": s.codeTabSize,
+                                                         "closePairs": s.closePairs, "checkSpelling": s.checkSpelling]])
     }
     func show(_ query: String) {
         guard isReady else { search = query; return }

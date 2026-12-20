@@ -60,16 +60,104 @@ import AppKit
         await t.type("```python\nif x:\ny")
         t.equal(await t.text(editor), "```python\nif x:\n    y\n```")
     },
-    test("Writing", "brackets pair in code but not in text") { t in
+    test("Writing", "brackets and quotes close as they are typed") { t in
         let editor = try await t.open("N", "")
-        await t.type("(a [b] \"c\"")
-        t.equal(await t.text(editor), "(a [b] \"c\"")
+        await t.type("(a [b] \"c\" x < y don't $5")
+        t.equal(await t.text(editor), "(a [b] \"c\" x < y don't $5)")
+        await t.press(TestApp.delete); await t.press(TestApp.delete)
+        await t.type("{")
+        t.equal(await t.text(editor), "(a [b] \"c\" x < y don't {})")
+        await t.press(TestApp.delete)
+        t.equal(await t.text(editor), "(a [b] \"c\" x < y don't )", "delete takes both halves of an empty pair")
         await t.js(editor, "v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: '```js\\n\\n```'}, selection: {anchor: 6}})")
-        await t.type("f(")
-        t.equal(await t.text(editor), "```js\nf()\n```")
+        await t.type("f({")
+        t.equal(await t.text(editor), "```js\nf({})\n```")
         await t.js(editor, "v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: 'word'}, selection: {anchor: 0, head: 4}})")
         await t.type("*")
         t.equal(await t.text(editor), "*word*", "typing a symbol over a selection wraps it")
+    },
+    test("Writing", "code blocks, equation blocks and links can be typed with closing brackets on") { t in
+        let editor = try await t.open("N", "")
+        try t.put("Other.md", "x")
+        await t.type("```python\nx = [1]")
+        t.equal(await t.text(editor), "```python\nx = [1]\n```")
+        await t.js(editor, "v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: ''}})")
+        await t.type("$$\na<b")
+        t.equal(await t.text(editor), "$$\na<b\n$$")
+        await t.js(editor, "v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: ''}})")
+        await t.type("- [ ] see [example.com] and $x^{2}$.")
+        t.equal(await t.text(editor), "- [ ] see [example.com] and $x^{2}$.")
+    },
+    test("Writing", "a backslash and what follows it keep the color of the text") { t in
+        let editor = try await t.open("N", "plain \\*not italic\\* \\$5\n\n```js\nlet a = \"s\\n\"\n```\n")
+        await t.cursor(editor, 8)
+        let colors = await t.js(editor, "const l = document.querySelector('.cm-line'), own = getComputedStyle(l).color; return [...l.querySelectorAll('*')].map((e) => getComputedStyle(e).color + '|' + own + '|' + e.className)") as? [String] ?? []
+        for c in colors { let p = c.components(separatedBy: "|"); t.expect(p[0] == p[1] || p[2].contains("md-symbol"), c) }
+        t.expect(await t.css(editor, ".cm-code .tok-string", "color") != (await t.css(editor, ".cm-line", "color")), "code keeps its colors")
+    },
+    test("Writing", "LaTeX is monospace while it is edited, even before it is closed") { t in
+        t.w.settings.value.closePairs = false
+        let editor = try await t.open("N", "")
+        await t.type("so $x^2")
+        t.equal(await t.js(editor, "return document.querySelector('.md-math-source')?.textContent") as? String, "$x^2")
+        t.expect(await t.css(editor, ".md-math-source", "font-family").lowercased().contains("mono"), "monospace")
+        await t.type("$ and $5 more")
+        t.equal(await t.count(editor, ".md-math-source"), 0, "a price is not an equation")
+        t.equal(await t.count(editor, ".katex"), 1)
+        await t.js(editor, "v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: '$$\\nx\\n$$\\n\\nend'}, selection: {anchor: 4}}); await new Promise((r) => setTimeout(r, 40))")
+        t.equal(await t.count(editor, ".md-math-lines"), 3)
+        t.expect(await t.css(editor, ".md-math-lines", "font-family").lowercased().contains("mono"), "monospace block")
+    },
+    test("Writing", "mistakes in LaTeX are red while it is edited") { t in
+        let editor = try await t.open("N", "a $x + \\nope y$ b\n\n$$\nx &= \\oops \\\\\n$$\n\nend")
+        let bad = "return [...document.querySelectorAll('.md-math-bad')].map((e) => e.textContent).join()"
+        await t.cursor(editor, 4)
+        t.equal(await t.js(editor, bad) as? String, "\\nope")
+        t.equal(await t.css(editor, ".md-math-bad", "color"), await t.js(editor, "const e = document.body.appendChild(document.createElement('i')); e.style.color = 'var(--error)'; const c = getComputedStyle(e).color; e.remove(); return c") as? String ?? "")
+        t.expect((await t.js(editor, "return document.querySelector('.md-math-bad').title") as? String ?? "").contains("nope"), "says what is wrong")
+        await t.cursor(editor, 12)
+        t.equal(await t.js(editor, bad) as? String, "", "not while the command is still being typed")
+        await t.cursor(editor, 23)
+        t.equal(await t.js(editor, bad) as? String, "\\oops")
+        t.expect((await t.js(editor, "return document.querySelector('.md-math-problem')?.textContent") as? String ?? "").contains("oops"), "a block says it below")
+        await t.js(editor, "const at = v.state.doc.toString().indexOf('\\\\oops'); v.dispatch({changes: {from: at, to: at + 5, insert: '1'}}); await new Promise((r) => setTimeout(r, 40))")
+        t.equal(await t.js(editor, bad) as? String, "")
+        t.equal(await t.count(editor, ".md-math-problem"), 0)
+    },
+    test("Writing", "headings collapse and expand") { t in
+        let editor = try await t.open("N", "# One\nalpha\n## Two\nbeta\n# Three\ngamma")
+        await t.blur(editor)
+        t.equal(await t.count(editor, ".md-arrow"), 3)
+        await t.click(editor, "document.querySelectorAll('.md-arrow')[1]")
+        var seen = await t.visible(editor)
+        t.expect(seen.contains("alpha") && !seen.contains("beta") && seen.contains("gamma"), seen)
+        await t.click(editor, "document.querySelectorAll('.md-arrow')[0]")
+        seen = await t.visible(editor)
+        t.expect(!seen.contains("alpha") && !seen.contains("Two") && seen.contains("Three"), seen)
+        await t.click(editor, "document.querySelectorAll('.md-arrow')[0]")
+        seen = await t.visible(editor)
+        t.expect(seen.contains("alpha") && !seen.contains("beta"), "the one inside stays collapsed: \(seen)")
+        await t.click(editor, "document.querySelector('.md-folded')")
+        t.expect((await t.visible(editor)).contains("beta"), "the … expands it")
+        t.equal(await t.text(editor), "# One\nalpha\n## Two\nbeta\n# Three\ngamma", "the note itself is unchanged")
+    },
+    test("Writing", "collapsing from the keyboard, and typing near a collapsed heading") { t in
+        let editor = try await t.open("N", "# One\nalpha\n# Three\ngamma")
+        await t.cursor(editor, 9)
+        await t.key("[", 33, [.command, .option])
+        t.expect(!(await t.visible(editor)).contains("alpha"), "⌥⌘[ collapses the section the cursor is in")
+        t.equal(await t.js(editor, "return v.state.selection.main.head") as? Int, 5, "the cursor waits at the heading")
+        await t.type("!")
+        t.equal(await t.text(editor), "# One!\nalpha\n# Three\ngamma")
+        t.expect(!(await t.visible(editor)).contains("alpha"), "renaming it leaves it collapsed")
+        await t.key("[", 33, [.command, .option])
+        t.expect((await t.visible(editor)).contains("alpha"), "and expands it")
+        await t.key("]", 30, [.command, .option])
+        let seen = await t.visible(editor)
+        t.expect(!seen.contains("alpha") && !seen.contains("gamma"), "⌥⌘] collapses everything: \(seen)")
+        await t.cursor(editor, 9)
+        t.expect((await t.visible(editor)).contains("alpha"), "going to a place inside shows it")
+        await t.js(editor, "const s = v.state.field(memo.test.folds); if (s.lines.length != 1) throw new Error('only that one opens')")
     },
     test("Writing", "a table shows with a bold top row and is edited in place") { t in
         let editor = try await t.open("N", "| a | b |\n| --- | --- |\n| 1 | 2 |\n\nend")

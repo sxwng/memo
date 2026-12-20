@@ -256,6 +256,13 @@ final class TestWindow: NSWindow {
         let image: NSImage? = await withCheckedContinuation { go in editor.web.takeSnapshot(with: nil) { image, _ in go.resume(returning: image) } }
         return image?.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))
     }
+    /// The window as macOS draws it. Unlike the pictures above, it has the marks under misspelled words.
+    /// The function is still in macOS but no longer in its SDK; an app may always take its own windows.
+    func windowPicture() -> NSBitmapImageRep? {
+        typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        guard let function = dlsym(dlopen(nil, RTLD_NOW), "CGWindowListCreateImage") else { return nil }
+        return unsafeBitCast(function, to: Capture.self)(.null, 8, UInt32(window.windowNumber), 1).map { NSBitmapImageRep(cgImage: $0.takeRetainedValue()) }
+    }
 
     // MARK: code
 

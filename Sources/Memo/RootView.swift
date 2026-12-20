@@ -140,6 +140,8 @@ struct FormatBar: View {
         HStack(spacing: 1) {
             Menu {
                 ForEach([Command.body, .heading1, .heading2, .heading3], id: \.self) { command in Button(command.title) { workspace.perform(command) } }
+                Divider()
+                ForEach([Command.fold, .foldAll], id: \.self) { command in Button(command.title) { workspace.perform(command) } }
             } label: { Image(systemName: "textformat.size").font(.system(size: 13)) }
                 .menuStyle(.borderlessButton).fixedSize().help("Headings").padding(.horizontal, 4)
             ForEach(Self.groups.indices, id: \.self) { i in

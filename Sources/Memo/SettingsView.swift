@@ -67,6 +67,8 @@ struct SettingsView: View {
                 toggle("Word count", \.showWords)
                 toggle("Character count", \.showCharacters)
                 toggle("Indentation guides", \.indentGuides, "Faint vertical lines that show how far text is indented, outside code blocks.")
+                toggle("Close brackets", \.closePairs, "Typing ( [ { < or a quote adds the closing one, in text, equations and code.")
+                toggle("Check spelling", \.checkSpelling, "Underlines misspelled words as you write, except in code and equations.")
             }
         case .code:
             form {

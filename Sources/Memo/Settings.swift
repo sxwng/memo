@@ -13,6 +13,8 @@ struct Settings: Codable, Equatable {
     var showWords = true
     var showCharacters = true
     var indentGuides = true
+    var closePairs = true
+    var checkSpelling = true
     var codeTabSize = 4
     /// Programs that run code blocks, by language id; missing means "find it automatically".
     var programs: [String: String] = [:]
@@ -36,6 +38,8 @@ struct Settings: Codable, Equatable {
         showWords = read(.showWords, showWords)
         showCharacters = read(.showCharacters, showCharacters)
         indentGuides = read(.indentGuides, indentGuides)
+        closePairs = read(.closePairs, closePairs)
+        checkSpelling = read(.checkSpelling, checkSpelling)
         codeTabSize = min(8, max(1, read(.codeTabSize, codeTabSize)))
         programs = read(.programs, programs)
         hotkeys = read(.hotkeys, hotkeys)
@@ -101,7 +105,7 @@ enum Command: String, CaseIterable {
     case newNote, newFolder, closeTab, nextTab, previousTab, exportPDF
     case search, find, toggleSidebar, settings
     case bold, italic, underline, highlight, strike, code, link
-    case heading1, heading2, heading3, body, bullets, numbers, checkbox, quote
+    case heading1, heading2, heading3, body, bullets, numbers, checkbox, quote, fold, foldAll
     case table, math, codeBlock
     case runBlock, runAll, stop, restart
 
@@ -112,7 +116,7 @@ enum Command: String, CaseIterable {
         case .newNote, .newFolder, .closeTab, .nextTab, .previousTab, .exportPDF: .notes
         case .search, .find, .toggleSidebar, .settings: .find
         case .bold, .italic, .underline, .highlight, .strike, .code, .link: .format
-        case .heading1, .heading2, .heading3, .body, .bullets, .numbers, .checkbox, .quote: .lines
+        case .heading1, .heading2, .heading3, .body, .bullets, .numbers, .checkbox, .quote, .fold, .foldAll: .lines
         case .table, .math, .codeBlock: .insert
         case .runBlock, .runAll, .stop, .restart: .code
         }
@@ -145,6 +149,8 @@ enum Command: String, CaseIterable {
         case .numbers: "Numbered List"
         case .checkbox: "Checkbox"
         case .quote: "Quote"
+        case .fold: "Collapse or Expand Section"
+        case .foldAll: "Collapse or Expand All Sections"
         case .table: "Table"
         case .math: "Equation"
         case .codeBlock: "Code Block"
@@ -182,6 +188,8 @@ enum Command: String, CaseIterable {
         case .numbers: Hotkey("7", [.command, .shift])
         case .checkbox: Hotkey("9", [.command, .shift])
         case .quote: Hotkey("'")
+        case .fold: Hotkey("[", [.command, .option])
+        case .foldAll: Hotkey("]", [.command, .option])
         case .table: Hotkey("t", [.command, .option])
         case .math: Hotkey("m", [.command, .option])
         case .codeBlock: Hotkey("c", [.command, .option])

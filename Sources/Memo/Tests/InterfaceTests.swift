@@ -8,21 +8,23 @@ import SwiftUI
         let s = Settings()
         t.expect(s.appearance == .system && s.clock == .system, "follow the Mac")
         t.equal(Settings.accents[0].name, "Lavender"); t.equal(s.accent, Settings.accents[0].hex)
-        t.expect(s.showWords && s.showCharacters && s.indentGuides && s.codeTabSize == 4 && s.hotkeys.isEmpty, "\(s)")
+        t.expect(s.showWords && s.showCharacters && s.indentGuides && s.closePairs && s.checkSpelling && s.codeTabSize == 4 && s.hotkeys.isEmpty, "\(s)")
     },
     test("Settings", "are kept in Memos, through a relaunch") { t in
         t.w.settings.value.fontSize = 21; t.w.settings.value.accent = "#EE7560"; t.w.settings.value.clock = .twelve
+        t.w.settings.value.closePairs = false; t.w.settings.value.checkSpelling = false
         t.w.settings.setHotkey(Hotkey("j"), for: .bold)
         t.expect(t.has(".memo/settings.json"), "saved in Memos")
         await t.quit(); t.launch()
         let s = t.w.settings.value
-        t.expect(s.fontSize == 21 && s.accent == "#EE7560" && s.clock == .twelve && t.w.settings.hotkey(.bold) == Hotkey("j"), "\(s)")
+        t.expect(s.fontSize == 21 && s.accent == "#EE7560" && s.clock == .twelve && !s.closePairs && !s.checkSpelling && t.w.settings.hotkey(.bold) == Hotkey("j"), "\(s)")
     },
     test("Settings", "damaged, partial and out-of-range files are handled") { t in
         @MainActor func read(_ json: String) throws -> Settings { try Data(json.utf8).write(to: t.file(".memo/s.json")); return SettingsStore(file: t.file(".memo/s.json")).value }
         t.equal(try read("not json"), Settings())
         t.equal(try read(""), Settings())
         let s = try read(#"{"fontSize": 900, "codeTabSize": 0, "appearance": "purple", "showWords": false, "future": 1}"#)
+        t.expect(s.closePairs && s.checkSpelling, "settings from before these existed keep them on")
         t.expect(s.fontSize == 32 && s.codeTabSize == 1 && s.appearance == .system && !s.showWords, "\(s)")
     },
     test("Settings", "dark is dark grey, light is white, and Match follows the Mac") { t in
@@ -56,6 +58,58 @@ import SwiftUI
         await t.blur(editor)
         t.equal(await t.count(editor, ".cm-code.md-guides"), 0)
         t.equal(await t.count(editor, ".md-guides"), 1)
+    },
+    test("Settings", "closing brackets can be turned off") { t in
+        let editor = try await t.open("N", "")
+        t.w.settings.value.closePairs = false
+        await t.pause(120)
+        await t.type("([{<\"`$")
+        t.equal(await t.text(editor), "([{<\"`$")
+        await t.js(editor, "v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: ''}})")
+        t.w.settings.value.closePairs = true
+        await t.pause(120)
+        await t.type("(")
+        t.equal(await t.text(editor), "()")
+    },
+    test("Settings", "spelling is checked in text, not in code or equations, and can be turned off") { t in
+        let editor = try await t.open("N", "")
+        t.w.sidebarVisible = false
+        /// How many dots of the red line under misspelled words the page shows.
+        @MainActor func marks(_ name: String) async -> Int {
+            await t.pause(700)
+            guard let p = t.windowPicture() else { return -1 }
+            t.save(p, name)
+            var found = 0
+            let wide = p.pixelsWide, high = p.pixelsHigh
+            var bytes = [UInt8](repeating: 0, count: wide * high * 4) // red, green, blue, alpha
+            bytes.withUnsafeMutableBytes { CGContext(data: $0.baseAddress, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: wide * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                .draw(p.cgImage!, in: CGRect(x: 0, y: 0, width: wide, height: high)) }
+            for i in stride(from: 0, to: bytes.count, by: 4) {
+                let red = Int(bytes[i]), green = Int(bytes[i + 1]), blue = Int(bytes[i + 2])
+                if red > 140, red - green > 60, red - blue > 60 { found += 1 }
+            }
+            return found
+        }
+        let none = await marks("spelling-none")
+        await t.type("the wrod is mispelled here ")
+        t.expect(await marks("spelling-on") > none + 50, "misspelled words should be underlined")
+        t.w.settings.value.checkSpelling = false
+        await t.pause(120)
+        t.equal(await t.js(editor, "return v.contentDOM.getAttribute('spellcheck')") as? String, "false")
+        t.equal(await marks("spelling-off"), none, "underlines go away")
+        await t.type("now ")
+        t.equal(await t.text(editor), "the wrod is mispelled here now ", "and typing goes on where it was")
+        t.equal(await marks("spelling-off-typing"), none, "nothing new is marked")
+        t.w.settings.value.checkSpelling = true
+        await t.js(editor, "v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: ''}})")
+        await t.type("```python\nwrod mispelled here ")
+        t.equal(await marks("spelling-code"), none, "not in code")
+        await t.js(editor, "v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: ''}})")
+        await t.type("$\\text{wrod mispelled here ")
+        t.equal(await marks("spelling-math"), none, "not in equations")
+        await t.js(editor, "v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: ''}})")
+        await t.type("`wrod mispelled here ")
+        t.equal(await marks("spelling-inline-code"), none, "not in inline code")
     },
     test("Settings", "tab size applies to code") { t in
         let editor = try await t.open("N", "```js\nx\n```")
@@ -112,6 +166,14 @@ import SwiftUI
         t.equal(await t.text(editor), "word")
         await t.key("j", 38, .command)
         t.equal(await t.text(editor), "**word**")
+    },
+    test("Settings", "shortcuts with Shift and a digit work") { t in
+        let editor = try await t.open("N", "a")
+        for (digit, code, want) in [("7", UInt16(26), "1. a"), ("8", 28, "- a"), ("9", 25, "[-] a")] {
+            await t.js(editor, "v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: 'a'}, selection: {anchor: 1}})")
+            await t.key(digit, code, [.command, .shift])
+            t.equal(await t.text(editor), want, "⇧⌘\(digit)")
+        }
     },
     test("Settings", "a shortcut needs Command, Control or Option") { t in
         @MainActor func press(_ key: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags) -> Hotkey? {

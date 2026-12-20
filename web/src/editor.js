@@ -5,12 +5,15 @@ import { syntaxHighlighting, indentUnit, bracketMatching, syntaxTree, ensureSynt
 import { classHighlighter } from "@lezer/highlight";
 import { history, defaultKeymap, historyKeymap, undo, redo, selectAll } from "@codemirror/commands";
 import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
-import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
+import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 import { memoMarkdown, readFence, dedent, runnable, counts } from "./syntax.js";
 import { preview, blocksIn, placeCell, dropCell, cellPlaces, commitCell, reveal, syncReveal } from "./preview.js";
 import { cells, newCellId, resetCell, applyEvent, sessionCSS, outputHTML, setFrameTheme } from "./output.js";
 import { context, setNotes, redraw } from "./context.js";
 import { renderNote } from "./render.js";
+import { unfinishedMath } from "./math.js";
+import { closers, typePair, deletePair, wrapSelection } from "./pairs.js";
+import { folds, foldHere, foldAll } from "./folds.js";
 import { send } from "./bridge.js";
 import * as command from "./commands.js";
 
@@ -23,18 +26,46 @@ let view;
 // MARK: typing
 
 const inCode = (state, pos) => !!command.codeAt(state, pos);
-const WRAP = { "*": "*", "_": "_", "=": "=", "`": "`", "$": "$", "~": "~", "(": ")", "[": "]", "{": "}", '"': '"' };
-
-/** Brackets and quotes pair up in code only. In text, typing a symbol over a selection wraps it. */
-const textInput = Prec.highest(EditorView.inputHandler.of((v, from, to, text) => {
-  if (v.composing || text.length != 1 || !/[()[\]{}'"`*_=$~]/.test(text) || inCode(v.state, from)) return false;
-  if (from != to && WRAP[text] && !v.state.sliceDoc(from, to).includes("\n")) {
-    v.dispatch({ changes: [{ from, insert: text }, { from: to, insert: WRAP[text] }], selection: { anchor: from + 1, head: to + 1 }, userEvent: "input.type" });
-    return true;
+/** null in text; "math" in an equation; in a code block, the language's id ("" if it isn't one Memo knows). */
+function languageAt(state, pos) {
+  const node = command.codeAt(state, pos), line = state.doc.lineAt(pos);
+  if (!node) {
+    for (let n = syntaxTree(state).resolveInner(pos, -1); n; n = n.parent) if (n.name == "BlockMath" && line.from > n.from) return "math";
+    return unfinishedMath(line.text.slice(0, pos - line.from)) >= 0 ? "math" : null;
   }
-  v.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + 1 }, userEvent: "input.type", scrollIntoView: true });
+  return node ? runnable(readFence(node, (a, b) => state.sliceDoc(a, b)).info)?.id ?? "" : null;
+}
+
+/** Settings → Editor: whether brackets close themselves, and whether spelling is checked. */
+let pairing = true, spelling = true;
+const spellcheck = new Compartment();
+const spellAttributes = () => EditorView.contentAttributes.of({ spellcheck: String(spelling), autocorrect: "off", autocapitalize: "off" });
+
+/** WebKit keeps the marks under misspelled words when checking is turned off. They belong to the text on the page, so put it in again. */
+function clearSpellingMarks() {
+  const chosen = document.getSelection(), { anchorNode, anchorOffset, focusNode, focusOffset } = chosen;
+  const inside = anchorNode && view.contentDOM.contains(anchorNode);
+  view.observer.ignore(() => {
+    const walk = document.createTreeWalker(view.contentDOM, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) { const node = walk.currentNode, text = node.data; node.data = ""; node.data = text; }
+    if (inside) chosen.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+  });
+}
+
+const textInput = Prec.highest(EditorView.inputHandler.of((v, from, to, text) => {
+  if (v.composing || text.length != 1) return false;
+  const language = languageAt(v.state, from);
+  const spec = wrapSelection(v.state, from, to, text, language, pairing) || (pairing && typePair(v.state, from, to, text, language));
+  if (!spec) return false;
+  v.dispatch({ ...spec, scrollIntoView: true });
   return true;
 }));
+const backspacePair = (v) => {
+  const spec = pairing && deletePair(v.state);
+  if (!spec) return false;
+  v.dispatch(spec);
+  return true;
+};
 
 function noteLinks(ctx) {
   if (inCode(ctx.state, ctx.pos)) return null;
@@ -158,6 +189,7 @@ const keys = [
   { key: "Shift-Enter", run: () => runHere(true) },
   { key: "Mod-Enter", run: () => runHere(false) },
   { key: "Tab", run: command.smartTab(() => tab, false), shift: command.smartTab(() => tab, true) },
+  { key: "Backspace", run: backspacePair },
   { key: "Backspace", run: command.smartBackspace(() => tab) },
   { key: "ArrowDown", run: downPastEnd },
 ];
@@ -171,9 +203,9 @@ function makeState(text) {
       tabSize.of([indentUnit.of(" ".repeat(tab)), EditorState.tabSize.of(tab)]),
       history(),
       textInput,
-      closeBrackets(),
+      closers,
       autocompletion({ override: [noteLinks], icons: false }),
-      keymap.of([...completionKeymap, ...keys, ...closeBracketsKeymap, ...searchKeymap, ...historyKeymap, ...standard]),
+      keymap.of([...completionKeymap, ...keys, ...searchKeymap, ...historyKeymap, ...standard]),
       memoMarkdown,
       syntaxHighlighting(classHighlighter),
       bracketMatching({ brackets: "()[]{}", renderMatch: (m, s) => (inCode(s, m.start.from) ? [matchMark.range(m.start.from, m.start.to), ...(m.end ? [matchMark.range(m.end.from, m.end.to)] : [])] : []) }),
@@ -182,7 +214,7 @@ function makeState(text) {
       dropCursor(),
       placeholder("Start writing…"),
       EditorView.lineWrapping,
-      EditorView.contentAttributes.of({ spellcheck: "true", autocorrect: "off", autocapitalize: "off" }),
+      spellcheck.of(spellAttributes()),
       EditorView.domEventHandlers({ paste: onPaste, keydown: () => { activity(); } }),
       watch,
     ],
@@ -260,6 +292,7 @@ const COMMANDS = {
   math: command.insertMath, link: command.wrapWith("[", "]"),
   heading1: command.heading(1), heading2: command.heading(2), heading3: command.heading(3), body: command.heading(0),
   bullets: command.list("bullet"), numbers: command.list("number"), checkbox: command.list("check"), quote: command.quote,
+  fold: foldHere, foldAll,
   table: command.insertTable, codeBlock: command.insertCode("python"),
   runBlock: () => runHere(false), runAll,
   find: (v) => { openSearchPanel(v); return true; },
@@ -300,7 +333,7 @@ window.memo = {
   },
   setNotes(notes) { if (setNotes(notes)) view.dispatch({ effects: redraw.of(null) }); },
   setText(text) { replaceText(text); },
-  setSettings({ dark, accent, accentText, fontSize, guides, tabSize: size }) {
+  setSettings({ dark, accent, accentText, fontSize, guides, tabSize: size, closePairs, checkSpelling }) {
     const root = document.documentElement;
     root.dataset.theme = dark ? "dark" : "light";
     root.style.setProperty("--accent", accent);
@@ -308,6 +341,12 @@ window.memo = {
     root.style.setProperty("--font-size", fontSize + "px");
     root.classList.toggle("no-guides", !guides);
     setFrameTheme({ dark });
+    pairing = closePairs;
+    if (checkSpelling != spelling) {
+      spelling = checkSpelling;
+      view.dispatch({ effects: spellcheck.reconfigure(spellAttributes()) });
+      if (!spelling) clearSpellingMarks();
+    }
     if (size != tab) {
       tab = size;
       view.dispatch({ effects: tabSize.reconfigure([indentUnit.of(" ".repeat(tab)), EditorState.tabSize.of(tab)]) });
@@ -362,7 +401,7 @@ window.memo = {
     return renderNote(view.state.doc.toString(), context, outputs);
   },
   // For the app's self-test.
-  test: { get view() { return view; }, cells, run, runAll, blocksIn, syntaxTree, reveal, syncReveal, cellPlaces, command },
+  test: { get view() { return view; }, cells, run, runAll, blocksIn, syntaxTree, reveal, syncReveal, cellPlaces, command, folds },
 };
 
 setupPage();

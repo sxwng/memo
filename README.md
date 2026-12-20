@@ -34,7 +34,7 @@ When something breaks that no test noticed, add a test for it before fixing it.
 | Type | Get |
 | --- | --- |
 | `*a*` `**a**` `__a__` `==a==` `~~a~~` | italic, bold, underline, highlight, strikethrough |
-| `# ` `## ` `### ` | headings |
+| `# ` `## ` `### ` | headings; click the arrow beside one to collapse what is under it |
 | `- ` or `* ` | bulleted list |
 | `1. ` `1) ` `(1) ` `[1] ` | numbered list |
 | `[-] ` (done: `[x] `) | checkbox; click to tick |
@@ -43,6 +43,10 @@ When something breaks that no test noticed, add a test for it before fixing it.
 | `` `code` ``, or ```` ```python ```` … ```` ``` ```` | code |
 | `\| a \| b \|` then `\| --- \| --- \|` | table; click a cell to edit it, Tab to move |
 | `> ` and `---` | quote, divider |
+
+Brackets and quotes close as you type them, and misspelled words are underlined; both can be turned off in Settings →
+Editor. While you edit an equation it is monospace, with mistakes in red. ⌥⌘[ collapses or expands the section the cursor
+is in and ⌥⌘] all of them. Collapsing only changes how the open note looks, not its file or its PDF.
 
 A bracketed link is found beside the current note first, then from the top of Memos, then anywhere if only one note has
 that name. Links are updated when notes are moved or renamed. Brackets that lead nowhere stay plain text.
