@@ -34,22 +34,55 @@ import PDFKit
         t.expect(FileManager.default.fileExists(atPath: paper.path), "other files aren't moved")
         t.expect((await t.text(editor)).contains("[\(paper.path)]"), "they are linked")
     },
-    test("Images", "numbers are never reused while a file exists") { t in
-        try t.put("A/My Note.md", ""); try t.put("B/my note.md", "")
-        for name in ["my_note_img1.png", "my_note_img7.jpg", "my_note_imgx.png", "my_note_2_img9.png"] { try Data("keep".utf8).write(to: t.file("imgs/\(name)")) }
+    test("Images", "names have the note's folders, and similar names share a count") { t in
         let png = TestApp.imageData()
-        t.equal(try t.library.addImage(png, type: "png", title: "My Note"), "![](imgs/my_note_img8.png)")
-        t.equal(try t.library.addImage(png, type: "png", title: "my note"), "![](imgs/my_note_img9.png)", "two notes with one title share the count")
-        t.equal(t.saved("imgs/my_note_img1.png"), "keep")
+        @MainActor func add(_ note: String) throws -> String { try t.library.addImage(png, type: "png", note: note) }
+        t.equal(try add("A/B/Week 1"), "![](imgs/a_b_week_1_img1.png)")
+        t.equal(try add("A/D/Week 1"), "![](imgs/a_d_week_1_img1.png)", "the same title elsewhere")
+        t.equal(try add("Week 1"), "![](imgs/week_1_img1.png)", "at the top")
+        t.equal(try add("A/B/week-1"), "![](imgs/a_b_week_1_img2.png)", "a title that gives the same name")
+        for (note, name) in [("Plan", "plan"), ("  Two  Words ", "two_words"), ("C++ (notes)", "c_notes"), ("Été/漢字", "été_漢字"), ("!!!", "note"), ("a_b-c.d", "a_b_c_d")] { t.equal(Library.imageName(for: note), name, note) }
+        let long = Library.imageName(for: String(repeating: "Folder/", count: 40) + "Title")
+        t.expect(long.count <= 80 && long.hasSuffix("folder_title"), long)
     },
-    test("Images", "snake case for unusual titles") { t in
-        for (title, name) in [("Plan", "plan"), ("  Two  Words ", "two_words"), ("C++ (notes)", "c_notes"), ("Été 漢字", "été_漢字"), ("!!!", "note"), ("a_b-c.d", "a_b_c_d")] { t.equal(Library.snakeCase(title), name, title) }
+    test("Images", "a number isn't reused while its file or a link to it exists") { t in
+        for name in ["f_n_img1.png", "f_n_img7.jpg", "f_n_imgx.png", "f_n_2_img9.png"] { try Data("keep".utf8).write(to: t.file("imgs/\(name)")) }
+        let png = TestApp.imageData()
+        t.equal(try t.library.addImage(png, type: "png", note: "F/N"), "![](imgs/f_n_img8.png)")
+        try t.put("Other.md", "![](imgs/gone.png) ![wide|200](imgs/F_N_img12.png)")
+        t.equal(try t.library.addImage(png, type: "png", note: "F/N"), "![](imgs/f_n_img13.png)", "a deleted image that is still linked")
+        t.equal(t.saved("imgs/f_n_img1.png"), "keep")
     },
-    test("Images", "one that is already in imgs is only linked") { t in
-        let name = t.file("imgs/old.png")
-        try TestApp.imageData().write(to: name)
-        t.equal(try t.library.addImage(name, title: "N", move: true), "![](imgs/old.png)")
-        t.expect(t.has("imgs/old.png") && !t.has("imgs/n_img1.png"), "not moved or copied")
+    test("Images", "reorganizing keeps names, and new images never clash with old ones") { t in
+        @MainActor func paste(_ editor: EditorController, width: CGFloat) async { editor.testPaste(t.board { $0.setData(TestApp.imageData(width: width), forType: .png) }); await t.pause(250) }
+        @MainActor func move(_ from: String, _ folder: String) async throws { t.w.move(.note(from), into: folder); try await t.wait("the move") { t.has(folder + "/" + Ref.note(from).name + ".md") } }
+        for folder in ["Bio", "Math"] { _ = try t.library.createFolder(in: "", name: folder) }
+        let first = try await t.open("Bio/Week 1", "")
+        await paste(first, width: 50)
+        try await move("Bio/Week 1", "Math")
+        let before = try Data(contentsOf: t.file("imgs/bio_week_1_img1.png"))
+        t.equal(await t.text(first), "![](imgs/bio_week_1_img1.png)", "the name stays")
+
+        let second = try await t.open("Bio/Week 1", "") // a new note where the old one was
+        await paste(second, width: 90)
+        t.equal(await t.text(second), "![](imgs/bio_week_1_img2.png)", "takes another number")
+        await paste(first, width: 70)
+        t.equal(await t.text(first), "![](imgs/bio_week_1_img1.png)![](imgs/math_week_1_img1.png)", "new images use the new place")
+        t.w.rename(.folder("Bio"), to: "Biology")
+        try await t.wait("the folder's rename") { t.has("Biology/Week 1.md") }
+        t.equal(t.saved("Biology/Week 1.md"), "![](imgs/bio_week_1_img2.png)")
+        t.equal(try Data(contentsOf: t.file("imgs/bio_week_1_img1.png")), before, "the first picture is untouched")
+        await t.blur(first)
+        try await t.wait("both pictures to show") { (await t.js(first, "return [...document.querySelectorAll('img.md-image')].map((i) => i.naturalWidth > 0).join()") as? String) == "true,true" }
+    },
+    test("Images", "one that is already in imgs is only linked, whatever its name") { t in
+        let name = "my pic (1) 100% #2.png"
+        try TestApp.imageData().write(to: t.file("imgs/" + name))
+        let link = try t.library.addImage(t.file("imgs/" + name), note: "N", move: true)
+        t.expect(t.has("imgs/" + name) && !t.has("imgs/n_img1.png"), "not moved or copied")
+        let editor = try await t.open("N", link + "\n\nend")
+        await t.blur(editor)
+        try await t.wait("the picture to show: \(link)", 3) { (await t.js(editor, "return document.querySelector('img.md-image')?.naturalWidth > 0") as? Bool) == true }
     },
     test("Images", "still show after the note moves; a missing one says so") { t in
         try TestApp.imageData().write(to: t.file("imgs/p q.png"))

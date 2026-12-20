@@ -210,36 +210,45 @@ final class Library: ObservableObject {
 
     // MARK: images
 
-    /// "Week 1: Cells" → "week_1_cells"
-    static func snakeCase(_ title: String) -> String {
-        let name = title.lowercased().replacing(/[^\p{L}\p{N}]+/, with: "_").trimmingCharacters(in: CharacterSet(charactersIn: "_"))
-        return name.isEmpty ? "note" : String(name.prefix(80))
+    /// What a note's images are called before their number: its folders and title. "Bio/Week 1" → "bio_week_1"
+    static func imageName(for note: String) -> String {
+        let name = note.lowercased().replacing(/[^\p{L}\p{N}]+/, with: "_").trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+        // Too long for a file name: keep the end, which has the title.
+        return name.isEmpty ? "note" : String(name.suffix(80)).trimmingCharacters(in: CharacterSet(charactersIn: "_"))
     }
     static let imageTypes: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "svg", "avif"]
     static func isImage(_ url: URL) -> Bool { imageTypes.contains(url.pathExtension.lowercased()) }
 
-    private func nextImage(for title: String, type: String) throws -> URL {
+    /// The next image file for a note. Images keep their names when notes are moved or renamed, so another note may
+    /// already have used this name: a number is taken while its file exists or any note still links to it.
+    private func nextImage(for note: String, type: String) throws -> URL {
         let folder = root.appendingPathComponent(Self.imageFolder, isDirectory: true)
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
-        let prefix = Self.snakeCase(title) + "_img"
-        let used = try files.contentsOfDirectory(atPath: folder.path).compactMap { name -> Int? in
-            guard name.lowercased().hasPrefix(prefix) else { return nil }
-            return Int(name.dropFirst(prefix.count).prefix { $0 != "." })
+        let name = Self.imageName(for: note), prefix = (name + "_img").folded
+        func number(_ file: Substring) -> Int? { file.hasPrefix(prefix) ? Int(file.dropFirst(prefix.count).prefix { $0 != "." }) : nil }
+        var last = try files.contentsOfDirectory(atPath: folder.path).compactMap { number($0.folded[...]) }.max() ?? 0
+        for path in notes {
+            guard let text = try? read(path).folded, text.contains(prefix) else { continue }
+            for part in text.split(separator: "\(Self.imageFolder)/").dropFirst() { last = max(last, number(part) ?? 0) }
         }
-        return folder.appendingPathComponent("\(prefix)\((used.max() ?? 0) + 1).\(type.lowercased())")
+        return folder.appendingPathComponent("\(name)_img\(last + 1).\(type.lowercased())")
     }
-    private func link(_ image: URL) -> String { "![](\(Self.imageFolder)/\(image.lastPathComponent))" }
+    /// Markdown ends an address at a space or parenthesis, so those are written as %20 and so on.
+    private func link(_ image: URL) -> String {
+        let name = [("%", "%25"), (" ", "%20"), ("(", "%28"), (")", "%29")].reduce(image.lastPathComponent) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
+        return "![](\(Self.imageFolder)/\(name))"
+    }
 
-    func addImage(_ data: Data, type: String, title: String) throws -> String {
-        let url = try nextImage(for: title, type: type)
+    func addImage(_ data: Data, type: String, note: String) throws -> String {
+        let url = try nextImage(for: note, type: type)
         try data.write(to: url, options: .withoutOverwriting)
         return link(url)
     }
     /// Files an image: moved there when it was dragged in, copied when it was pasted. One already in imgs is only linked.
-    func addImage(_ source: URL, title: String, move: Bool) throws -> String {
+    func addImage(_ source: URL, note: String, move: Bool) throws -> String {
         let folder = root.appendingPathComponent(Self.imageFolder, isDirectory: true).standardizedFileURL
         if source.standardizedFileURL.deletingLastPathComponent().path == folder.path { return link(source) }
-        let url = try nextImage(for: title, type: source.pathExtension)
+        let url = try nextImage(for: note, type: source.pathExtension)
         if move { try files.moveItem(at: source, to: url) } else { try files.copyItem(at: source, to: url) }
         return link(url)
     }

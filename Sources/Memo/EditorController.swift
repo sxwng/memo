@@ -286,8 +286,8 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     private func paste(fallback: String, from board: NSPasteboard = .general) {
         do {
             let images = Self.files(on: board).filter(Library.isImage)
-            if !images.isEmpty { insert(try images.map { try library.addImage($0, title: title, move: false) }) }
-            else if let (data, type) = Self.imageData(on: board) { insert([try library.addImage(data, type: type, title: title)]) }
+            if !images.isEmpty { insert(try images.map { try library.addImage($0, note: path, move: false) }) }
+            else if let (data, type) = Self.imageData(on: board) { insert([try library.addImage(data, type: type, note: path)]) }
             else if !fallback.isEmpty { insert([fallback]) }
         } catch { workspace.show(error) }
     }
@@ -315,11 +315,11 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         do {
             let files = Self.files(on: board)
             if !files.isEmpty {
-                insert(try files.map { Library.isImage($0) ? try library.addImage($0, title: title, move: true) : "[\($0.path)]" }, at: point)
+                insert(try files.map { Library.isImage($0) ? try library.addImage($0, note: path, move: true) : "[\($0.path)]" }, at: point)
                 return true
             }
             if let (data, type) = Self.imageData(on: board) {
-                insert([try library.addImage(data, type: type, title: title)], at: point)
+                insert([try library.addImage(data, type: type, note: path)], at: point)
                 return true
             }
         } catch { workspace.show(MemoError("That image couldn't be added: \(error.localizedDescription)")); return false }
@@ -329,7 +329,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         for promise in promises {
             promise.receivePromisedFiles(atDestination: folder, operationQueue: .main) { [weak self] url, error in
                 guard let self, error == nil, Library.isImage(url) else { return }
-                do { insert([try library.addImage(url, title: title, move: true)], at: point) } catch { workspace.show(error) }
+                do { insert([try library.addImage(url, note: path, move: true)], at: point) } catch { workspace.show(error) }
             }
         }
         return true

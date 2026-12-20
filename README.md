@@ -47,6 +47,10 @@ When something breaks that no test noticed, add a test for it before fixing it.
 A bracketed link is found beside the current note first, then from the top of Memos, then anywhere if only one note has
 that name. Links are updated when notes are moved or renamed. Brackets that lead nowhere stay plain text.
 
+Images you paste are copied to `imgs`; ones you drag in are moved there. They are named after the note's folders and title,
+so the first one in `Bio/Week 1` is `bio_week_1_img1.png`. Images keep their names when notes are moved or renamed, and a
+new image never takes a number that a file or a link still uses.
+
 ## Code blocks
 
 Python, Java, C++, JavaScript, R, HTML and CSS. Each note has its own session per language: imports and variables carry
