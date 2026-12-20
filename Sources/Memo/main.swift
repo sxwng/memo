@@ -32,7 +32,7 @@ enum MainMenu {
         menu("Memo", [item("About Memo", #selector(NSApplication.orderFrontStandardAboutPanel(_:))), line(), command(.settings), line(),
                       item("Hide Memo", #selector(NSApplication.hide(_:)), "h"), item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
                       item("Show All", #selector(NSApplication.unhideAllApplications(_:))), line(), item("Quit Memo", #selector(NSApplication.terminate(_:)), "q")])
-        menu("File", [command(.newNote), command(.newFolder), line(), command(.closeTab), line(), command(.exportPDF)])
+        menu("File", [command(.newNote), command(.newFolder), line(), command(.closeTab), line(), command(.saveVersion), command(.history), line(), command(.exportPDF)])
         menu("Edit", [item("Undo", #selector(AppDelegate.undoTyping(_:)), "z", to: target), item("Redo", #selector(AppDelegate.redoTyping(_:)), "z", [.command, .shift], to: target), line(),
                       item("Cut", #selector(NSText.cut(_:)), "x"), item("Copy", #selector(NSText.copy(_:)), "c"), item("Paste", #selector(NSText.paste(_:)), "v"),
                       item("Select All", #selector(AppDelegate.selectEverything(_:)), "a", to: target), line(), command(.find), command(.search)])
@@ -134,7 +134,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func selectTab(_ sender: NSMenuItem) { workspace.selectTab(sender.tag) }
     /// Undo, Redo and Select All go to the note's editor, or to a text field when one is being typed in.
     private func edit(_ command: String, _ standard: Selector) {
-        if NSApp.keyWindow?.firstResponder is NSText { NSApp.sendAction(standard, to: nil, from: nil) } else { workspace.active?.perform(command) }
+        if NSApp.keyWindow?.firstResponder is NSText { NSApp.sendAction(standard, to: nil, from: nil) }
+        else if let page = workspace.history?.web { if command == "selectAll" { page.selectAll(nil) } } // the note behind it stays as it is
+        else { workspace.active?.perform(command) }
     }
     @objc func undoTyping(_ sender: Any?) { edit("undo", Selector(("undo:"))) }
     @objc func redoTyping(_ sender: Any?) { edit("redo", Selector(("redo:"))) }

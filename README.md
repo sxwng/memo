@@ -2,7 +2,7 @@
 
 A note-taking app for macOS: Markdown notes that format as you type, with code blocks that run inside the note.
 Everything is kept in `Documents/Memos`. Notes are ordinary `.md` files, images are in `imgs`, and Memo's own data
-(settings, folder colors, open tabs) is in the hidden folder `.memo`.
+(settings, folder colors, open tabs, earlier versions of notes) is in the hidden folder `.memo`.
 
 ## Build
 
@@ -23,9 +23,9 @@ The app tests run the real app on temporary folders, off screen. They don't touc
 or the browser, and don't take the keyboard. They expect Python with pandas and matplotlib, Java, Node, R and Apple's
 command line tools to be installed. A failure names what should have been true and keeps that test's files.
 
-- `web/test`: the Markdown dialect, links, what Return, Tab and Delete do, and the PDF's HTML.
+- `web/test`: the Markdown dialect, links, what Return, Tab and Delete do, the PDF's HTML, and comparing versions.
 - `Sources/Memo/Tests`: everything else, by area: Organization, Dates, Writing, Saving, Code, Images, Export, Settings,
-  Layout, Search, Safety, Terminal, Graph and Diagram. They are compiled only into the copy `test.sh` builds, never into Memo itself.
+  Layout, Search, Safety, Terminal, Graph, Diagram and History. They are compiled only into the copy `test.sh` builds, never into Memo itself.
 
 When something breaks that no test noticed, add a test for it before fixing it.
 
@@ -59,6 +59,17 @@ that name. Links are updated when notes are moved or renamed. Brackets that lead
 Images you paste are copied to `imgs`; ones you drag in are moved there. They are named after the note's folders and title,
 so the first one in `Bio/Week 1` is `bio_week_1_img1.png`. Images keep their names when notes are moved or renamed, and a
 new image never takes a number that a file or a link still uses.
+
+## Version history
+
+While you edit a note, Memo saves a version of it every 10 minutes, and one when the note closes. ⌘Y shows them with what
+changed: green is only in the version you look at, red only in the one it is compared with. Restore makes a version the note's
+text again, after saving what the note says now. ⌥⌘S saves a version yourself, with a name if you like.
+
+Settings → Storage sets how often versions are saved and how many are kept (100 for each note at first). Past that, Memo
+deletes versions that are close together for their age, so the history still reaches back to the first one. Versions you saved
+or named stay until you delete them. Versions hold the text only, not pictures or results, and are no backup: they are in the
+same folder as the notes. Those of a deleted note are kept for a month.
 
 ## Code blocks
 
@@ -121,9 +132,9 @@ Graphs and diagrams change the note as you work on them, so ⌘Z undoes it. They
 ## How it is put together
 
 - `Sources/Memo`: the app (AppKit and SwiftUI). `Library` is the folder of notes, `Workspace` the window's state,
-  `EditorController` one open note, `CodeSession` its running code, `CppProgram` how C++ blocks build on each other,
+  `EditorController` one open note, `History` the earlier versions of notes, `CodeSession` its running code, `CppProgram` how C++ blocks build on each other,
   `Packages` where terminal blocks install things.
 - `web/src`: the editor page, built on CodeMirror and KaTeX. `syntax.js` is the Markdown dialect, `preview.js` the live
-  formatting, `render.js` the PDF version, `embed.js` what graphs and diagrams share. `npm run build` bundles it into `Resources/web`.
+  formatting, `render.js` the PDF version, `compare.js` what changed between two versions, `embed.js` what graphs and diagrams share. `npm run build` bundles it into `Resources/web`.
 - `Resources/kernels`: the program behind each language's session; `PROTOCOL.md` there explains how Memo talks to them.
 - `findNote` in `web/src/links.js` and `NoteIndex` in `Links.swift` must agree on what a link means.

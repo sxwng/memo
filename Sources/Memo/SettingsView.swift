@@ -113,7 +113,9 @@ struct SettingsView: View {
                 Text("Everything Memo saves is in one folder on this Mac:").font(.system(size: 13))
                 Text(workspace.library.root.path(percentEncoded: false)).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
                 Button("Show in Finder") { workspace.showInFinder(.folder("")) }
-                Text("Notes are ordinary .md files. Images are in imgs, and settings are in a hidden folder called .memo.").font(.system(size: 12)).foregroundStyle(theme.muted)
+                Text("Notes are ordinary .md files. Images are in imgs; settings and earlier versions are in a hidden folder called .memo.").font(.system(size: 12)).foregroundStyle(theme.muted)
+                Divider()
+                VersionSettings(theme: theme)
             }
         }
     }
@@ -203,5 +205,47 @@ private struct HotkeyRow: View {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         recording = false
+    }
+}
+
+/// How often versions are saved, and how many are kept. Keeping fewer asks first, because it deletes some.
+private struct VersionSettings: View {
+    @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var settings: SettingsStore
+    var theme: Theme
+    @State private var size = ""
+    @State private var fewer: (limit: Int, versions: Int, notes: Int)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Version history").font(.system(size: 13, weight: .semibold))
+            HStack {
+                Text("Save a version").font(.system(size: 13)).frame(width: 130, alignment: .leading)
+                Picker("", selection: $settings.value.versionMinutes) {
+                    ForEach(Settings.versionMinuteChoices, id: \.self) { Text($0 == 0 ? "Only when the note closes" : "Every \($0) minutes of editing").tag($0) }
+                }.labelsHidden().fixedSize()
+            }
+            HStack {
+                Text("Keep for each note").font(.system(size: 13)).frame(width: 130, alignment: .leading)
+                Picker("", selection: Binding(get: { settings.value.versionLimit }, set: choose)) {
+                    ForEach(Settings.versionLimitChoices, id: \.self) { Text($0 == 0 ? "All versions" : "\($0) versions").tag($0) }
+                }.labelsHidden().fixedSize()
+            }
+            Text("Past that number, Memo deletes versions that are close together, older ones first. The first version stays, and so do those you save or name yourself, which aren't counted.\(size)").font(.system(size: 12)).foregroundStyle(theme.muted)
+        }
+        .onAppear(perform: measure)
+        .confirmationDialog("Keep fewer versions?", isPresented: Binding(get: { fewer != nil }, set: { if !$0 { fewer = nil } }), presenting: fewer) { choice in
+            Button("Delete \(choice.versions) Version\(choice.versions == 1 ? "" : "s")", role: .destructive) { workspace.keepVersions(choice.limit); measure() }
+        } message: { choice in
+            Text("This deletes \(choice.versions) older version\(choice.versions == 1 ? "" : "s") from \(choice.notes) note\(choice.notes == 1 ? "" : "s"). They can't be brought back. The notes themselves don't change.")
+        }
+    }
+    private func choose(_ limit: Int) {
+        let surplus = workspace.library.history.surplus(limit: limit)
+        if surplus.versions > 0 { fewer = (limit, surplus.versions, surplus.notes) } else { settings.value.versionLimit = limit }
+    }
+    private func measure() {
+        let bytes = workspace.library.history.size
+        size = bytes == 0 ? "" : " All versions together take up \(Int64(bytes).formatted(.byteCount(style: .file)))."
     }
 }

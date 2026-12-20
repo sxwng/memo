@@ -22,7 +22,11 @@ final class Workspace: ObservableObject {
     let search: SearchModel
     let resources: URL
     @Published private(set) var tabs: [Tab] = []
-    @Published private(set) var activeID: UUID?
+    @Published private(set) var activeID: UUID? { didSet { if activeID != oldValue { history = nil } } }
+    /// The open note's version history, while it shows in place of the editor.
+    @Published private(set) var history: HistoryModel?
+    /// Asking for the name of a version to save.
+    @Published var savingVersion = false
     @Published var expanded: Set<String> = [] { didSet { remember() } }
     @Published var sidebarVisible = true { didSet { remember() } }
     @Published var sidebarWidth = 250.0
@@ -70,6 +74,7 @@ final class Workspace: ObservableObject {
         for path in saved.tabs where library.exists(.note(path)) { add(path, focus: nil) }
         if let i = saved.active, tabs.indices.contains(i) { activeID = tabs[i].id } else { activeID = tabs.last?.id }
         restoring = false
+        if library.problem == nil { library.history.cleanUp() }
     }
     func remember() {
         guard !restoring, library.problem == nil else { return }
@@ -120,6 +125,7 @@ final class Workspace: ObservableObject {
             activate(tab.id)
         } else if !newTab, let id = activeID, let i = tabs.firstIndex(where: { $0.id == id }), let editor = editors[id], !editor.touched {
             let before = tabs[i].path
+            history = nil
             editor.close()
             editors[id] = EditorController(path: path, workspace: self, focus: focus)
             tabs[i].path = path
@@ -133,6 +139,7 @@ final class Workspace: ObservableObject {
 
     func activate(_ id: UUID) {
         activeID = id
+        history = nil
         if let tab = activeTab { selection = .note(tab.path) }
         remember()
         DispatchQueue.main.async { [weak self] in if let web = self?.active?.web { web.window?.makeFirstResponder(web) } }
@@ -175,7 +182,10 @@ final class Workspace: ObservableObject {
             }
         }
     }
-    func settingsChanged() { editors.values.forEach { $0.sendSettings(); $0.sendInfo() } }
+    func settingsChanged() {
+        editors.values.forEach { $0.sendSettings(); $0.sendInfo(); $0.scheduleVersion() }
+        history?.render(jump: false)
+    }
 
     // MARK: notes and folders
 
@@ -250,6 +260,59 @@ final class Workspace: ObservableObject {
     }
     func showInFinder(_ ref: Ref) { selectInFinder(library.url(ref)) }
 
+    // MARK: versions
+
+    func showHistory() {
+        guard let editor = active, editor.isReady else { return }
+        editor.flush { [weak self] in
+            guard let self, active === editor, history == nil else { return }
+            let model = HistoryModel(editor, self)
+            history = model
+            DispatchQueue.main.async { model.web.window?.makeFirstResponder(model.web) } // what is typed must not reach the note behind it
+        }
+    }
+    func closeHistory() {
+        history = nil
+        DispatchQueue.main.async { [weak self] in if let web = self?.active?.web { web.window?.makeFirstResponder(web) } }
+    }
+    func historyChanged(_ editor: EditorController) { if history?.editor === editor { history?.reload() } }
+
+    /// Changes how many versions are kept, deleting what is over that.
+    func keepVersions(_ limit: Int) {
+        settings.value.versionLimit = limit
+        library.history.thin(limit: limit)
+        history?.reload()
+    }
+
+    /// Saves the open note as a version that is kept until it is deleted.
+    func saveVersion(name: String) {
+        guard let editor = active, editor.isReady else { return }
+        editor.flush { [self] in
+            do {
+                try library.history.save(editor.savedText, of: editor.path, name: name.trimmingCharacters(in: .whitespacesAndNewlines), limit: settings.value.versionLimit)
+                notify("Saved a version of “\(editor.title)”.")
+                historyChanged(editor)
+            } catch { show(MemoError("The version couldn't be saved: \(error.localizedDescription)")) }
+        }
+    }
+    /// Makes an earlier version the note's text. What it says now is saved as a version first.
+    func restore(_ version: Version, done: @escaping () -> Void = {}) {
+        guard let editor = history?.editor else { return done() }
+        editor.flush { [self] in
+            do {
+                let text = try library.history.text(version, of: editor.path)
+                try library.history.save(editor.savedText, of: editor.path, limit: settings.value.versionLimit)
+                closeHistory()
+                editor.call("memo.restore(text)", ["text": text]) { [self] _ in
+                    editor.flush {
+                        self.notify("This is the version from \(self.settings.value.dayAndTime(version.date)) again. ⌘Z undoes it.")
+                        done()
+                    }
+                }
+            } catch { show(MemoError("That version couldn't be restored: \(error.localizedDescription)")); done() }
+        }
+    }
+
     // MARK: export
 
     func exportPDF(done: ((URL?) -> Void)? = nil) {
@@ -275,6 +338,7 @@ final class Workspace: ObservableObject {
         switch command {
         case .stop: active?.isRunning ?? false
         case .restart: !(active?.languages.isEmpty ?? true)
+        case _ where command.isEditing: active != nil && history == nil // the history is only for looking
         default: !command.needsNote || active != nil
         }
     }
@@ -289,6 +353,8 @@ final class Workspace: ObservableObject {
         case .nextTab: step(1)
         case .previousTab: step(-1)
         case .exportPDF: exportPDF()
+        case .history: if history == nil { showHistory() } else { closeHistory() }
+        case .saveVersion: savingVersion = true
         case .search: sidebarVisible = true; searchFocus += 1
         case .toggleSidebar: withAnimation(.easeOut(duration: 0.16)) { sidebarVisible.toggle() }
         case .settings: showSettings.toggle()

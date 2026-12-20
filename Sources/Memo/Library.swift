@@ -25,6 +25,7 @@ final class Library: ObservableObject {
     private let files = FileManager.default
     /// How things are thrown away. The self-test swaps this out, to stay away from the real Trash.
     var discard: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    private(set) lazy var history = History(library: self)
     private var stream: FSEventStreamRef?
     private let scanQueue = DispatchQueue(label: "memo.scan")
 
@@ -142,6 +143,7 @@ final class Library: ObservableObject {
     func createNote(in folder: String, name: String = "Untitled", text: String = "") throws -> Ref {
         let ref = Ref.note(joinPath(folder, freeName(name, in: folder, isFolder: false)))
         try Data(text.utf8).write(to: url(ref), options: .withoutOverwriting)
+        history.setAside(ref)
         refresh()
         return ref
     }
@@ -174,6 +176,7 @@ final class Library: ObservableObject {
         try requireFree(new, except: old)
         let before = notes
         try files.moveItem(at: url(old), to: url(new))
+        history.moved(from: old, to: new)
         if old.isFolder {
             colors = Dictionary(colors.map { (Self.moved($0.key, from: old, to: new), $0.value) }, uniquingKeysWith: { a, _ in a })
             saveColors()

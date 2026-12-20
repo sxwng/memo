@@ -6,6 +6,7 @@ struct RootView: View {
     @EnvironmentObject var settings: SettingsStore
     @ObservedObject var library: Library
     @State private var startWidth: Double?
+    @State private var versionName = ""
 
     var body: some View {
         let theme = settings.theme
@@ -19,12 +20,13 @@ struct RootView: View {
                     }
                     VStack(spacing: 0) {
                         TabBar(theme: theme)
-                        if let editor = workspace.active { FormatBar(editor: editor, tips: workspace.tips, theme: theme).zIndex(1) } // its labels hang over the page
+                        if let editor = workspace.active, workspace.history == nil { FormatBar(editor: editor, tips: workspace.tips, theme: theme).zIndex(1) } // its labels hang over the page
                         ZStack {
-                            EditorStack(workspace: workspace, active: workspace.activeID, count: workspace.tabs.count, paths: workspace.tabs.map(\.path))
+                            EditorStack(workspace: workspace, active: workspace.history == nil ? workspace.activeID : nil, count: workspace.tabs.count, paths: workspace.tabs.map(\.path))
                             if workspace.active == nil { welcome(theme) }
+                            if let history = workspace.history { HistoryView(model: history, theme: theme).id(ObjectIdentifier(history)) }
                         }
-                        if let editor = workspace.active { StatusBar(editor: editor, theme: theme) }
+                        if let editor = workspace.active, workspace.history == nil { StatusBar(editor: editor, theme: theme) }
                     }.background(theme.page)
                 }
             }
@@ -34,6 +36,11 @@ struct RootView: View {
         .overlay(alignment: .bottom) { if let notice = workspace.notice { NoticeView(notice: notice, theme: theme).padding(.bottom, 38).transition(.opacity) } }
         .animation(.easeOut(duration: 0.15), value: workspace.notice?.id)
         .ignoresSafeArea()
+        .alert("Save a version of this note", isPresented: $workspace.savingVersion) {
+            TextField("Name (optional)", text: $versionName)
+            Button("Save") { workspace.saveVersion(name: versionName); versionName = "" }
+            Button("Cancel", role: .cancel) { versionName = "" }
+        } message: { Text("It is kept until you delete it. ") + Text("\(settings.hotkey(.history).key.isEmpty ? "File → Version History" : settings.hotkey(.history).label) shows all versions.") }
         .sheet(isPresented: $workspace.showSettings) { SettingsView().environmentObject(workspace).environmentObject(settings) }
     }
 
@@ -155,6 +162,7 @@ struct FormatBar: View {
             }
             Spacer(minLength: 8)
             if editor.isRunning { button(.stop, "stop.fill", on: true) }
+            button(.history, "clock.arrow.circlepath")
             button(.runAll, "play")
             button(.exportPDF, "arrow.down.doc")
         }

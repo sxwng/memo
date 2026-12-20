@@ -22,6 +22,11 @@ struct Settings: Codable, Equatable {
     /// Keyboard shortcuts that differ from the built-in ones, by command.
     var hotkeys: [String: Hotkey] = [:]
     var terminalChangesMac = false
+    /// A version of a note is saved after this many minutes of editing; 0 is only when it closes.
+    var versionMinutes = 10
+    /// The most versions kept for each note, besides those the person saved; 0 is all.
+    var versionLimit = 100
+    static let versionMinuteChoices = [5, 10, 30, 60, 0], versionLimitChoices = [25, 50, 100, 200, 0]
 
     static let accents: [(name: String, hex: String)] = [
         ("Lavender", "#9B87F5"), ("Blue", "#4C8DF6"), ("Teal", "#2AA5A0"), ("Green", "#4CA866"),
@@ -47,6 +52,9 @@ struct Settings: Codable, Equatable {
         programs = read(.programs, programs)
         hotkeys = read(.hotkeys, hotkeys)
         terminalChangesMac = read(.terminalChangesMac, terminalChangesMac)
+        let minutes = read(.versionMinutes, versionMinutes), limit = read(.versionLimit, versionLimit)
+        if Self.versionMinuteChoices.contains(minutes) { versionMinutes = minutes }
+        if Self.versionLimitChoices.contains(limit) { versionLimit = limit }
     }
 
     var usesTwelveHours: Bool {
@@ -106,7 +114,7 @@ struct Hotkey: Codable, Equatable, Hashable {
 
 /// Everything in Memo's menus. Each can be given another shortcut in Settings.
 enum Command: String, CaseIterable {
-    case newNote, newFolder, closeTab, nextTab, previousTab, exportPDF
+    case newNote, newFolder, closeTab, nextTab, previousTab, exportPDF, saveVersion, history
     case search, find, toggleSidebar, settings
     case bold, italic, underline, highlight, strike, code, link
     case heading1, heading2, heading3, body, bullets, numbers, checkbox, quote, fold, foldAll
@@ -117,7 +125,7 @@ enum Command: String, CaseIterable {
 
     var group: Group {
         switch self {
-        case .newNote, .newFolder, .closeTab, .nextTab, .previousTab, .exportPDF: .notes
+        case .newNote, .newFolder, .closeTab, .nextTab, .previousTab, .exportPDF, .saveVersion, .history: .notes
         case .search, .find, .toggleSidebar, .settings: .find
         case .bold, .italic, .underline, .highlight, .strike, .code, .link: .format
         case .heading1, .heading2, .heading3, .body, .bullets, .numbers, .checkbox, .quote, .fold, .foldAll: .lines
@@ -134,6 +142,8 @@ enum Command: String, CaseIterable {
         case .nextTab: "Next Tab"
         case .previousTab: "Previous Tab"
         case .exportPDF: "Export as PDF"
+        case .saveVersion: "Save Version Now"
+        case .history: "Version History"
         case .search: "Search Notes"
         case .find: "Find in Note"
         case .toggleSidebar: "Show or Hide Sidebar"
@@ -176,6 +186,8 @@ enum Command: String, CaseIterable {
         case .nextTab: Hotkey("\t", .control)
         case .previousTab: Hotkey("\t", [.control, .shift])
         case .exportPDF: Hotkey("e", [.command, .shift])
+        case .saveVersion: Hotkey("s", [.command, .option])
+        case .history: Hotkey("y")
         case .search: Hotkey("f", [.command, .shift])
         case .find: Hotkey("f")
         case .toggleSidebar: Hotkey("\\")
@@ -217,7 +229,7 @@ enum Command: String, CaseIterable {
         default: self == .find || self == .runBlock || self == .runAll
         }
     }
-    var needsNote: Bool { isEditing || [.closeTab, .nextTab, .previousTab, .exportPDF, .stop, .restart].contains(self) }
+    var needsNote: Bool { isEditing || [.closeTab, .nextTab, .previousTab, .exportPDF, .saveVersion, .history, .stop, .restart].contains(self) }
 }
 
 /// Holds the settings, saves them, and works out the current theme.

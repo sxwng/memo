@@ -3,7 +3,7 @@ import { EditorState, Compartment, Prec, Annotation, Transaction, EditorSelectio
 import { EditorView, Decoration, keymap, placeholder, dropCursor } from "@codemirror/view";
 import { syntaxHighlighting, indentUnit, bracketMatching, syntaxTree, ensureSyntaxTree } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
-import { history, defaultKeymap, historyKeymap, undo, redo, selectAll, insertNewlineAndIndent } from "@codemirror/commands";
+import { history, isolateHistory, defaultKeymap, historyKeymap, undo, redo, selectAll, insertNewlineAndIndent } from "@codemirror/commands";
 import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 import { memoMarkdown, readFence, dedent, runnable, embedded, counts } from "./syntax.js";
@@ -11,6 +11,7 @@ import { preview, blocksIn, placeCell, dropCell, cellPlaces, commitCell, reveal,
 import { cells, newCellId, resetCell, applyEvent, sessionCSS, outputHTML, setFrameTheme } from "./output.js";
 import { context, setNotes, redraw } from "./context.js";
 import { renderNote } from "./render.js";
+import { compareNotes } from "./compare.js";
 import { unfinishedMath } from "./math.js";
 import { closers, typePair, deletePair, wrapSelection } from "./pairs.js";
 import { autoMath, mathBefore } from "./automath.js";
@@ -328,15 +329,18 @@ const COMMANDS = {
   undo, redo, selectAll,
 };
 
+/** A graph or diagram as a picture, for pages that only show the note. */
+const figure = (fence, code) => { const kind = embedded(fence.info); return kind && code.trim() ? embedHTML(kind.id, code) : null; };
+
 /** Replaces the text with the smallest change, so the cursor and results stay where they are. */
-function replaceText(text) {
+function replaceText(text, annotations = [external.of(true), Transaction.addToHistory.of(true)]) {
   const now = view.state.doc.toString();
   if (now == text) return;
   let a = 0, b = 0;
   const max = Math.min(now.length, text.length);
   while (a < max && now[a] == text[a]) a++;
   while (b < max - a && now[now.length - 1 - b] == text[text.length - 1 - b]) b++;
-  view.dispatch({ changes: { from: a, to: now.length - b, insert: text.slice(a, text.length - b) }, annotations: [external.of(true), Transaction.addToHistory.of(true)] });
+  view.dispatch({ changes: { from: a, to: now.length - b, insert: text.slice(a, text.length - b) }, annotations });
 }
 
 window.memo = {
@@ -362,6 +366,10 @@ window.memo = {
   },
   setNotes(notes) { if (setNotes(notes)) view.dispatch({ effects: redraw.of(null) }); },
   setText(text) { replaceText(text); },
+  /** Goes back to an earlier version: an edit like any other, which one undo takes back. */
+  restore(text) { replaceText(text, [isolateHistory.of("full")]); },
+  /** A version of the note as static HTML, with what differs from `other` marked if that is given: {html, changes}. */
+  versionHTML(text, other) { return compareNotes(text, other, context, figure); },
   setSettings({ dark, accent, accentText, fontSize, guides, tabSize: size, closePairs, checkSpelling, autoMath: math }) {
     const root = document.documentElement;
     root.dataset.theme = dark ? "dark" : "light";
@@ -435,7 +443,7 @@ window.memo = {
     ensureSyntaxTree(view.state, view.state.doc.length, 5000);
     const outputs = new Map();
     for (const place of view.state.field(cellPlaces)) { const cell = cells.get(place.id); if (cell) outputs.set(place.pos, outputHTML(cell)); }
-    return renderNote(view.state.doc.toString(), context, outputs, (fence, code) => { const kind = embedded(fence.info); return kind && code.trim() ? embedHTML(kind.id, code) : null; });
+    return renderNote(view.state.doc.toString(), context, outputs, figure);
   },
   // For the app's self-test.
   test: { get view() { return view; }, cells, run, runAll, blocksIn, syntaxTree, reveal, syncReveal, cellPlaces, command, folds },

@@ -89,6 +89,11 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     private var library: Library { workspace.library }
     private var pageReady = false
     private var saved = ""
+    /// The note's text as it was last saved.
+    var savedText: String { saved }
+    /// When the first edit was made that no version has yet.
+    private var changedSince: Date?
+    private var versionTimer: DispatchWorkItem?
     private var dirty = false
     private var focus: String?
     private var search: String?
@@ -225,10 +230,40 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
                 let copy = try library.createNote(in: folder, name: "\(title) (other version)", text: disk)
                 workspace.notify("“\(title)” was also changed outside Memo. That version is saved as “\(copy.name)”.")
             }
+            let before = saved, modified = library.dates(path)?.modified ?? Date()
             try library.write(text, to: path)
             saved = text
             sendInfo()
+            if changedSince == nil {
+                // The text from before the first edit is worth keeping too, such as what another app wrote.
+                saveVersion(before, at: modified)
+                changedSince = Date()
+                scheduleVersion()
+            }
         } catch { workspace.show(MemoError("“\(title)” couldn't be saved: \(error.localizedDescription)")) }
+    }
+
+    /// How long a minute is in Settings' "Save a version every … minutes". The tests make it shorter.
+    static var minute: TimeInterval = 60
+
+    private func saveVersion(_ text: String, at date: Date = Date()) {
+        do { try library.history.save(text, of: path, at: date, limit: workspace.settings.value.versionLimit) } catch { NSLog("Memo history: %@", String(describing: error)) }
+    }
+    /// A version is due some minutes after the first edit since the last one, or when the note closes.
+    func scheduleVersion() {
+        versionTimer?.cancel()
+        let minutes = workspace.settings.value.versionMinutes
+        guard let changedSince, minutes > 0 else { return }
+        let work = DispatchWorkItem { [weak self] in self?.saveDueVersion() }
+        versionTimer = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, changedSince.timeIntervalSinceNow + Double(minutes) * Self.minute), execute: work)
+    }
+    private func saveDueVersion() {
+        versionTimer?.cancel()
+        guard changedSince != nil, library.exists(.note(path)) else { return }
+        changedSince = nil
+        saveVersion(saved)
+        workspace.historyChanged(self)
     }
 
     /// Saves anything typed but not yet written, then continues.
@@ -257,6 +292,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     }
 
     func close() {
+        saveDueVersion()
         session.close()
         web.configuration.userContentController.removeAllScriptMessageHandlers()
         web.removeFromSuperview()

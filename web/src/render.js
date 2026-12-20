@@ -107,8 +107,11 @@ export function renderCode(code, info) {
   return out;
 }
 
-/** Renders a whole note. `outputs` maps a code block's start offset to the HTML of its output; `figures(fence, code)` gives the picture for a graph or diagram. */
-export function renderNote(text, context, outputs = new Map(), figures = () => null) {
+/**
+ * A note's lines and blocks in order, as {kind, source, html}. A line's html is open + body + close, so that its words
+ * can be compared with another version's. `outputs` and `figures` are as for renderNote.
+ */
+export function renderPieces(text, context, outputs = new Map(), figures = () => null) {
   const tree = parser.parse(text);
   const slice = (a, b) => text.slice(a, b);
   const blocks = [];
@@ -117,24 +120,31 @@ export function renderNote(text, context, outputs = new Map(), figures = () => n
       if (["FencedCode", "BlockMath", "Table", "HorizontalRule"].includes(ref.name)) { blocks.push(ref.node); return false; }
     },
   });
-  let out = "", pos = 0, b = 0;
+  const pieces = [];
+  let pos = 0, b = 0;
   while (pos <= text.length) {
     let end = text.indexOf("\n", pos);
     if (end < 0) end = text.length;
     while (b < blocks.length && blocks[b].to < pos) b++;
     const block = blocks[b];
     if (block && block.from <= end && block.from >= pos) {
-      const source = slice(block.from, block.to);
-      if (block.name == "HorizontalRule") out += "<hr>";
-      else if (block.name == "Table") out += renderTable(source, context);
-      else if (block.name == "BlockMath") out += `<div class="md-math-block">${renderMath(source.replace(/^\$\$|\$\$\s*$/g, ""), true)}</div>`;
+      const source = slice(block.from, block.to), piece = { kind: block.name, source, html: "" };
+      if (block.name == "HorizontalRule") piece.html = "<hr>";
+      else if (block.name == "Table") piece.html = renderTable(source, context);
+      else if (block.name == "BlockMath") piece.html = `<div class="md-math-block">${renderMath(source.replace(/^\$\$|\$\$\s*$/g, ""), true)}</div>`;
       else {
-        const fence = readFence(block, slice), figure = figures(fence, dedent(fence.code, block.from - pos));
+        const fence = readFence(block, slice), code = dedent(fence.code, block.from - pos), figure = figures(fence, code);
         const label = runnable(fence.info)?.label || fence.info;
-        if (figure) out += figure;
-        else out += `<div class="md-fence">${label ? `<div class="md-fence-label">${escapeHTML(label)}</div>` : ""}<pre>${renderCode(dedent(fence.code, block.from - pos), fence.info)}</pre></div>`;
-        out += outputs.get(block.from) || "";
+        if (figure) { piece.kind = "Figure"; piece.html = figure; }
+        else {
+          piece.open = `<div class="md-fence">${label ? `<div class="md-fence-label">${escapeHTML(label)}</div>` : ""}<pre>`;
+          piece.body = renderCode(code, fence.info);
+          piece.close = "</pre></div>";
+          piece.html = piece.open + piece.body + piece.close;
+        }
+        piece.html += outputs.get(block.from) || "";
       }
+      pieces.push(piece);
       end = text.indexOf("\n", Math.max(block.to, pos));
       if (end < 0) end = text.length;
       pos = end + 1;
@@ -143,13 +153,18 @@ export function renderNote(text, context, outputs = new Map(), figures = () => n
     const line = text.slice(pos, end), info = parseLine(line);
     const body = inline(tree, slice, pos + info.markTo, end, context) || "&#8203;";
     const pad = `style="--level:${info.level}"`;
-    if (info.kind == "heading") out += `<div class="md-line md-h${info.depth}">${body}</div>`;
-    else if (info.kind == "quote") out += `<div class="md-line md-quote">${body}</div>`;
-    else if (info.kind == "check") out += `<div class="md-line md-item${info.checked ? " md-done" : ""}" ${pad}><span class="md-marker"><span class="md-box${info.checked ? " on" : ""}"></span></span><span>${body}</span></div>`;
-    else if (info.kind == "bullet") out += `<div class="md-line md-item" ${pad}><span class="md-marker"><span class="md-bullet">•</span></span><span>${body}</span></div>`;
-    else if (info.kind == "number") out += `<div class="md-line md-item" ${pad}><span class="md-marker">${escapeHTML(line.slice(info.markFrom, info.markTo).trim())}</span><span>${body}</span></div>`;
-    else out += `<div class="md-line" ${pad}>${body}</div>`;
+    const item = (cls, marker) => [`<div class="md-line md-item${cls}" ${pad}><span class="md-marker">${marker}</span><span>`, "</span></div>"];
+    const [open, close] = info.kind == "heading" ? [`<div class="md-line md-h${info.depth}">`, "</div>"]
+      : info.kind == "quote" ? ['<div class="md-line md-quote">', "</div>"]
+      : info.kind == "check" ? item(info.checked ? " md-done" : "", `<span class="md-box${info.checked ? " on" : ""}"></span>`)
+      : info.kind == "bullet" ? item("", '<span class="md-bullet">•</span>')
+      : info.kind == "number" ? item("", escapeHTML(line.slice(info.markFrom, info.markTo).trim()))
+      : [`<div class="md-line" ${pad}>`, "</div>"];
+    pieces.push({ kind: "Line", source: line, open, body, close, html: open + body + close });
     pos = end + 1;
   }
-  return out;
+  return pieces;
 }
+
+/** Renders a whole note. `outputs` maps a code block's start offset to the HTML of its output; `figures(fence, code)` gives the picture for a graph or diagram. */
+export const renderNote = (...note) => renderPieces(...note).map((piece) => piece.html).join("");
