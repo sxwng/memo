@@ -30,6 +30,8 @@ final class Workspace: ObservableObject {
     /// The row whose options are showing.
     @Published var options: Ref?
     @Published var showSettings = false
+    /// Which button of the formatting bar has its label showing.
+    let tips = Tips()
     @Published var notice: Notice?
     /// Raised to put the cursor in the search box.
     @Published var searchFocus = 0

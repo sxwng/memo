@@ -262,6 +262,63 @@ import SwiftUI
             t.equal(sizes, [16, 32, 32, 64, 128, 256, 256, 512, 512, 1024], dark ? "dark" : "light")
         }
     },
+    // The tests say which button the pointer is on: macOS drops most made-up pointer moves in a window that isn't in front.
+    test("Layout", "a label with the shortcut shows under a button of the bar, until it is clicked") { t in
+        try await t.open("N", "text")
+        t.w.sidebarVisible = false
+        let high = t.window.contentView!.bounds.height, tips = t.w.tips
+        /// What is just under the bar, where the labels are, and how far it differs from an empty page (in points from the left).
+        @MainActor func under(_ name: String) async -> NSBitmapImageRep {
+            await t.pause(200)
+            guard let p = t.windowPicture() else { return NSBitmapImageRep() }
+            t.save(p, "tip-\(name)")
+            let scale = CGFloat(p.pixelsWide) / t.window.frame.width
+            return NSBitmapImageRep(cgImage: p.cgImage!.cropping(to: CGRect(x: 0, y: 74 * scale, width: CGFloat(p.pixelsWide), height: 24 * scale))!)
+        }
+        let none = await under("none")
+        @MainActor func span(_ p: NSBitmapImageRep) -> ClosedRange<CGFloat>? {
+            let scale = CGFloat(p.pixelsWide) / t.window.frame.width, y = p.pixelsHigh / 2
+            let different = (0..<p.pixelsWide).filter { p.colorAt(x: $0, y: y) != none.colorAt(x: $0, y: y) }
+            return different.isEmpty ? nil : CGFloat(different.first!) / scale...CGFloat(different.last!) / scale
+        }
+        t.expect(span(none) == nil, "nothing to begin with")
+        tips.enter("bold"); await t.pause(500)
+        let bold = span(await under("bold"))
+        t.expect(bold?.contains(80) == true, "Bold's is under Bold: \(String(describing: bold))")
+        tips.enter("headings")
+        let headings = span(await under("headings"))
+        t.expect((headings?.lowerBound ?? -1) >= 0 && headings?.contains(32) == true, "the first button's: \(String(describing: headings))")
+        tips.enter("exportPDF")
+        let pdf = span(await under("pdf"))
+        t.expect((pdf?.upperBound ?? 9999) < t.window.frame.width && pdf?.contains(1097) == true, "the last button's stays inside the window: \(String(describing: pdf))")
+        for (groupStart, id) in [(80, "bold"), (225, "bullets"), (343, "link"), (502, "diagram"), (1071, "runAll")] {
+            tips.enter(id)
+            let found = span(await under(id))
+            t.expect(found?.contains(CGFloat(groupStart)) == true, "\(id): \(String(describing: found))")
+        }
+        tips.enter("bold")
+        await t.click(NSPoint(x: 80, y: high - 38 - 17))
+        t.expect(tips.shown == nil, "a click takes it away")
+        t.expect(span(await under("clicked")) == nil, "and nothing is left of it")
+    },
+    test("Layout", "labels come after a moment, then follow the pointer, and go away after a click") { t in
+        let tips = Tips()
+        tips.enter("bold"); t.equal(tips.shown, nil, "not while passing over")
+        tips.leave("bold"); await t.pause(500); t.equal(tips.shown, nil, "nor after leaving early")
+        tips.enter("bold"); await t.pause(500); t.equal(tips.shown, "bold")
+        tips.enter("italic"); tips.leave("bold"); t.equal(tips.shown, "italic", "entering before leaving")
+        tips.leave("italic"); t.equal(tips.shown, nil)
+        tips.enter("link"); t.equal(tips.shown, "link", "leaving before entering")
+        tips.dismiss(); await t.pause(500); t.equal(tips.shown, nil, "after a click")
+    },
+    test("Layout", "labels show the shortcuts chosen in Settings") { t in
+        let settings = t.w.settings
+        t.equal(TipLine(.bold, settings).title, "Bold"); t.equal(TipLine(.bold, settings).key, "⌘B")
+        settings.setHotkey(Hotkey("j", [.command, .option]), for: .bold)
+        t.equal(TipLine(.bold, settings).key, "⌥⌘J")
+        settings.setHotkey(Hotkey.none, for: .bold)
+        t.equal(TipLine(.bold, settings).key, "", "no shortcut")
+    },
     test("Layout", "notes open as tabs, once each") { t in
         for n in ["A", "B", "C"] { try t.put(n + ".md", n) }
         try await t.open("A"); try await t.open("B"); try await t.open("C"); try await t.open("A")

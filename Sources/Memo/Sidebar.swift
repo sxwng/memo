@@ -7,6 +7,8 @@ struct IconButton: View {
     var theme: Theme
     var size: CGFloat = 13
     var on = false
+    /// Off for buttons that have a label of Memo's own (see Tips).
+    var systemTip = true
     var action: () -> Void
     @State private var hovering = false
 
@@ -15,7 +17,7 @@ struct IconButton: View {
             Image(systemName: symbol).font(.system(size: size)).foregroundStyle(on ? theme.accent : theme.muted)
                 .frame(width: size + 13, height: size + 12)
                 .background(hovering ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(help).accessibilityLabel(help).onHover { hovering = $0 }
+        }.buttonStyle(.plain).help(systemTip ? help : "").accessibilityLabel(help).onHover { hovering = $0 }
     }
 }
 

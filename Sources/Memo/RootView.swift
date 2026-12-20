@@ -19,7 +19,7 @@ struct RootView: View {
                     }
                     VStack(spacing: 0) {
                         TabBar(theme: theme)
-                        if let editor = workspace.active { FormatBar(editor: editor, theme: theme) }
+                        if let editor = workspace.active { FormatBar(editor: editor, tips: workspace.tips, theme: theme).zIndex(1) } // its labels hang over the page
                         ZStack {
                             EditorStack(workspace: workspace, active: workspace.activeID, count: workspace.tabs.count, paths: workspace.tabs.map(\.path))
                             if workspace.active == nil { welcome(theme) }
@@ -128,8 +128,10 @@ struct FormatBar: View {
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var settings: SettingsStore
     @ObservedObject var editor: EditorController
+    @ObservedObject var tips: Tips
     var theme: Theme
 
+    private static let headings: [Command] = [.heading1, .heading2, .heading3, .body]
     private static let groups: [[(Command, String)]] = [
         [(.bold, "bold"), (.italic, "italic"), (.underline, "underline"), (.highlight, "highlighter"), (.strike, "strikethrough")],
         [(.bullets, "list.bullet"), (.numbers, "list.number"), (.checkbox, "checkmark.square"), (.quote, "text.quote")],
@@ -143,24 +145,27 @@ struct FormatBar: View {
                 Divider()
                 ForEach([Command.fold, .foldAll], id: \.self) { command in Button(command.title) { workspace.perform(command) } }
             } label: { Image(systemName: "textformat.size").font(.system(size: 13)) }
-                .menuStyle(.borderlessButton).fixedSize().help("Headings").padding(.horizontal, 4)
+                .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Headings").padding(.horizontal, 4)
+                .tip("headings", Self.headings.map { TipLine($0, settings) }, tips)
             ForEach(Self.groups.indices, id: \.self) { i in
                 Rectangle().fill(theme.line).frame(width: 1, height: 16).padding(.horizontal, 5)
                 ForEach(Self.groups[i], id: \.0) { command, symbol in
-                    IconButton(symbol: symbol, help: help(command), theme: theme, size: 12.5) { workspace.perform(command) }
+                    button(command, symbol)
                 }
             }
             Spacer(minLength: 8)
-            if editor.isRunning { IconButton(symbol: "stop.fill", help: help(.stop), theme: theme, size: 12, on: true) { workspace.perform(.stop) } }
-            IconButton(symbol: "play", help: help(.runAll), theme: theme, size: 12.5) { workspace.perform(.runAll) }
-            IconButton(symbol: "arrow.down.doc", help: help(.exportPDF), theme: theme, size: 12.5) { workspace.perform(.exportPDF) }
+            if editor.isRunning { button(.stop, "stop.fill", on: true) }
+            button(.runAll, "play")
+            button(.exportPDF, "arrow.down.doc")
         }
         .padding(.horizontal, 10).frame(height: 34)
         .overlay(alignment: .bottom) { Rectangle().fill(theme.line).frame(height: 1) }
+        .tipLabels(tips, theme)
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in tips.dismiss() }
     }
-    private func help(_ command: Command) -> String {
-        let key = settings.hotkey(command)
-        return key.key.isEmpty ? command.title : "\(command.title) (\(key.label))"
+    private func button(_ command: Command, _ symbol: String, on: Bool = false) -> some View {
+        IconButton(symbol: symbol, help: command.title, theme: theme, size: 12.5, on: on, systemTip: false) { tips.dismiss(); workspace.perform(command) }
+            .tip(command.rawValue, [TipLine(command, settings)], tips)
     }
 }
 
