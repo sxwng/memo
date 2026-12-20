@@ -5,10 +5,12 @@ import { syntaxTree, ensureSyntaxTree } from "@codemirror/language";
 import { parseLine, parseTable, formatTable, readFence, runnable, embedded, RUNNABLE, EMBEDDED } from "./syntax.js";
 import { resolveLink } from "./links.js";
 import { renderMath, mathProblem, unfinishedMath } from "./math.js";
+import { replaceInCell } from "./replace.js";
 import { folds, sectionOf, ArrowWidget } from "./folds.js";
 import { renderInline, readImage, imageURL } from "./render.js";
 import { cells, drawOutput } from "./output.js";
 import { EmbedWidget, readEmbed, leaveBlock } from "./embed.js";
+import { pictureAfter } from "./pictures.js";
 import { context, redraw } from "./context.js";
 import { send } from "./bridge.js";
 
@@ -357,6 +359,7 @@ class TableWidget extends WidgetType {
         td.addEventListener("keydown", (e) => {
           if (active?.td != td) return;
           const last = table.rows.length - 1;
+          if (e.key == "Tab" || e.key == "Enter") replaceInCell("\n", 0);
           if (e.key == "Tab") {
             e.preventDefault();
             const next = row * table.columns + column + (e.shiftKey ? -1 : 1);
@@ -374,6 +377,7 @@ class TableWidget extends WidgetType {
           else if (e.key == "ArrowUp" && row > 0) { e.preventDefault(); go(row - 1, column); }
           e.stopPropagation();
         });
+        td.addEventListener("input", (e) => { if (active?.td == td && e.inputType == "insertText" && !e.isComposing && e.data?.length == 1) replaceInCell(e.data, 1); });
         td.addEventListener("paste", (e) => {
           e.preventDefault(); e.stopPropagation();
           document.execCommand("insertText", false, (e.clipboardData.getData("text/plain") || "").replace(/\s*\n\s*/g, " "));
@@ -446,9 +450,12 @@ export function blocksIn(state, from = 0, to = state.doc.length) {
   return found;
 }
 
+const hidden = Decoration.replace({ block: true }), atom = Decoration.mark({});
+
+/** The block decorations, and the picture lines under graphs and diagrams, which are hidden and skipped over. */
 function buildBlocks(state) {
   const shown = state.field(reveal), places = state.field(cellPlaces), doc = state.doc;
-  const decorations = [];
+  const decorations = [], atoms = [];
   for (const node of blocksIn(state)) {
     const first = doc.lineAt(node.from), last = doc.lineAt(node.to);
     if (node.name == "Table") {
@@ -466,6 +473,11 @@ function buildBlocks(state) {
         const open = !embed.closed || node.from != first.from || touches(shown, first.from, last.to);
         const widget = new EmbedWidget(embed.kind, embed.source, open);
         decorations.push(open ? Decoration.widget({ widget, block: true, side: 1 }).range(last.to) : Decoration.replace({ widget, block: true }).range(first.from, last.to));
+        const picture = embed.closed && pictureAfter(doc, node, embed.kind);
+        if (picture) {
+          decorations.push(hidden.range(picture.from, picture.to));
+          atoms.push(atom.range(last.to, Math.min(doc.length, picture.to + 1)));
+        }
         continue;
       }
       const place = places.find((p) => p.pos == node.from);
@@ -473,7 +485,7 @@ function buildBlocks(state) {
       if (cell) decorations.push(Decoration.widget({ widget: new OutputWidget(cell), block: true, side: 1 }).range(last.to));
     }
   }
-  return Decoration.set(decorations, true);
+  return { decorations: Decoration.set(decorations, true), atoms: Decoration.set(atoms, true) };
 }
 
 const blockField = StateField.define({
@@ -485,8 +497,10 @@ const blockField = StateField.define({
       || tr.effects.some((e) => e.is(redraw));
     return stale ? buildBlocks(tr.state) : value;
   },
-  provide: (field) => EditorView.decorations.from(field),
+  provide: (field) => [EditorView.decorations.from(field, (v) => v.decorations), EditorView.atomicRanges.from(field, (v) => () => v.atoms)],
 });
+/** Whether [from, to) is in a hidden picture line. */
+const inPicture = (state, from, to) => { let found = false; state.field(blockField).atoms.between(from, to, () => { found = true; return false; }); return found; };
 
 // MARK: formatting inside lines
 
@@ -547,6 +561,7 @@ function buildInline(view) {
         if (name == "Image") {
           if (seen.has(key)) return false;
           seen.add(key);
+          if (inPicture(state, ref.from, ref.to)) return false;
           const widget = new ImageWidget(readImage(ref.node, slice));
           if (!widget.image.src || slice(ref.from, ref.to).includes("\n")) return false;
           if (touches(shown, ref.from, ref.to)) {

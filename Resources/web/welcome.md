@@ -1,0 +1,68 @@
+This is a note like any other. Try things out in it, and delete it when you're done. Help → Welcome Note brings it back.
+
+## Writing
+
+Notes format as you type. Click a line to see its symbols, and click away to hide them.
+
+- Type `**bold**`, `*italic*`, `==highlight==` or `~~strikethrough~~`, or use the buttons above the note.
+- Start a line with `# ` for a heading. The arrow beside a heading collapses what is under it.
+- Start a line with `- ` for a list, `1. ` for a numbered one, and `[-] ` for a checkbox.
+- Type `-->` and then a space: it becomes →. Settings → Replacements lists the others.
+
+[-] Tick this box
+
+Equations use LaTeX: $E = mc^2$, or on lines of their own:
+
+$$
+\int_0^1 x^2 \, dx = \frac{1}{3}
+$$
+
+Link to another note by putting its name in brackets, like [Welcome to Memo]. Paste or drag in an image and it is saved in the `imgs` folder.
+
+| Shortcut | Does |
+| --- | --- |
+| ⌘N | New note |
+| ⇧⌘F | Search all notes |
+| ⌘Y | Version history |
+| ⌘, | Settings |
+
+## Code
+
+Click in the block and press ⌘↩ to run it. Variables carry over to the next block of the same language.
+
+```python
+name = "Memo"
+print(f"Hello from {name}!")
+```
+
+```python
+print(name.upper(), 2 ** 10)
+```
+
+Python, Java, C++, JavaScript, R, HTML and terminal blocks all run here. If one says a program is missing, Settings → Code tells you where to get it.
+
+## Graphs
+
+Drag the slider, drag the graph to move it, and pinch to zoom.
+
+```graph
+a = 1 [0, 3]
+y = a sin x
+y = x^2 / 4
+```
+
+## Diagrams
+
+Double-click an empty place to add a box, and drag the dot on a box's side to another box to connect them.
+
+```diagram
+idea: An idea {round, purple}
+note: A note {blue}
+done: Done {green}
+idea -> note: write it down
+note -> done
+```
+
+## Where things are kept
+
+Every note is an ordinary `.md` file in the Memos folder, which Settings → Storage shows. Graphs and diagrams also get a picture beside them, so other apps and devices can show them.

@@ -15,6 +15,7 @@ enum MainMenu {
             holder.submenu = menu
             bar.addItem(holder)
             if title == "Window" { NSApp.windowsMenu = menu }
+            if title == "Help" { NSApp.helpMenu = menu }
         }
         func item(_ title: String, _ action: Selector, _ key: String = "", _ flags: NSEvent.ModifierFlags = .command, to receiver: AnyObject? = nil) -> NSMenuItem {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
@@ -46,6 +47,7 @@ enum MainMenu {
             return made
         }
         menu("Window", [item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"), item("Zoom", #selector(NSWindow.performZoom(_:))), line(), command(.nextTab), command(.previousTab), line()] + numbers)
+        menu("Help", [item("Welcome Note", #selector(AppDelegate.openWelcome(_:)), to: target), item("Set Up Memo…", #selector(AppDelegate.openSetup(_:)), to: target)])
         return bar
     }
 }
@@ -67,22 +69,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         #if MEMO_TESTS
         TestRun.start(self)
         #else
-        open(Library.standardRoot, in: NSWindow.self)
+        let root = NotesFolder.current
+        // A folder Memo has used has its hidden .memo folder; one without it means Memo is new here.
+        let firstTime = !NotesFolder.setUp && !FileManager.default.fileExists(atPath: root.appendingPathComponent(".memo").path)
+        open(root, in: NSWindow.self)
         window.center()
         window.setFrameAutosaveName("Memo")
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        if firstTime { showSetup(firstTime: true) } else { NotesFolder.setUp = true }
         #endif
     }
 
     /// Sets up the window on a Memos folder.
     func open(_ root: URL, in kind: NSWindow.Type) {
-        let library = Library(root: root)
-        let settings = SettingsStore(file: library.dataFolder.appendingPathComponent("settings.json"))
-        settings.noteSystemAppearance(NSApp.effectiveAppearance)
-        workspace = Workspace(library: library, settings: settings, resources: Bundle.main.resourceURL!)
-        settings.changed = { [weak self] in self?.settingsChanged() }
-
         window = kind.init(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "Memo"
         window.titleVisibility = .hidden
@@ -91,10 +91,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         window.minSize = NSSize(width: 620, height: 400)
         window.tabbingMode = .disallowed
         window.delegate = self
+        attach(root)
+    }
+
+    /// Shows the notes in `root` in the window, with the settings kept there.
+    private func attach(_ root: URL) {
+        let library = Library(root: root)
+        let settings = SettingsStore(file: library.dataFolder.appendingPathComponent("settings.json"))
+        settings.noteSystemAppearance(NSApp.effectiveAppearance)
+        workspace = Workspace(library: library, settings: settings, resources: Bundle.main.resourceURL!)
+        settings.changed = { [weak self] in self?.settingsChanged() }
         window.contentView = NSHostingView(rootView: RootView(library: library).environmentObject(workspace).environmentObject(settings))
         workspace.window = window
+        shownKeys = nil
         settingsChanged()
+        workspaceChanged?()
     }
+    /// Called when the window shows another folder's notes, so the setup window can follow.
+    var workspaceChanged: (() -> Void)?
+
+    /// Keeps the notes in another folder from now on: moves them there, or opens the notes already there (see
+    /// NotesFolder.plan). Everything open is saved and closed first; the settings go along with the notes.
+    func useFolder(_ target: URL, done: @escaping (Error?) -> Void) {
+        let old = workspace.library.root, target = target.standardizedFileURL
+        let plan = NotesFolder.plan(from: old, to: target)
+        if case .same = plan { return done(nil) }
+        workspace.showSettings = false
+        workspace.closeHistory()
+        workspace.flushAll { [self] in
+            workspace.remember()
+            let settings = workspace.settings.value
+            workspace.editors.values.forEach { $0.close() }
+            do {
+                if case .move = plan { try NotesFolder.move(from: old, to: target) }
+                else { try NotesFolder.keepSettings(settings, in: target) }
+            } catch {
+                let before = workspace!
+                attach(old) // as it was
+                workspace.carryOver(from: before)
+                return done(error)
+            }
+            NotesFolder.current = target
+            let before = workspace!
+            attach(target)
+            workspace.carryOver(from: before)
+            done(nil)
+        }
+    }
+
+    /// The setup window: on the first launch, and from Help → Set Up Memo.
+    private var setup: SetupWindow?
+    func showSetup(firstTime: Bool = false) {
+        if let setup { setup.window.makeKeyAndOrderFront(nil); return }
+        let made = SetupWindow(app: self, firstTime: firstTime)
+        made.closed = { [weak self] in self?.setup = nil; NotesFolder.setUp = true }
+        setup = made
+        made.show(over: window)
+    }
+    var setupWindow: SetupWindow? { setup }
+    @objc func openSetup(_ sender: Any?) { showSetup() }
+    @objc func openWelcome(_ sender: Any?) { workspace.openWelcome() }
 
     private func settingsChanged() {
         let settings = workspace.settings
@@ -110,6 +166,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     // The window closes with the app's work kept; clicking the Dock icon brings it back.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { window.makeKeyAndOrderFront(nil); return true }
+    /// This Mac's text replacements may have been changed in System Settings.
+    func applicationDidBecomeActive(_ notification: Notification) { workspace?.editors.values.forEach { $0.sendSettings() } }
     func applicationDidResignActive(_ notification: Notification) { workspace?.flushAll {} }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         var answered = false

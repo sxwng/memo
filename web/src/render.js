@@ -1,6 +1,6 @@
 // Turns a note into static HTML: whole notes for PDF export, and single pieces (table cells) for the editor.
 import { classHighlighter, highlightCode } from "@lezer/highlight";
-import { parser, parseLine, parseTable, readFence, dedent, codeLanguage, runnable } from "./syntax.js";
+import { parser, parseLine, parseTable, readFence, dedent, codeLanguage, runnable, PICTURE } from "./syntax.js";
 import { resolveLink } from "./links.js";
 import { renderMath } from "./math.js";
 import { escapeHTML } from "./html.js";
@@ -148,6 +148,12 @@ export function renderPieces(text, context, outputs = new Map(), figures = () =>
       end = text.indexOf("\n", Math.max(block.to, pos));
       if (end < 0) end = text.length;
       pos = end + 1;
+      // The picture of a graph or diagram, for other apps: the figure above already shows it.
+      if (piece.kind == "Figure" && pos <= text.length) {
+        let after = text.indexOf("\n", pos);
+        if (after < 0) after = text.length;
+        if (PICTURE.test(text.slice(pos, after))) pos = after + 1;
+      }
       continue;
     }
     const line = text.slice(pos, end), info = parseLine(line);

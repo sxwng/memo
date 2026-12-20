@@ -15,7 +15,7 @@ struct TestFailure: Error { var message: String }
 /// `Memo --tests <folder> [--only text] [--from n]`, in builds made by test.sh. Each test gets its own empty Memos
 /// folder and window inside <folder>. The window is off screen and never takes the keyboard.
 @MainActor enum TestRun {
-    static let all = organizationTests + writingTests + codeTests + imageTests + exportTests + settingsTests + layoutTests + searchTests + safetyTests + terminalTests + graphTests + diagramTests + historyTests
+    static let all = organizationTests + writingTests + codeTests + imageTests + exportTests + settingsTests + layoutTests + searchTests + safetyTests + terminalTests + graphTests + diagramTests + historyTests + pictureTests + setupTests
 
     static func start(_ app: AppDelegate) {
         func argument(_ name: String) -> String? {
@@ -26,6 +26,9 @@ struct TestFailure: Error { var message: String }
         let out = URL(fileURLWithPath: folder, isDirectory: true).resolvingSymlinksInPath()
         let only = argument("--only")?.lowercased(), from = Int(argument("--from") ?? "") ?? 0
         Packages.shared.root = out.appendingPathComponent("packages", isDirectory: true) // never the real ones
+        Replacements.mac = { [:] }
+        NotesFolder.defaults = UserDefaults(suiteName: "memo-tests")! // never the choices of a Memo in use
+        NotesFolder.defaults.removePersistentDomain(forName: "memo-tests")
         setvbuf(stdout, nil, _IOLBF, 0)
         Task { @MainActor in
             for (i, test) in all.enumerated() where i >= from && (only.map { "\(test.area) \(test.name)".lowercased().contains($0) } ?? true) {
@@ -92,6 +95,7 @@ final class TestWindow: NSWindow {
         window.contentView = nil
     }
     func close() async {
+        app.setupWindow?.window.close()
         sessions.forEach { $0.close() }
         await quit()
         try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
@@ -254,7 +258,12 @@ final class TestWindow: NSWindow {
         view.cacheDisplay(in: view.bounds, to: canvas)
         return canvas
     }
-    func save(_ picture: NSBitmapImageRep, _ name: String) { try? picture.representation(using: .png, properties: [:])?.write(to: pictures.appendingPathComponent(name + ".png")) }
+    /// Pictures go with the test's results, and also to $MEMO_TEST_PICTURES when that is set, to look at after a run that passed.
+    func save(_ picture: NSBitmapImageRep, _ name: String) {
+        guard let data = picture.representation(using: .png, properties: [:]) else { return }
+        try? data.write(to: pictures.appendingPathComponent(name + ".png"))
+        if let keep = ProcessInfo.processInfo.environment["MEMO_TEST_PICTURES"] { try? data.write(to: URL(fileURLWithPath: keep).appendingPathComponent(name + ".png")) }
+    }
     func pagePicture(_ editor: EditorController) async -> NSBitmapImageRep? {
         let image: NSImage? = await withCheckedContinuation { go in editor.web.takeSnapshot(with: nil) { image, _ in go.resume(returning: image) } }
         return image?.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))

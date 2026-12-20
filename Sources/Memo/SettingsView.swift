@@ -2,11 +2,12 @@ import SwiftUI
 
 struct SettingsView: View {
     enum Page: String, CaseIterable {
-        case appearance = "Appearance", editor = "Editor", code = "Code", time = "Date & Time", shortcuts = "Shortcuts", storage = "Storage"
+        case appearance = "Appearance", editor = "Editor", replace = "Replacements", code = "Code", time = "Date & Time", shortcuts = "Shortcuts", storage = "Storage"
         var symbol: String {
             switch self {
             case .appearance: "paintpalette"
             case .editor: "text.cursor"
+            case .replace: "arrow.left.arrow.right"
             case .code: "curlybraces"
             case .time: "clock"
             case .shortcuts: "keyboard"
@@ -71,6 +72,7 @@ struct SettingsView: View {
                 toggle("Check spelling", \.checkSpelling, "Underlines misspelled words as you write, except in code and equations.")
                 toggle("Turn typed math into equations", \.autoMath, "3^5 becomes $3^5$ when you type a space or Return after it. It needs a number and a sign like ^ + * or =, so I/O, 1/2 and 12/19 stay as typed. Undo brings back what you typed.")
             }
+        case .replace: ReplacementSettings(theme: theme)
         case .code:
             form {
                 row("Tab size") { Stepper("\(settings.value.codeTabSize) space\(settings.value.codeTabSize == 1 ? "" : "s")", value: $settings.value.codeTabSize, in: 1...8) }
@@ -110,10 +112,8 @@ struct SettingsView: View {
             }
         case .storage:
             form {
-                Text("Everything Memo saves is in one folder on this Mac:").font(.system(size: 13))
-                Text(workspace.library.root.path(percentEncoded: false)).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
-                Button("Show in Finder") { workspace.showInFinder(.folder("")) }
-                Text("Notes are ordinary .md files. Images are in imgs; settings and earlier versions are in a hidden folder called .memo.").font(.system(size: 12)).foregroundStyle(theme.muted)
+                FolderSettings(theme: theme)
+                toggle("Pictures of graphs and diagrams", \.savePictures, "Keeps a picture of each graph and diagram in imgs, linked under it, so other apps and devices show it too. Memo hides these links.")
                 Divider()
                 VersionSettings(theme: theme)
             }
@@ -205,6 +205,42 @@ private struct HotkeyRow: View {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         recording = false
+    }
+}
+
+/// Where the notes are kept, and moving them elsewhere, such as to iCloud Drive.
+private struct FolderSettings: View {
+    @EnvironmentObject var workspace: Workspace
+    var theme: Theme
+    @State private var asking: URL?
+    @State private var problem: String?
+
+    var body: some View {
+        let root = workspace.library.root
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Everything Memo saves is in one folder:").font(.system(size: 13))
+            HStack(spacing: 8) {
+                Image(systemName: NotesFolder.isInICloud(root) ? "icloud" : "folder").foregroundStyle(theme.muted)
+                Text(NotesFolder.describe(root)).font(.system(size: 13, weight: .medium)).textSelection(.enabled).help(root.path(percentEncoded: false))
+            }
+            HStack {
+                Button("Show in Finder") { workspace.showInFinder(.folder("")) }
+                if let drive = NotesFolder.iCloudRoot, !NotesFolder.isInICloud(root) { Button("Move to iCloud Drive…") { asking = drive } }
+                if !NotesFolder.same(root, Library.standardRoot) { Button("Move to This Mac…") { asking = Library.standardRoot } }
+                Button("Choose Folder…") { if let url = NotesFolder.choose(starting: root.deletingLastPathComponent()) { asking = url } }
+            }
+            Text("Notes are ordinary .md files. Images are in imgs; settings and earlier versions are in a hidden folder called .memo. In iCloud Drive, they are on your other devices too.").font(.system(size: 12)).foregroundStyle(theme.muted)
+            if let problem { Text(problem).font(.system(size: 12)).foregroundStyle(Color(hex: "#C2353B")) }
+        }
+        .confirmationDialog(asking.map { NotesFolder.plan(from: root, to: $0) == .move ? "Move your notes to \(NotesFolder.describe($0))?" : "Use \(NotesFolder.describe($0))?" } ?? "",
+                            isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { target in
+            Button(NotesFolder.plan(from: root, to: target) == .move ? "Move Notes" : "Use This Folder") {
+                problem = nil
+                (NSApp.delegate as? AppDelegate)?.useFolder(target) { error in if let error { workspace.show(error) } }
+            }
+        } message: { target in
+            Text(NotesFolder.explain(NotesFolder.plan(from: root, to: target), from: root, to: target) + " Open notes are saved and closed first.")
+        }
     }
 }
 

@@ -16,6 +16,12 @@ struct Settings: Codable, Equatable {
     var closePairs = true
     var checkSpelling = true
     var autoMath = false
+    /// Whether --> becomes → and so on, with this Mac's own replacements too or not (see Replacements).
+    var replaceText = true
+    var macReplacements = true
+    var ownReplacements: [Replacement] = []
+    /// Built-in replacements that were turned on or off, by what is typed.
+    var replacementChoices: [String: Bool] = [:]
     var codeTabSize = 4
     /// Programs that run code blocks, by language id; missing means "find it automatically".
     var programs: [String: String] = [:]
@@ -26,6 +32,8 @@ struct Settings: Codable, Equatable {
     var versionMinutes = 10
     /// The most versions kept for each note, besides those the person saved; 0 is all.
     var versionLimit = 100
+    /// Whether graphs and diagrams get a picture beside them, for other apps and devices.
+    var savePictures = true
     static let versionMinuteChoices = [5, 10, 30, 60, 0], versionLimitChoices = [25, 50, 100, 200, 0]
 
     static let accents: [(name: String, hex: String)] = [
@@ -48,10 +56,15 @@ struct Settings: Codable, Equatable {
         closePairs = read(.closePairs, closePairs)
         checkSpelling = read(.checkSpelling, checkSpelling)
         autoMath = read(.autoMath, autoMath)
+        replaceText = read(.replaceText, replaceText)
+        macReplacements = read(.macReplacements, macReplacements)
+        ownReplacements = read(.ownReplacements, ownReplacements).filter { !$0.typed.isEmpty }
+        replacementChoices = read(.replacementChoices, replacementChoices)
         codeTabSize = min(8, max(1, read(.codeTabSize, codeTabSize)))
         programs = read(.programs, programs)
         hotkeys = read(.hotkeys, hotkeys)
         terminalChangesMac = read(.terminalChangesMac, terminalChangesMac)
+        savePictures = read(.savePictures, savePictures)
         let minutes = read(.versionMinutes, versionMinutes), limit = read(.versionLimit, versionLimit)
         if Self.versionMinuteChoices.contains(minutes) { versionMinutes = minutes }
         if Self.versionLimitChoices.contains(limit) { versionLimit = limit }

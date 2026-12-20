@@ -224,17 +224,18 @@ final class Library: ObservableObject {
 
     /// The next image file for a note. Images keep their names when notes are moved or renamed, so another note may
     /// already have used this name: a number is taken while its file exists or any note still links to it.
-    private func nextImage(for note: String, type: String) throws -> URL {
+    /// `kind` is img, or graph or diagram for the pictures Memo draws of those.
+    private func nextImage(for note: String, type: String, kind: String = "img") throws -> URL {
         let folder = root.appendingPathComponent(Self.imageFolder, isDirectory: true)
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = Self.imageName(for: note), prefix = (name + "_img").folded
+        let name = Self.imageName(for: note), prefix = (name + "_" + kind).folded
         func number(_ file: Substring) -> Int? { file.hasPrefix(prefix) ? Int(file.dropFirst(prefix.count).prefix { $0 != "." }) : nil }
         var last = try files.contentsOfDirectory(atPath: folder.path).compactMap { number($0.folded[...]) }.max() ?? 0
         for path in notes {
             guard let text = try? read(path).folded, text.contains(prefix) else { continue }
             for part in text.split(separator: "\(Self.imageFolder)/").dropFirst() { last = max(last, number(part) ?? 0) }
         }
-        return folder.appendingPathComponent("\(name)_img\(last + 1).\(type.lowercased())")
+        return folder.appendingPathComponent("\(name)_\(kind)\(last + 1).\(type.lowercased())")
     }
     /// Markdown ends an address at a space or parenthesis, so those are written as %20 and so on.
     private func link(_ image: URL) -> String {
@@ -254,6 +255,56 @@ final class Library: ObservableObject {
         let url = try nextImage(for: note, type: source.pathExtension)
         if move { try files.moveItem(at: source, to: url) } else { try files.copyItem(at: source, to: url) }
         return link(url)
+    }
+
+    // MARK: pictures of graphs and diagrams
+
+    /// Under each graph and diagram, a note links to a picture of it, for other apps and devices. Which version of
+    /// the block each picture shows is kept here, by file name, so it is drawn again only when the block changed.
+    private var picturesFile: URL { dataFolder.appendingPathComponent("pictures.json") }
+    static let pictureKinds: Set<String> = ["graph", "diagram"]
+    static func isPictureName(_ name: String) -> Bool {
+        name.wholeMatch(of: /[^\/()\s]+_(graph|diagram)[0-9]+\.png/) != nil
+    }
+    /// What each picture on file shows, {file name: fingerprint}, leaving out any whose file is gone.
+    var pictures: [String: String] {
+        let all = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: picturesFile))) ?? [:]
+        let folder = root.appendingPathComponent(Self.imageFolder, isDirectory: true)
+        return all.filter { files.fileExists(atPath: folder.appendingPathComponent($0.key).path) }
+    }
+    private func setPicture(_ name: String, _ hash: String?) {
+        var all = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: picturesFile))) ?? [:]
+        all[name] = hash
+        try? JSONEncoder().encode(all).write(to: picturesFile, options: .atomic)
+    }
+    /// Files the picture of a graph or diagram: under `name`, or under a new name for `note`. Returns the name.
+    @discardableResult
+    func savePicture(_ data: Data, kind: String, name: String?, hash: String, note: String) throws -> String {
+        guard Self.pictureKinds.contains(kind), let image = NSBitmapImageRep(data: data), image.pixelsWide > 0 else { throw MemoError("That isn't a picture.") }
+        let folder = root.appendingPathComponent(Self.imageFolder, isDirectory: true)
+        let url: URL
+        if let name, Self.isPictureName(name) {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            url = folder.appendingPathComponent(name)
+            // The same picture again changes nothing, so nothing is synced again either.
+            if (try? Data(contentsOf: url)) == data { setPicture(name, hash); return name }
+            try data.write(to: url, options: .atomic)
+        } else {
+            url = try nextImage(for: note, type: "png", kind: kind)
+            try data.write(to: url, options: .withoutOverwriting)
+        }
+        setPicture(url.lastPathComponent, hash)
+        return url.lastPathComponent
+    }
+    /// A picture `note` no longer uses. Only Memo's own graph and diagram pictures are ever deleted this way, and only
+    /// when no other note links to them.
+    func dropPicture(_ name: String, from note: String) {
+        guard Self.isPictureName(name) else { return }
+        let url = root.appendingPathComponent(Self.imageFolder, isDirectory: true).appendingPathComponent(name)
+        let link = "\(Self.imageFolder)/\(name)".folded
+        if notes.contains(where: { $0 != note && (try? read($0).folded.contains(link)) == true }) { return }
+        try? files.removeItem(at: url)
+        setPicture(name, nil)
     }
 
     // MARK: noticing changes made outside Memo

@@ -76,6 +76,29 @@ final class Workspace: ObservableObject {
         restoring = false
         if library.problem == nil { library.history.cleanUp() }
     }
+    /// After the window moves to another folder: what the tests changed about the old workspace.
+    func carryOver(from old: Workspace) {
+        isTesting = old.isTesting
+        downloads = old.downloads
+        log = old.log
+        openInBrowser = old.openInBrowser
+        selectInFinder = old.selectInFinder
+        library.discard = old.library.discard
+    }
+
+    /// Opens the Welcome note, putting a fresh copy at the top of Memos if there is none.
+    static let welcomeName = "Welcome to Memo"
+    func openWelcome() {
+        let name = Self.welcomeName
+        if !library.exists(.note(name)) {
+            do {
+                let text = try String(contentsOf: resources.appendingPathComponent("web/welcome.md"), encoding: .utf8)
+                _ = try library.createNote(in: "", name: name, text: text)
+            } catch { return show(MemoError("The Welcome note couldn't be made: \(error.localizedDescription)")) }
+        }
+        open(name, newTab: true, focus: nil)
+    }
+
     func remember() {
         guard !restoring, library.problem == nil else { return }
         let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth)

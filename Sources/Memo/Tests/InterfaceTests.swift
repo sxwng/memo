@@ -8,7 +8,7 @@ import SwiftUI
         let s = Settings()
         t.expect(s.appearance == .system && s.clock == .system, "follow the Mac")
         t.equal(Settings.accents[0].name, "Lavender"); t.equal(s.accent, Settings.accents[0].hex)
-        t.expect(s.showWords && s.showCharacters && s.indentGuides && s.closePairs && s.checkSpelling && !s.autoMath && !s.terminalChangesMac && s.versionMinutes == 10 && s.versionLimit == 100 && s.codeTabSize == 4 && s.hotkeys.isEmpty, "\(s)")
+        t.expect(s.showWords && s.showCharacters && s.indentGuides && s.closePairs && s.checkSpelling && !s.autoMath && s.replaceText && s.macReplacements && s.ownReplacements.isEmpty && !s.terminalChangesMac && s.versionMinutes == 10 && s.versionLimit == 100 && s.codeTabSize == 4 && s.hotkeys.isEmpty, "\(s)")
     },
     test("Settings", "are kept in Memos, through a relaunch") { t in
         t.w.settings.value.fontSize = 21; t.w.settings.value.accent = "#EE7560"; t.w.settings.value.clock = .twelve
@@ -88,6 +88,88 @@ import SwiftUI
         await t.pause(120)
         await t.type(" 4^2 ")
         t.equal(await t.text(editor), want + " 4^2 ", "and off again")
+    },
+    test("Settings", "text is replaced as you type, and that can be turned off") { t in
+        let editor = try await t.open("N", "")
+        await t.type("a --> b, x <= 5 (c) 3/4 f(c) ")
+        t.equal(await t.text(editor), "a → b, x ≤ 5 © 3/4 f(c) ")
+        await t.type("wait...\nok -->\n")
+        t.equal(await t.text(editor), "a → b, x ≤ 5 © 3/4 f(c) wait…\nok →\n", "by Return too")
+        await t.type("and --> "); await t.key("z", 6, .command)
+        await t.type("so")
+        t.expect((await t.text(editor)).hasSuffix("and --> so"), "undo brings it back")
+        try await t.wait("saving") { t.saved("N.md").hasSuffix("and --> so") }
+        t.w.settings.value.replaceText = false
+        await t.pause(120)
+        await t.type(" x --> y")
+        t.expect((await t.text(editor)).hasSuffix("x --> y"), "off")
+    },
+    test("Settings", "replacements can be chosen, added, and taken from this Mac") { t in
+        Replacements.mac = { ["omw": "On my way!", "-->": "mac arrow", "(r)": "mac r"] }
+        defer { Replacements.mac = { [:] } }
+        let editor = try await t.open("N", ""), fractions = Replacements.groups.last!, half = fractions.entries[0], arrows = Replacements.groups[0]
+        t.expect(t.w.settings.value.addReplacement(" --> ", " own arrow ") == nil && t.w.settings.value.addReplacement("sig", "Best,") == nil, "added")
+        t.w.settings.value.setReplaces(true, half, in: fractions)
+        t.w.settings.value.setReplaces(false, arrows.entries.first { $0.typed == "<--" }!, in: arrows)
+        await t.pause(150)
+        await t.type("--> (r) omw sig 1/2 <-- <-> ")
+        t.equal(await t.text(editor), "own arrow mac r On my way! Best, ½ <-- ↔ ", "your own first, then the Mac's, then Memo's")
+        t.w.settings.value.macReplacements = false
+        t.expect(t.w.settings.value.addReplacement("sig", "Cheers,") == nil && t.w.settings.value.ownReplacements.count == 2, "changed, not added twice")
+        await t.pause(150)
+        await t.type("(r) omw sig ")
+        let later = await t.text(editor)
+        t.expect(later.hasSuffix("↔ ® omw Cheers, "), later)
+        for (typed, becomes) in [("", "x"), ("x", " "), ("a", "a"), (String(repeating: "x", count: 101), "y")] { t.expect(t.w.settings.value.addReplacement(typed, becomes) != nil, "“\(typed)” can't be added") }
+        await t.quit(); t.launch()
+        let s = t.w.settings.value
+        t.expect(s.ownReplacements.map(\.typed) == ["sig", "-->"] && s.replacementChoices == ["1/2": true, "<--": false] && !s.macReplacements, "kept: \(s)")
+        t.expect(!t.saved(".memo/settings.json").contains("On my way"), "the Mac's own aren't copied into Memos")
+    },
+    test("Settings", "Return in the fields for a new replacement adds it, and doesn't close Settings") { t in
+        let view = NSHostingView(rootView: SettingsView(page: .replace).environmentObject(t.w).environmentObject(t.w.settings))
+        let holder = TestWindow(contentRect: NSRect(x: -20000, y: 0, width: 660, height: 480), styleMask: .titled, backing: .buffered, defer: false)
+        holder.isReleasedWhenClosed = false
+        holder.contentView = view
+        holder.orderFrontRegardless()
+        t.w.showSettings = true // the sheet; this copy of its content can be typed in
+        defer { t.w.showSettings = false; holder.orderOut(nil) }
+        await t.pause(300)
+        func fields(_ v: NSView) -> [NSTextField] { (v as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? v.subviews.flatMap(fields) }
+        let found = fields(view)
+        guard found.count == 2 else { throw TestFailure(message: "\(found.count) fields") }
+        for (field, text) in zip(found, ["brb", "be right back"]) {
+            holder.makeFirstResponder(field)
+            (holder.firstResponder as? NSTextView)?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+            await t.pause(50)
+        }
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            holder.sendEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: holder.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+        }
+        await t.pause(200)
+        t.equal(t.w.settings.value.ownReplacements, [Replacement(typed: "brb", becomes: "be right back")])
+        t.expect(t.w.showSettings, "Settings stays open")
+        let canvas = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+        view.cacheDisplay(in: view.bounds, to: canvas)
+        t.save(canvas, "settings-own")
+    },
+    test("Settings", "text is replaced in tables, but not in code or equations") { t in
+        let editor = try await t.open("T", "| a | b |\n| --- | --- |\n| 1 | 2 |\n\nend")
+        await t.blur(editor)
+        await t.click(editor, "document.querySelectorAll('.md-table td')[0]")
+        await t.type(" --> x ...")
+        await t.press(TestApp.tab)
+        await t.type(" <-- `a --> b` c")
+        await t.press(TestApp.escape); await t.pause(120)
+        let table = await t.text(editor)
+        t.expect(table.contains("| 1 → x … | 2 ← `a --> b` c |"), table)
+        let code = try await t.open("C", "```js\n\n```")
+        await t.cursor(code, 6)
+        await t.type("a --> b != c ")
+        t.equal(await t.text(code), "```js\na --> b != c \n```")
+        let math = try await t.open("M", "")
+        await t.type("$a -> b$ --> c")
+        t.equal(await t.text(math), "$a -> b$ → c")
     },
     test("Settings", "undo takes back an equation made from typed math") { t in
         let editor = try await t.open("N", "")
@@ -229,7 +311,7 @@ import SwiftUI
         t.equal(Hotkey("\t", [.control, .shift]).label, "⌃⇧⇥")
     },
     test("Settings", "each category's page opens") { t in
-        t.equal(SettingsView.Page.allCases.map(\.rawValue), ["Appearance", "Editor", "Code", "Date & Time", "Shortcuts", "Storage"])
+        t.equal(SettingsView.Page.allCases.map(\.rawValue), ["Appearance", "Editor", "Replacements", "Code", "Date & Time", "Shortcuts", "Storage"])
         var seen = Set<Data>()
         for page in SettingsView.Page.allCases {
             let view = NSHostingView(rootView: SettingsView(page: page).environmentObject(t.w).environmentObject(t.w.settings))
@@ -243,7 +325,7 @@ import SwiftUI
             seen.insert(canvas.tiffRepresentation!)
             t.save(canvas, "settings-\(page)")
         }
-        t.equal(seen.count, 6, "different pages")
+        t.equal(seen.count, SettingsView.Page.allCases.count, "different pages")
     },
 ]
 

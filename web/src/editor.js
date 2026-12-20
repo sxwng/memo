@@ -15,8 +15,12 @@ import { compareNotes } from "./compare.js";
 import { unfinishedMath } from "./math.js";
 import { closers, typePair, deletePair, wrapSelection } from "./pairs.js";
 import { autoMath, mathBefore } from "./automath.js";
+import { replaced, replacementBefore, setReplacements } from "./replace.js";
 import { folds, foldHere, foldAll } from "./folds.js";
 import { embedHTML, focusWhenShown, leaveBlock } from "./embed.js";
+import { pictures, setDrawers, resetPictures, setPicturesOn, pictureSaved } from "./pictures.js";
+import { graphPicture } from "./graph.js";
+import { diagramPicture } from "./diagram-model.js";
 import { send } from "./bridge.js";
 import * as command from "./commands.js";
 
@@ -56,15 +60,27 @@ function clearSpellingMarks() {
 }
 
 const textInput = Prec.highest(EditorView.inputHandler.of((v, from, to, text) => {
-  if (v.composing || text.length != 1) return false;
+  if (v.composing || [...text].length != 1) return false;
   const language = languageAt(v.state, from);
   const spec = wrapSelection(v.state, from, to, text, language, pairing) || (pairing && typePair(v.state, from, to, text, language));
-  if (spec) { v.dispatch({ ...spec, scrollIntoView: true }); return true; }
-  if (text != " " || from != to || !findingMath || !mathBefore(v.state, from)) return false;
-  v.dispatch({ changes: { from, insert: " " }, selection: { anchor: from + 1 }, scrollIntoView: true, userEvent: "input.type" });
-  convertBefore(v, from);
+  const one = from == to && v.state.selection.ranges.length == 1, replacement = one && replacementBefore(v.state, from, text);
+  if (spec) v.dispatch({ ...spec, scrollIntoView: true });
+  else if (replacement || (one && text == " " && findingMath && mathBefore(v.state, from))) {
+    v.dispatch({ changes: { from, insert: text }, selection: { anchor: from + text.length }, scrollIntoView: true, userEvent: "input.type" });
+  } else return false;
+  const end = from + replace(v, replacement);
+  if (text == " ") convertBefore(v, end);
   return true;
 }));
+/** Makes the replacement that the last key completed, if there is one. Returns how much longer the text got. */
+function replace(v, found) {
+  if (!found) return 0;
+  const { from, to, insert } = found.changes;
+  if (v.state.sliceDoc(from, to) != found.typed) return 0; // Return or a bracket changed more than was typed
+  const { typed, ...spec } = found;
+  v.dispatch(spec);
+  return insert.length - typed.length;
+}
 /** A step of its own, so that one ⌘Z brings back what was typed. */
 function convertBefore(v, end) {
   const spec = findingMath && mathBefore(v.state, end);
@@ -73,9 +89,10 @@ function convertBefore(v, end) {
 const enter = command.smartEnter(() => tab);
 function enterWithMath(v) {
   const { main } = v.state.selection, line = v.state.doc.lineAt(main.from).text;
-  if (!findingMath || !main.empty || v.state.selection.ranges.length > 1) return enter(v);
+  const one = main.empty && v.state.selection.ranges.length == 1, replacement = one && replacementBefore(v.state, main.from, "\n");
+  if (!one || !(findingMath || replacement)) return enter(v);
   if (!enter(v)) insertNewlineAndIndent(v);
-  if (v.state.doc.lineAt(main.from).text == line.slice(0, main.from - v.state.doc.lineAt(main.from).from)) convertBefore(v, main.from);
+  if (v.state.doc.lineAt(main.from).text == line.slice(0, main.from - v.state.doc.lineAt(main.from).from)) convertBefore(v, main.from + replace(v, replacement));
   return true;
 }
 const backspacePair = (v) => {
@@ -225,6 +242,7 @@ function makeState(text) {
       textInput,
       closers,
       autoMath,
+      replaced,
       autocompletion({ override: [noteLinks], icons: false }),
       keymap.of([...completionKeymap, ...keys, ...searchKeymap, ...historyKeymap, ...standard]),
       memoMarkdown,
@@ -238,6 +256,7 @@ function makeState(text) {
       spellcheck.of(spellAttributes()),
       EditorView.domEventHandlers({ paste: onPaste, keydown: () => { activity(); } }),
       watch,
+      pictures,
     ],
   });
 }
@@ -345,8 +364,9 @@ function replaceText(text, annotations = [external.of(true), Transaction.addToHi
 
 window.memo = {
   /** Opens a note in this page. */
-  load({ text, title, path, folder, notes, created, modified, focus }) {
+  load({ text, title, path, folder, notes, created, modified, focus, pictures: known }) {
     context.path = path; context.folder = folder;
+    resetPictures(known);
     setNotes(notes);
     setFrameTheme({ base: "memo://files/" + folder.split("/").filter(Boolean).map((p) => encodeURIComponent(p) + "/").join("") });
     view.setState(makeState(text));
@@ -370,7 +390,9 @@ window.memo = {
   restore(text) { replaceText(text, [isolateHistory.of("full")]); },
   /** A version of the note as static HTML, with what differs from `other` marked if that is given: {html, changes}. */
   versionHTML(text, other) { return compareNotes(text, other, context, figure); },
-  setSettings({ dark, accent, accentText, fontSize, guides, tabSize: size, closePairs, checkSpelling, autoMath: math }) {
+  /** The app filed the picture of a graph or diagram whose text has this fingerprint. */
+  pictureSaved(hash, name) { pictureSaved(hash, name); },
+  setSettings({ dark, accent, accentText, fontSize, guides, tabSize: size, closePairs, checkSpelling, autoMath: math, replacements, pictures: drawPictures }) {
     const root = document.documentElement;
     root.dataset.theme = dark ? "dark" : "light";
     root.style.setProperty("--accent", accent);
@@ -381,6 +403,8 @@ window.memo = {
     document.dispatchEvent(new Event("memo-theme"));
     pairing = closePairs;
     findingMath = math;
+    setReplacements(replacements);
+    setPicturesOn(drawPictures);
     if (checkSpelling != spelling) {
       spelling = checkSpelling;
       view.dispatch({ effects: spellcheck.reconfigure(spellAttributes()) });
@@ -450,6 +474,7 @@ window.memo = {
 };
 
 setupPage();
+setDrawers({ graph: graphPicture, diagram: diagramPicture });
 view = new EditorView({ state: makeState(""), parent: $("editor") });
 window.addEventListener("error", (e) => send("problem", { text: `${e.message} (${e.filename}:${e.lineno})` }));
 send("ready");

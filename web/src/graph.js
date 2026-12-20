@@ -388,3 +388,34 @@ export function graphHTML(source) {
   const shown = graph.items.filter((i) => i.text.trim() && !i.hidden).map((i) => `<span class="graph-key"><i style="background:${i.draws && !i.error && !i.elsewhere ? ink(false)[colorOf(i)] : "transparent"}"></i>${escapeHTML(i.text.replace(/^\s*\/\/\s*/, ""))}</span>`);
   return `<div class="memo-embed memo-graph"><img class="graph-picture" decoding="sync" src="${canvas.toDataURL("image/png")}">${shown.length ? `<div class="graph-keys">${shown.join("")}</div>` : ""}</div>`;
 }
+
+/** The graph and the list of what it shows, on one canvas, for a picture that stands alone. Always light. */
+export function graphPicture(source, scale = 2) {
+  const { lines, view } = splitGraph(source), graph = readGraph(lines, view), now = view || defaultView(graph.mode);
+  const width = 640, height = Math.min(now.height, 560), c = ink(false);
+  const keys = graph.items.filter((i) => i.text.trim() && !i.hidden).slice(0, 40)
+    .map((i) => ({ text: i.text.replace(/^\s*\/\/\s*/, ""), color: i.draws && !i.error && !i.elsewhere ? c[colorOf(i)] : null }));
+  const ROW = 22, PAD = 12, below = keys.length ? PAD * 2 + keys.length * ROW - 6 : 0;
+  const canvas = document.createElement("canvas");
+  canvas.width = width * scale; canvas.height = (height + below) * scale;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(scale, scale);
+  if (graph.mode == "3d") { const scene = buildScene(graph, now); draw3D(ctx, scene, now, width, height, false, scale); freeScene(scene); } else draw2D(ctx, graph, now, width, height, false);
+  if (keys.length) {
+    ctx.fillStyle = c.page;
+    ctx.fillRect(0, height, width, below);
+    ctx.fillStyle = c.line;
+    ctx.fillRect(0, height, width, 1);
+    ctx.font = "13px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.textBaseline = "middle";
+    keys.forEach((key, n) => {
+      const y = height + PAD + n * ROW + 8;
+      if (key.color) { ctx.fillStyle = key.color; ctx.beginPath(); ctx.arc(PAD + 6, y, 5, 0, Math.PI * 2); ctx.fill(); }
+      let text = key.text;
+      while (text.length > 1 && ctx.measureText(text).width > width - PAD * 2 - 22) text = text.slice(0, -2) + "…";
+      ctx.fillStyle = "#1f1f23";
+      ctx.fillText(text, PAD + 20, y);
+    });
+  }
+  return canvas;
+}

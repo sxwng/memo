@@ -1,8 +1,23 @@
 # Memo
 
 A note-taking app for macOS: Markdown notes that format as you type, with code blocks that run inside the note.
-Everything is kept in `Documents/Memos`. Notes are ordinary `.md` files, images are in `imgs`, and Memo's own data
-(settings, folder colors, open tabs, earlier versions of notes) is in the hidden folder `.memo`.
+Everything is kept in one folder, `Documents/Memos` unless you choose another. Notes are ordinary `.md` files, images are
+in `imgs`, and Memo's own data (settings, folder colors, open tabs, earlier versions of notes) is in the hidden folder `.memo`.
+
+## First launch
+
+The first time Memo opens, a short setup asks where to keep notes (this Mac, iCloud Drive, or another folder), how Memo
+should look, which writing helps to turn on, and shows which code languages this Mac can run, with where to get the
+others. It then opens a Welcome note to try things in. Help → Set Up Memo shows the setup again, and Help → Welcome Note
+brings the note back.
+
+Settings → Storage moves the notes to another folder later. A folder without notes gets everything moved into it,
+settings and versions included; a folder that already has notes (for example one another Mac keeps in iCloud Drive) is
+used as it is, and the old notes stay where they were. The settings live in the folder, so they travel with the notes.
+
+Other apps and devices see graphs and diagrams as text, so Memo also keeps a picture of each one in `imgs`, linked on the
+line under the block (`![Graph](imgs/bio_week_1_graph1.png)`). Memo hides that line, draws the picture again when the block
+changes, and deletes it with the block. Settings → Storage → Pictures of graphs and diagrams turns this off.
 
 ## Build
 
@@ -23,9 +38,9 @@ The app tests run the real app on temporary folders, off screen. They don't touc
 or the browser, and don't take the keyboard. They expect Python with pandas and matplotlib, Java, Node, R and Apple's
 command line tools to be installed. A failure names what should have been true and keeps that test's files.
 
-- `web/test`: the Markdown dialect, links, what Return, Tab and Delete do, the PDF's HTML, and comparing versions.
+- `web/test`: the Markdown dialect, links, what Return, Tab and Delete do, text replacement, pictures of graphs and diagrams, the PDF's HTML, and comparing versions.
 - `Sources/Memo/Tests`: everything else, by area: Organization, Dates, Writing, Saving, Code, Images, Export, Settings,
-  Layout, Search, Safety, Terminal, Graph, Diagram and History. They are compiled only into the copy `test.sh` builds, never into Memo itself.
+  Layout, Search, Safety, Terminal, Graph, Diagram, History, Pictures and Setup. They are compiled only into the copy `test.sh` builds, never into Memo itself.
 
 When something breaks that no test noticed, add a test for it before fixing it.
 
@@ -52,6 +67,11 @@ With “Turn typed math into equations” on (Settings → Editor; off at first)
 `$10^{12}$` when you type a space or Return after it. It takes a number and a sign of math: `^`, `+`, `*`, `=`, `<`, `>`, a
 subscript, or a function such as `sqrt(16)`. So `I/O`, `1/2`, `24/7`, `12/19`, `3-5` and `C++` stay as they are, and so do
 code, links, and everything you wrote before. ⌘Z right after it brings back what you typed and keeps it that way.
+
+Some combinations turn into one symbol when you type a space, Return or something else after them: `-->` →, `==>` ⇒, `<=` ≤,
+`!=` ≠, `--` —, `...` …, `(c)` © and others. Settings → Replacements lists them all, each with its own checkbox, takes your
+own, and can use the ones from System Settings → Keyboard too. Fractions (`1/2` ½) are off at first, as 3/4 may be a date. It
+never happens in code, equations or links, or after a `\`, and ⌘Z right after it brings back what you typed.
 
 A bracketed link is found beside the current note first, then from the top of Memos, then anywhere if only one note has
 that name. Links are updated when notes are moved or renamed. Brackets that lead nowhere stay plain text.

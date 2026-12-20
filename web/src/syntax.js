@@ -309,3 +309,6 @@ export function counts(text) {
   const words = plain.match(/[\p{L}\p{N}]+(?:['’\-.,][\p{L}\p{N}]+)*/gu);
   return { words: words ? words.length : 0, characters: [...plain.replace(/\n/g, "")].length };
 }
+
+/** The line under a graph or diagram block that gives other apps its picture: its kind, and the file in imgs. */
+export const PICTURE = /^[ \t]*!\[(Graph|Diagram)\]\(imgs\/([^()\s/]+_(?:graph|diagram)\d+\.png)\)[ \t]*$/;

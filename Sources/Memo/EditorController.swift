@@ -20,12 +20,12 @@ final class PageFiles: NSObject, WKURLSchemeHandler {
         let file = base.appendingPathComponent(url.path(percentEncoded: false)).standardizedFileURL.resolvingSymlinksInPath()
         // Only what is inside the two folders, and never Memo's own hidden data.
         guard file.path.hasPrefix(base.resolvingSymlinksInPath().path + "/"), !file.pathComponents.contains(".memo") else { return fail(task) }
-        guard printing, host != "app", Library.isImage(file) else { return answer(task, url, file, try? Data(contentsOf: file)) }
-        // Shrinking takes a moment for each photo, so it is done in the background.
-        let id = ObjectIdentifier(task)
+        if host == "app" { return answer(task, url, file, try? Data(contentsOf: file)) }
+        // Read in the background: shrinking takes a moment for each photo, and in iCloud Drive a file may still have to download.
+        let id = ObjectIdentifier(task), shrink = printing && Library.isImage(file)
         waiting.insert(id)
         shrinking.addOperation {
-            let data = try? Data(contentsOf: file), small = data.flatMap(PrintPicture.smaller)
+            let data = try? Data(contentsOf: file), small = shrink ? data.flatMap(PrintPicture.smaller) : nil
             DispatchQueue.main.async { [self] in
                 guard waiting.remove(id) != nil else { return } // the page no longer wants it
                 answer(task, url, file, small?.data ?? data, type: small?.type)
@@ -177,6 +177,13 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         case "rename": workspace.rename(.note(path), to: body["title"] as? String ?? "") { [weak self] in self?.sendInfo() }
         case "open": open(kind: body["kind"] as? String ?? "", target: body["target"] as? String ?? "")
         case "pasteImage": paste(fallback: text)
+        case "picture":
+            guard let hash = body["hash"] as? String, let kind = body["kind"] as? String, let encoded = body["data"] as? String, let data = Data(base64Encoded: encoded) else { break }
+            do {
+                let name = try library.savePicture(data, kind: kind, name: body["name"] as? String, hash: hash, note: path)
+                if body["name"] as? String == nil { call("memo.pictureSaved(hash, name)", ["hash": hash, "name": name]) }
+            } catch { NSLog("Memo picture: %@", String(describing: error)) }
+        case "dropPicture": if let name = body["name"] as? String { library.dropPicture(name, from: path) }
         case "problem": NSLog("Memo editor problem: %@", text)
         default: break
         }
@@ -187,7 +194,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         sendSettings()
         let info = info()
         call("memo.load(note)", ["note": ["text": saved, "title": title, "path": path, "folder": folder, "notes": library.notes,
-                                          "created": info["created"]!, "modified": info["modified"]!, "focus": focus ?? ""]]) { [weak self] _ in
+                                          "created": info["created"]!, "modified": info["modified"]!, "focus": focus ?? "", "pictures": library.pictures]]) { [weak self] _ in
             guard let self else { return }
             isReady = true
             if let search { show(search) }
@@ -207,7 +214,8 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         web.underPageBackgroundColor = NSColor(theme.page)
         call("memo.setSettings(settings)", ["settings": ["dark": theme.dark, "accent": s.accent, "accentText": NSColor(hex: s.accent).readableText,
                                                          "fontSize": s.fontSize, "guides": s.indentGuides, "tabSize": s.codeTabSize,
-                                                         "closePairs": s.closePairs, "checkSpelling": s.checkSpelling, "autoMath": s.autoMath]])
+                                                         "closePairs": s.closePairs, "checkSpelling": s.checkSpelling, "autoMath": s.autoMath,
+                                                         "replacements": Replacements.active(s).map { [$0.key, $0.value] }, "pictures": s.savePictures]])
     }
     func show(_ query: String) {
         guard isReady else { search = query; return }

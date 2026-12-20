@@ -18,6 +18,14 @@ final class Toolchain {
         Language(id: "terminal", label: "Terminal", help: ""),
     ]
 
+    /// Where a language can be downloaded, for the setup window. C++ comes with Apple's command line tools instead.
+    static let downloadPage: [String: URL] = [
+        "python": URL(string: "https://www.python.org/downloads/macos/")!,
+        "java": URL(string: "https://adoptium.net/")!,
+        "javascript": URL(string: "https://nodejs.org/en/download")!,
+        "r": URL(string: "https://cran.r-project.org/bin/macosx/")!,
+    ]
+
     func prepare() {
         ready.enter()
         DispatchQueue.global(qos: .userInitiated).async { [self] in

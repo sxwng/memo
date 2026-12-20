@@ -216,3 +216,40 @@ export function diagramHTML(source) {
   const pad = 12, w = b.w + pad * 2, h = b.h + pad * 2, scale = Math.min(1, 500 / w, 640 / h);
   return `<div class="memo-embed memo-diagram"><svg class="dg" width="${Math.round(w * scale)}" height="${Math.round(h * scale)}" viewBox="${b.x - pad} ${b.y - pad} ${w} ${h}">${drawDiagram(model)}</svg></div>`;
 }
+
+/** The diagram's own styles, light, for a picture that stands alone. */
+const PICTURE_STYLE = `.dg { --ink: #7c7c88; --fill: #f7f7f9; font: 14px -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
+.dg .blue { --ink: #3d7bd9; --fill: #e8f0fd; } .dg .green { --ink: #35955a; --fill: #e5f5ea; } .dg .yellow { --ink: #b98a10; --fill: #fdf4d4; } .dg .red { --ink: #cf4a4a; --fill: #fdeaea; } .dg .purple { --ink: #8a63d8; --fill: #f1eafd; }
+.dg-node rect, .dg-node ellipse, .dg-node path { fill: var(--fill); stroke: var(--ink); stroke-width: 1.5; }
+.dg-node.text rect { fill: transparent; stroke: transparent; } .dg-node .dg-fold { fill: none; }
+.dg text { fill: #1f1f23; } .dg-line { fill: none; stroke: var(--ink); stroke-width: 1.7; } .dg-grab { fill: none; stroke: none; }
+.dg-head { fill: var(--ink); stroke: none; } .dg-back { fill: #ffffff; }`;
+
+/** The diagram as an SVG file of its own, on white, and its size: {svg, width, height}, or null if it is empty. */
+export function diagramSVG(source) {
+  const model = parseDiagram(source);
+  placeNodes(model);
+  const b = bounds(model);
+  if (!b) return null;
+  const pad = 16, w = Math.ceil(b.w + pad * 2), h = Math.ceil(b.h + pad * 2), x = b.x - pad, y = b.y - pad;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${x} ${y} ${w} ${h}"><style>${PICTURE_STYLE}</style>`
+    + `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#ffffff"/><g class="dg">${drawDiagram(model)}</g></svg>`;
+  return { svg, width: w, height: h };
+}
+
+/** The diagram drawn on a canvas, twice as sharp as on screen. */
+export function diagramPicture(source, scale = 2) {
+  const made = diagramSVG(source);
+  if (!made) return Promise.resolve(null);
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(made.width * scale); canvas.height = Math.round(made.height * scale);
+      canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+      resolve(canvas);
+    };
+    image.onerror = () => reject(new Error("the diagram's picture couldn't be drawn"));
+    image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(made.svg);
+  });
+}
