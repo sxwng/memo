@@ -64,7 +64,8 @@ new image never takes a number that a file or a link still uses.
 
 Python, Java, C++, JavaScript, R, HTML and CSS. Each note has its own session per language: imports and variables carry
 from block to block until the note is closed, the session is restarted, or nothing happens in the note for 30 minutes.
-Results are kept only while the note is open; export a PDF to keep them.
+Results are kept only while the note is open; export a PDF to keep them. In a PDF, photos are shrunk to what a page can show; the
+files in `imgs` stay as they are.
 
 - **C++** is compiled, so `#include`s, types and functions carry over but the values of variables don't.
 - **JavaScript** runs in Node. Packages are found in the note's folder, or where terminal blocks install them.

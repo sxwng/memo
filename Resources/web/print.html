@@ -19,19 +19,21 @@ window.show = async (title, meta, html, accent) => {
   dates.id = "meta";
   for (const text of meta) { const s = document.createElement("span"); s.textContent = text; dates.append(s); }
   const body = document.createElement("div");
-  body.id = "body"; body.innerHTML = html;
+  body.id = "body"; 
+  // Pictures are unpacked while the page is printed. Otherwise that can happen after it, which leaves them blank.
+  body.innerHTML = html.replaceAll('<img class="md-image"', '<img decoding="sync" class="md-image"');
   const loaded = [...body.querySelectorAll("img, iframe")].map((el) => new Promise((done) => {
     if (el.tagName == "IMG" && el.complete && el.naturalWidth) return done();
     el.addEventListener("load", done); el.addEventListener("error", done);
+    // The note's own pictures always arrive or fail, however many there are. Something from the web may do neither.
+    if (!el.src.startsWith("memo:")) setTimeout(done, 8000);
   }));
   window.addEventListener("message", (e) => {
     const h = e.data && e.data.memoFrame && e.data.memoFrame.height;
     if (h) for (const f of body.querySelectorAll("iframe")) if (f.contentWindow == e.source) f.style.height = Math.min(h, 3000) + "px";
   });
   page.replaceChildren(head, dates, body);
-  await Promise.race([Promise.all([...loaded, document.fonts.ready]), new Promise((r) => setTimeout(r, 8000))]);
-  // Large pictures are decoded when first painted, which can be after the page was printed.
-  await Promise.race([Promise.allSettled([...body.querySelectorAll("img")].map((i) => i.decode())), new Promise((r) => setTimeout(r, 5000))]);
+  await Promise.all([...loaded, Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 8000))])]);
   if (body.querySelector("iframe")) await new Promise((r) => setTimeout(r, 400));
   return true;
 };

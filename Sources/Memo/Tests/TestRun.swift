@@ -151,6 +151,8 @@ final class TestWindow: NSWindow {
         w.open(path, newTab: true, focus: focus)
         guard let editor = w.active, editor.path == path else { throw TestFailure(message: "“\(path)” didn't open") }
         try await wait("the editor to load") { editor.isReady }
+        // The page gets the keyboard a moment later; before that, focusing something in it tells nobody.
+        if focus != nil { try await wait("the page to have the keyboard") { await js(editor, "return document.hasFocus()") as? Bool == true } }
         return editor
     }
     @discardableResult func js(_ editor: EditorController, _ script: String, _ arguments: [String: Any] = [:]) async -> Any? {

@@ -17,7 +17,7 @@ final class PDFExporter: NSObject, WKNavigationDelegate {
     }
 
     init(workspace: Workspace) {
-        web = WKWebView(frame: NSRect(x: 0, y: 0, width: 612 - 108, height: 792 - 108), configuration: EditorController.configuration(workspace))
+        web = WKWebView(frame: NSRect(x: 0, y: 0, width: 612 - 108, height: 792 - 108), configuration: EditorController.configuration(workspace, printing: true))
         window = NSWindow(contentRect: web.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = web

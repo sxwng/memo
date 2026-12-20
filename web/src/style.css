@@ -255,6 +255,8 @@ li[aria-selected] .cm-completionDetail { color: inherit; opacity: 0.8; }
 .print .memo-output-text { max-height: none; overflow: visible; }
 .print :is(.md-image, .memo-output-image, .memo-output-frame, .md-math-block, .md-fence, tr) { break-inside: avoid; }
 .print .md-image { display: inline-block; max-height: 9in; object-fit: contain; }
+/* A photo that was already drawn on screen would be stored unpacked in the PDF, ten times larger. */
+@media screen { .print .md-image { visibility: hidden; } }
 .print .memo-embed { break-inside: avoid; overflow: visible; } .print .memo-diagram { border: none; text-align: center; }
 .print .md-table { margin: 8px 0; }
 .print hr { border: none; border-top: 1px solid var(--line); margin: 12px 0; }

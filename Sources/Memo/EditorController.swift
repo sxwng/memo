@@ -4,23 +4,43 @@ import UniformTypeIdentifiers
 
 /// Serves the editor page (memo://app/…) and the files in Memos (memo://files/…), so nothing needs a web server.
 final class PageFiles: NSObject, WKURLSchemeHandler {
-    private let pages: URL, notes: URL
-    init(pages: URL, notes: URL) { self.pages = pages.standardizedFileURL; self.notes = notes.standardizedFileURL }
+    private let pages: URL, notes: URL, printing: Bool
+    private var waiting: Set<ObjectIdentifier> = []
+    private let shrinking = OperationQueue()
+    /// When printing, pictures come no larger than a page needs.
+    init(pages: URL, notes: URL, printing: Bool = false) {
+        self.pages = pages.standardizedFileURL; self.notes = notes.standardizedFileURL; self.printing = printing
+        shrinking.maxConcurrentOperationCount = 4 // each holds a whole photo in memory
+        shrinking.qualityOfService = .userInitiated
+    }
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url, let host = url.host() else { return fail(task) }
         let base = host == "app" ? pages : notes
         let file = base.appendingPathComponent(url.path(percentEncoded: false)).standardizedFileURL.resolvingSymlinksInPath()
         // Only what is inside the two folders, and never Memo's own hidden data.
-        guard file.path.hasPrefix(base.resolvingSymlinksInPath().path + "/"), !file.pathComponents.contains(".memo"),
-              let data = try? Data(contentsOf: file) else { return fail(task) }
-        let type = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        guard file.path.hasPrefix(base.resolvingSymlinksInPath().path + "/"), !file.pathComponents.contains(".memo") else { return fail(task) }
+        guard printing, host != "app", Library.isImage(file) else { return answer(task, url, file, try? Data(contentsOf: file)) }
+        // Shrinking takes a moment for each photo, so it is done in the background.
+        let id = ObjectIdentifier(task)
+        waiting.insert(id)
+        shrinking.addOperation {
+            let data = try? Data(contentsOf: file), small = data.flatMap(PrintPicture.smaller)
+            DispatchQueue.main.async { [self] in
+                guard waiting.remove(id) != nil else { return } // the page no longer wants it
+                answer(task, url, file, small?.data ?? data, type: small?.type)
+            }
+        }
+    }
+    private func answer(_ task: WKURLSchemeTask, _ url: URL, _ file: URL, _ data: Data?, type: String? = nil) {
+        guard let data else { return fail(task) }
+        let type = type ?? UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         let headers = ["Content-Type": type.hasPrefix("text/") ? type + "; charset=utf-8" : type, "Content-Length": "\(data.count)", "Cache-Control": "no-cache"]
         task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!)
         task.didReceive(data)
         task.didFinish()
     }
-    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) { waiting.remove(ObjectIdentifier(task)) }
     private func fail(_ task: WKURLSchemeTask) { task.didFailWithError(URLError(.fileDoesNotExist)) }
 }
 
@@ -98,10 +118,10 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         web.load(URLRequest(url: URL(string: "memo://app/editor.html")!))
     }
 
-    static func configuration(_ workspace: Workspace) -> WKWebViewConfiguration {
+    static func configuration(_ workspace: Workspace, printing: Bool = false) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent() // nothing is kept outside Memos
-        configuration.setURLSchemeHandler(PageFiles(pages: workspace.resources.appendingPathComponent("web"), notes: workspace.library.root), forURLScheme: "memo")
+        configuration.setURLSchemeHandler(PageFiles(pages: workspace.resources.appendingPathComponent("web"), notes: workspace.library.root, printing: printing), forURLScheme: "memo")
         return configuration
     }
 

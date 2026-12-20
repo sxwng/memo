@@ -158,5 +158,64 @@ import PDFKit
         for x in 0..<page.pixelsWide { for y in 0..<page.pixelsHigh { if let c = page.colorAt(x: x, y: y), c.redComponent > 0.8, c.greenComponent < 0.5 { red += 1 } } }
         t.expect(red > 500, "\(red) red points")
     },
+    test("Export", "large photos are shrunk to what a page can show; the originals stay as they are") { t in
+        let photos = try (1...12).map { i in
+            let file = t.file("imgs/p\(i).jpg")
+            try TestApp.photo(width: 4000, height: 3000, seed: i).write(to: file)
+            return (file, try Data(contentsOf: file))
+        }
+        try await t.open("N", (1...12).map { "![](imgs/p\($0).jpg)\n" }.joined(separator: "\n") + "\n![|150](imgs/p1.jpg)\n\n![](imgs/gone.png)\n\nlast words")
+        let url: URL? = await withCheckedContinuation { go in t.w.exportPDF { go.resume(returning: $0) } }
+        let pdf = PDFDocument(url: url!)!, size = try Data(contentsOf: url!).count, original = photos.map(\.1.count).reduce(0, +)
+        t.expect(size < original, "the PDF has \(size) bytes, the photos \(original)")
+        t.expect(pdf.string!.contains("last words"), "what follows the photos")
+        let shown = (0..<pdf.pageCount).map { page in
+            let p = NSBitmapImageRep(data: pdf.page(at: page)!.thumbnail(of: NSSize(width: 150, height: 195), for: .mediaBox).tiffRepresentation!)!
+            return (0..<p.pixelsHigh).filter { y in (0..<p.pixelsWide).filter { p.colorAt(x: $0, y: y)!.brightnessComponent < 0.9 }.count > p.pixelsWide / 2 }.count * 195 / p.pixelsHigh
+        }.reduce(0, +)
+        t.expect(shown > 12 * 80, "every photo is drawn, not blank: \(shown) rows") // each is 378 of 792 points high: 93 rows
+        t.expect(photos.allSatisfy { (try? Data(contentsOf: $0.0)) == $0.1 }, "the photos in imgs may not change")
+    },
+    test("Export", "which pictures are shrunk, and how") { t in
+        func size(_ data: Data?) -> [Int] { data.flatMap(NSBitmapImageRep.init(data:)).map { [$0.pixelsWide, $0.pixelsHigh] } ?? [] }
+        let wide = PrintPicture.smaller(try TestApp.photo(width: 4000, height: 3000))
+        t.equal(size(wide?.data), [2000, 1500]); t.equal(wide?.type, "image/jpeg")
+        t.equal(size(PrintPicture.smaller(try TestApp.photo(width: 3000, height: 9000))?.data), [2000, 6000], "a long picture is measured by its width")
+        t.equal(size(PrintPicture.smaller(try TestApp.photo(width: 4000, height: 3000, orientation: 6))?.data), [2000, 2667], "a photo lying on its side is turned")
+        t.expect(PrintPicture.smaller(try TestApp.photo(width: 3000, height: 1500, orientation: 6)) == nil, "this one is 1500 wide once turned")
+        t.expect(PrintPicture.smaller(try TestApp.photo(width: 2000, height: 1500)) == nil, "small enough already")
+        let heic = PrintPicture.smaller(try TestApp.photo(width: 800, height: 600, type: "public.heic"))
+        t.equal(size(heic?.data), [800, 600], "an iPhone photo only changes its format"); t.equal(heic?.type, "image/jpeg")
+        let screenshot = PrintPicture.smaller(try TestApp.photo(width: 3000, height: 1500, type: "public.png"))
+        t.equal(size(screenshot?.data), [2000, 1000]); t.equal(screenshot?.type, "image/png", "stays exact")
+        let clear = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2400, pixelsHigh: 100, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        let small = PrintPicture.smaller(clear.representation(using: .png, properties: [:])!).flatMap { NSBitmapImageRep(data: $0.data) }
+        t.equal(small?.pixelsWide, 2000); t.equal(small?.colorAt(x: 5, y: 5)?.alphaComponent, 0, "see-through stays see-through")
+        let moving = NSMutableData(), gif = CGImageDestinationCreateWithData(moving, "com.compuserve.gif" as CFString, 2, nil)!
+        for _ in 1...2 { CGImageDestinationAddImage(gif, clear.cgImage!, nil) }
+        CGImageDestinationFinalize(gif)
+        for (what, data) in [("a moving picture", moving as Data), ("SVG", Data("<svg xmlns='http://www.w3.org/2000/svg' width='9000' height='9'/>".utf8)), ("a broken file", Data("not a picture".utf8)), ("an empty file", Data())] {
+            t.expect(PrintPicture.smaller(data) == nil, "\(what) is used as it is")
+        }
+    },
 ]
+
+extension TestApp {
+    /// A picture with fine detail all over, as a photo has.
+    static func photo(width: Int, height: Int, seed: Int = 1, orientation: Int = 1, type: String = "public.jpeg") throws -> Data {
+        var n = UInt32(truncatingIfNeeded: seed) &* 2_654_435_761 | 1
+        var pixels = [UInt8](repeating: 255, count: width * height * 4)
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            n ^= n << 13; n ^= n >> 17; n ^= n << 5
+            pixels[i] = UInt8(60 + n % 40); pixels[i + 1] = UInt8(90 + (n >> 8) % 40); pixels[i + 2] = UInt8(130 + (n >> 16) % 40)
+        }
+        let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: CGDataProvider(data: Data(pixels) as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+        let data = NSMutableData()
+        guard let file = CGImageDestinationCreateWithData(data, type as CFString, 1, nil) else { throw TestFailure(message: "can't make \(type)") }
+        CGImageDestinationAddImage(file, image, [kCGImagePropertyOrientation: orientation, kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+        CGImageDestinationFinalize(file)
+        return data as Data
+    }
+}
 #endif
