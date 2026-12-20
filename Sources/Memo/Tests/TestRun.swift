@@ -15,7 +15,7 @@ struct TestFailure: Error { var message: String }
 /// `Memo --tests <folder> [--only text] [--from n]`, in builds made by test.sh. Each test gets its own empty Memos
 /// folder and window inside <folder>. The window is off screen and never takes the keyboard.
 @MainActor enum TestRun {
-    static let all = organizationTests + writingTests + codeTests + imageTests + exportTests + settingsTests + layoutTests + searchTests + safetyTests
+    static let all = organizationTests + writingTests + codeTests + imageTests + exportTests + settingsTests + layoutTests + searchTests + safetyTests + terminalTests + graphTests + diagramTests
 
     static func start(_ app: AppDelegate) {
         func argument(_ name: String) -> String? {
@@ -25,6 +25,7 @@ struct TestFailure: Error { var message: String }
         guard let folder = argument("--tests") else { print("usage: Memo --tests <folder>"); exit(2) }
         let out = URL(fileURLWithPath: folder, isDirectory: true).resolvingSymlinksInPath()
         let only = argument("--only")?.lowercased(), from = Int(argument("--from") ?? "") ?? 0
+        Packages.shared.root = out.appendingPathComponent("packages", isDirectory: true) // never the real ones
         setvbuf(stdout, nil, _IOLBF, 0)
         Task { @MainActor in
             for (i, test) in all.enumerated() where i >= from && (only.map { "\(test.area) \(test.name)".lowercased().contains($0) } ?? true) {
@@ -209,11 +210,11 @@ final class TestWindow: NSWindow {
         await pause(150)
     }
     /// Clicks what `find` (a JavaScript expression) gives, in the middle.
-    func click(_ editor: EditorController, _ find: String, line: Int = #line) async {
+    func click(_ editor: EditorController, _ find: String, count: Int = 1, line: Int = #line) async {
         guard let p = await js(editor, "const e = \(find); if (!e) return null; const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]") as? [Double] else {
             failures.append("line \(line): nothing to click: \(find)"); return
         }
-        await click(editor.web.convert(NSPoint(x: p[0], y: editor.web.isFlipped ? p[1] : editor.web.bounds.height - p[1]), to: nil))
+        await click(editor.web.convert(NSPoint(x: p[0], y: editor.web.isFlipped ? p[1] : editor.web.bounds.height - p[1]), to: nil), count: count)
     }
     /// The middle of a sidebar row, counting the rows that show.
     func row(_ ref: Ref) -> NSPoint {

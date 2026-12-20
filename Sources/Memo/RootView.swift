@@ -133,7 +133,7 @@ struct FormatBar: View {
     private static let groups: [[(Command, String)]] = [
         [(.bold, "bold"), (.italic, "italic"), (.underline, "underline"), (.highlight, "highlighter"), (.strike, "strikethrough")],
         [(.bullets, "list.bullet"), (.numbers, "list.number"), (.checkbox, "checkmark.square"), (.quote, "text.quote")],
-        [(.link, "link"), (.table, "tablecells"), (.math, "function"), (.codeBlock, "curlybraces")],
+        [(.link, "link"), (.table, "tablecells"), (.math, "function"), (.codeBlock, "curlybraces"), (.terminal, "apple.terminal"), (.graph, "chart.xyaxis.line"), (.diagram, "point.3.connected.trianglepath.dotted")],
     ]
 
     var body: some View {

@@ -13,3 +13,6 @@ The session prints normally; those bytes are shown as they are. Anything richer 
 `image`, `html`, `result`, `error` and `input` carry the path of a file with the content (a PNG, or UTF-8 text) in
 MEMO_DIR. `done` carries `ok` or `error` and ends the block; it is also written to standard error so Memo knows both
 streams are finished. The token is in MEMO_TOKEN, and differs per session, so a program's output can't imitate a frame.
+
+The terminal's session, `kernel.zsh`, works the same way. The commands in `terminal/` come first on its PATH: they send
+npm's packages to Memo's own place, and explain why something isn't done.

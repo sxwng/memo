@@ -30,6 +30,8 @@ window.show = async (title, meta, html, accent) => {
   });
   page.replaceChildren(head, dates, body);
   await Promise.race([Promise.all([...loaded, document.fonts.ready]), new Promise((r) => setTimeout(r, 8000))]);
+  // Large pictures are decoded when first painted, which can be after the page was printed.
+  await Promise.race([Promise.allSettled([...body.querySelectorAll("img")].map((i) => i.decode())), new Promise((r) => setTimeout(r, 5000))]);
   if (body.querySelector("iframe")) await new Promise((r) => setTimeout(r, 400));
   return true;
 };

@@ -25,7 +25,7 @@ command line tools to be installed. A failure names what should have been true a
 
 - `web/test`: the Markdown dialect, links, what Return, Tab and Delete do, and the PDF's HTML.
 - `Sources/Memo/Tests`: everything else, by area: Organization, Dates, Writing, Saving, Code, Images, Export, Settings,
-  Layout, Search and Safety. They are compiled only into the copy `test.sh` builds, never into Memo itself.
+  Layout, Search, Safety, Terminal, Graph and Diagram. They are compiled only into the copy `test.sh` builds, never into Memo itself.
 
 When something breaks that no test noticed, add a test for it before fixing it.
 
@@ -67,15 +67,62 @@ from block to block until the note is closed, the session is restarted, or nothi
 Results are kept only while the note is open; export a PDF to keep them.
 
 - **C++** is compiled, so `#include`s, types and functions carry over but the values of variables don't.
-- **JavaScript** runs in Node. Packages are found in the note's folder or installed globally.
+- **JavaScript** runs in Node. Packages are found in the note's folder, or where terminal blocks install them.
 - **HTML** shows as a page in the note. Run a **CSS** block to style the note's HTML blocks.
 - Code runs with your full permissions, like a script in Terminal. Only run code you trust.
+
+### Terminal
+
+A `terminal` block runs commands in one zsh session per note, starting in the note's folder. `cd`, variables and functions
+carry from block to block. If a command asks something, a box to answer in appears. Programs that need a whole window, such
+as `vim` and `top`, don't work in a note, and neither does `sudo`. Blocks marked `bash` or `sh` are only shown, never run.
+
+What you install goes to `~/Library/Memo/packages`, shared by all notes and apart from the rest of the Mac. Delete that
+folder to start over.
+
+- **pip** installs into an environment based on the Mac's own Python, whose packages can still be used. Python blocks run in it.
+- **npm install** works anywhere; JavaScript blocks find the package. In a folder with a `package.json`, npm works as usual.
+- **install.packages** in R blocks installs there too.
+
+Terminal blocks can't write to Homebrew, Anaconda, `/Applications`, `/Library` or the shell's settings, so `brew install`
+is refused. Settings → Code → Let terminal blocks change this Mac allows it. This guards against accidents, not against
+programs that mean harm: a terminal block can still change or delete your own files.
+
+## Graphs
+
+A `graph` block is a list of expressions beside their graph. 2D or 3D is chosen with a switch.
+
+| Type | Get |
+| --- | --- |
+| `y = x^2`, `x = y^2`, `f(x) = sin x` | curves; `f(2)` and `f'(x)` work in other lines |
+| `x^2 + y^2 = 9` | any equation in x and y; with z, a surface |
+| `y > x`, `0 < x < 5` | areas |
+| `a = 1 [0, 5]` | a value with a slider |
+| `(2, 3)`, `(cos t, sin t)`, `r = 1 + cos(θ)` | points, curves along t, polar curves |
+| `z = x y`, `(cos t, sin t, t/5)`, `(u, v, u v)` | surfaces and curves in space |
+| `y = x {0 < x < 3}` | only where a condition holds |
+
+Drag to move or turn it, pinch or ⌘-scroll to zoom, and point at a curve to read its values. Click a line's dot for its
+color or to hide it.
+
+## Diagrams
+
+In a `diagram` block, double-click an empty place to add a box, drag the dot on a box's side to another box to connect them,
+and double-click a box or a line to write on it. Shift-click or Shift-drag selects several; ⌘D duplicates, Delete deletes.
+
+It is saved as text that can also be typed. Boxes without a place are arranged by themselves:
+
+    start: Open the app @ 40,40 {round, green}
+    start -> home: first time {dashed}
+
+Graphs and diagrams change the note as you work on them, so ⌘Z undoes it. They are pictures in the PDF.
 
 ## How it is put together
 
 - `Sources/Memo`: the app (AppKit and SwiftUI). `Library` is the folder of notes, `Workspace` the window's state,
-  `EditorController` one open note, `CodeSession` its running code, `CppProgram` how C++ blocks build on each other.
+  `EditorController` one open note, `CodeSession` its running code, `CppProgram` how C++ blocks build on each other,
+  `Packages` where terminal blocks install things.
 - `web/src`: the editor page, built on CodeMirror and KaTeX. `syntax.js` is the Markdown dialect, `preview.js` the live
-  formatting, `render.js` the PDF version. `npm run build` bundles it into `Resources/web`.
+  formatting, `render.js` the PDF version, `embed.js` what graphs and diagrams share. `npm run build` bundles it into `Resources/web`.
 - `Resources/kernels`: the program behind each language's session; `PROTOCOL.md` there explains how Memo talks to them.
 - `findNote` in `web/src/links.js` and `NoteIndex` in `Links.swift` must agree on what a link means.

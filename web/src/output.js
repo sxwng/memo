@@ -32,7 +32,11 @@ export function applyEvent(cell, event) {
   cell.version++;
   const last = cell.items[cell.items.length - 1];
   switch (event.type) {
-    case "started": cell.status = "running"; break;
+    case "started":
+      cell.status = "running";
+      // Any command may ask something. The box for an answer waits a moment, so quick commands don't make it flash.
+      if (cell.lang == "terminal") setTimeout(() => { if (cell.status == "running") { cell.wantsInput = true; cell.version++; document.getElementById("editor")?.dispatchEvent(new CustomEvent("memo-output")); } }, 900);
+      break;
     case "stream": {
       const text = stripANSI(event.text);
       let item = last;

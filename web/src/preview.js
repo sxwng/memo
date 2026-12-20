@@ -2,12 +2,13 @@
 import { StateEffect, StateField } from "@codemirror/state";
 import { EditorView, Decoration, ViewPlugin, WidgetType } from "@codemirror/view";
 import { syntaxTree, ensureSyntaxTree } from "@codemirror/language";
-import { parseLine, parseTable, formatTable, readFence, runnable, RUNNABLE } from "./syntax.js";
+import { parseLine, parseTable, formatTable, readFence, runnable, embedded, RUNNABLE, EMBEDDED } from "./syntax.js";
 import { resolveLink } from "./links.js";
 import { renderMath, mathProblem, unfinishedMath } from "./math.js";
 import { folds, sectionOf, ArrowWidget } from "./folds.js";
 import { renderInline, readImage, imageURL } from "./render.js";
 import { cells, drawOutput } from "./output.js";
+import { EmbedWidget, readEmbed, leaveBlock } from "./embed.js";
 import { context, redraw } from "./context.js";
 import { send } from "./bridge.js";
 
@@ -194,14 +195,14 @@ class FenceWidget extends WidgetType {
   toDOM(view) {
     const dom = document.createElement("span");
     dom.className = "md-fence-bar" + (this.full ? " full" : "");
-    const language = runnable(this.info);
+    const language = runnable(this.info), embed = embedded(this.info);
     const at = () => view.posAtDOM(dom);
     if (this.full) {
       const select = dom.appendChild(document.createElement("select"));
       select.title = "Language of this code block";
-      const known = [...RUNNABLE.map((l) => [l.names[0], l.label])];
-      if (!language) known.unshift([this.info, this.info || "Plain text"]);
-      for (const [value, label] of known) select.add(new Option(label, value, false, value == (language?.names[0] ?? this.info)));
+      const known = [...RUNNABLE, ...EMBEDDED].map((l) => [l.names[0], l.label]);
+      if (!language && !embed) known.unshift([this.info, this.info || "Plain text"]);
+      for (const [value, label] of known) select.add(new Option(label, value, false, value == ((language || embed)?.names[0] ?? this.info)));
       select.addEventListener("change", () => {
         const line = view.state.doc.lineAt(at());
         const ticks = /^\s*(`{3,}|~{3,})/.exec(line.text)?.[0] || "```";
@@ -209,6 +210,12 @@ class FenceWidget extends WidgetType {
       });
     }
     dom.appendChild(document.createElement("span")).className = "grow";
+    if (embed) {
+      const b = dom.appendChild(document.createElement("button"));
+      b.type = "button"; b.className = "run"; b.textContent = "Done"; b.title = `Show the ${embed.label.toLowerCase()} (Shift-Return)`;
+      b.addEventListener("mousedown", (e) => e.preventDefault());
+      b.addEventListener("click", () => leaveBlock(view, syntaxTree(view.state).resolveInner(at(), 1)));
+    }
     if (language) {
       const busy = this.status == "running" || this.status == "queued";
       const b = dom.appendChild(document.createElement("button"));
@@ -453,6 +460,14 @@ function buildBlocks(state) {
       if (touches(shown, first.from, last.to)) decorations.push(Decoration.widget({ widget: new MathWidget(tex, true, true), block: true, side: 1 }).range(last.to));
       else decorations.push(Decoration.replace({ widget, block: true }).range(first.from, last.to));
     } else {
+      const embed = readEmbed(node, state);
+      if (embed) {
+        // Shown in place of its text, unless the cursor is in the text; then below it, following along.
+        const open = !embed.closed || node.from != first.from || touches(shown, first.from, last.to);
+        const widget = new EmbedWidget(embed.kind, embed.source, open);
+        decorations.push(open ? Decoration.widget({ widget, block: true, side: 1 }).range(last.to) : Decoration.replace({ widget, block: true }).range(first.from, last.to));
+        continue;
+      }
       const place = places.find((p) => p.pos == node.from);
       const cell = place && cells.get(place.id);
       if (cell) decorations.push(Decoration.widget({ widget: new OutputWidget(cell), block: true, side: 1 }).range(last.to));

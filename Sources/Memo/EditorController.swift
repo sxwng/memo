@@ -144,6 +144,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
             guard let cell = body["cell"] as? String, let language = body["lang"] as? String, let code = body["code"] as? String else { return }
             touched = true
             session.programs = workspace.settings.value.programs
+            session.terminalChangesMac = workspace.settings.value.terminalChangesMac
             session.run(.init(cell: cell, language: language, code: code))
         case "stop": session.stop(body["cell"] as? String)
         case "stdin": session.input(text)

@@ -77,7 +77,11 @@ struct SettingsView: View {
                 Divider()
                 Text("Programs that run code blocks").font(.system(size: 13, weight: .semibold))
                 Text("Memo finds these by itself. Type a location only to use a different one. Changes apply the next time a note's code session starts.").font(.system(size: 12)).foregroundStyle(theme.muted)
-                ForEach(Toolchain.languages, id: \.id) { ProgramRow(language: $0, theme: theme) }
+                ForEach(Toolchain.languages.filter { $0.id != "terminal" }, id: \.id) { ProgramRow(language: $0, theme: theme) }
+                Divider()
+                Text("Terminal blocks").font(.system(size: 13, weight: .semibold))
+                Text("Packages they install with pip, npm or install.packages are kept apart from this Mac's own, in \(Packages.shared.root.path(percentEncoded: false)). All notes share them.").font(.system(size: 12)).foregroundStyle(theme.muted).textSelection(.enabled)
+                toggle("Let terminal blocks change this Mac", \.terminalChangesMac, "Needed for commands like brew install. While this is off, terminal blocks can't change Homebrew, Anaconda, apps or your shell's settings. Applies the next time a note's code session starts.")
             }
         case .time:
             form {

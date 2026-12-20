@@ -1,0 +1,20 @@
+#!/bin/sh
+# npm, for terminal blocks. In a project (a folder with package.json) it works as always. Anywhere else, packages
+# go to Memo's own place, where JavaScript blocks find them, instead of into your notes or your Node installation.
+here=$(cd "$(dirname "$0")" && pwd)
+PATH=$(printf %s "$PATH" | awk -v RS=: -v ORS=: -v here="$here" '$0 != here' | sed 's/:$//')
+own=
+for word in "$@"; do case $word in -g|--global) own=1 ;; esac; done
+if [ -z "$own" ]; then
+  case $1 in
+    install|i|add|uninstall|remove|rm|un|update|up|upgrade|ls|list|outdated|audit|prune|dedupe)
+      own=1
+      folder=$PWD
+      while [ "$folder" != / ] && [ "$folder" != "$HOME" ]; do
+        [ -f "$folder/package.json" ] && { own=; break; }
+        folder=$(dirname "$folder")
+      done ;;
+  esac
+fi
+[ -n "$own" ] && exec npm --prefix "$MEMO_PACKAGES/node" "$@"
+exec npm "$@"

@@ -1,0 +1,18 @@
+#!/bin/sh
+# Looking things up with Homebrew is fine. Changing it would change programs the rest of the Mac uses.
+here=$(cd "$(dirname "$0")" && pwd)
+PATH=$(printf %s "$PATH" | awk -v RS=: -v ORS=: -v here="$here" '$0 != here' | sed 's/:$//')
+name=$(basename "$0")
+if [ -n "$MEMO_PROTECTED" ]; then
+  case "$name $1" in
+    "brew install"|"brew reinstall"|"brew uninstall"|"brew remove"|"brew rm"|"brew upgrade"|"brew update"|"brew tap"|"brew untap"|"brew link"|"brew unlink"|"brew cleanup"|"brew autoremove"|"brew services"|"brew pin"|"brew bundle")
+      other="" ;;
+    "conda install"|"conda update"|"conda upgrade"|"conda remove"|"conda uninstall"|"conda create"|"conda clean"|"conda config"|"conda init")
+      other=" To add a Python package, use: pip install $2" ;;
+    *) exec "$name" "$@" ;;
+  esac
+  echo "$name $1 changes programs the rest of this Mac uses, so Memo doesn't run it here.$other" >&2
+  echo "To allow it, turn on Settings → Code → Let terminal blocks change this Mac." >&2
+  exit 1
+fi
+exec "$name" "$@"

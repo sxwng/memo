@@ -8,16 +8,16 @@ import SwiftUI
         let s = Settings()
         t.expect(s.appearance == .system && s.clock == .system, "follow the Mac")
         t.equal(Settings.accents[0].name, "Lavender"); t.equal(s.accent, Settings.accents[0].hex)
-        t.expect(s.showWords && s.showCharacters && s.indentGuides && s.closePairs && s.checkSpelling && !s.autoMath && s.codeTabSize == 4 && s.hotkeys.isEmpty, "\(s)")
+        t.expect(s.showWords && s.showCharacters && s.indentGuides && s.closePairs && s.checkSpelling && !s.autoMath && !s.terminalChangesMac && s.codeTabSize == 4 && s.hotkeys.isEmpty, "\(s)")
     },
     test("Settings", "are kept in Memos, through a relaunch") { t in
         t.w.settings.value.fontSize = 21; t.w.settings.value.accent = "#EE7560"; t.w.settings.value.clock = .twelve
-        t.w.settings.value.closePairs = false; t.w.settings.value.checkSpelling = false; t.w.settings.value.autoMath = true
+        t.w.settings.value.closePairs = false; t.w.settings.value.checkSpelling = false; t.w.settings.value.autoMath = true; t.w.settings.value.terminalChangesMac = true
         t.w.settings.setHotkey(Hotkey("j"), for: .bold)
         t.expect(t.has(".memo/settings.json"), "saved in Memos")
         await t.quit(); t.launch()
         let s = t.w.settings.value
-        t.expect(s.fontSize == 21 && s.accent == "#EE7560" && s.clock == .twelve && !s.closePairs && !s.checkSpelling && s.autoMath && t.w.settings.hotkey(.bold) == Hotkey("j"), "\(s)")
+        t.expect(s.fontSize == 21 && s.accent == "#EE7560" && s.clock == .twelve && !s.closePairs && !s.checkSpelling && s.autoMath && s.terminalChangesMac && t.w.settings.hotkey(.bold) == Hotkey("j"), "\(s)")
     },
     test("Settings", "damaged, partial and out-of-range files are handled") { t in
         @MainActor func read(_ json: String) throws -> Settings { try Data(json.utf8).write(to: t.file(".memo/s.json")); return SettingsStore(file: t.file(".memo/s.json")).value }

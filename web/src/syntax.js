@@ -24,7 +24,10 @@ export const RUNNABLE = [
   { id: "html", label: "HTML", names: ["html"], language: htmlLanguage },
   { id: "css", label: "CSS", names: ["css"], language: cssLanguage },
   { id: "r", label: "R", names: ["r"], language: rLanguage },
+  { id: "terminal", label: "Terminal", names: ["terminal"], language: shellLanguage },
 ];
+/** Blocks that show as something to work with instead of text. They are always live, so they have no Run. */
+export const EMBEDDED = [{ id: "graph", label: "Graph", names: ["graph"] }, { id: "diagram", label: "Diagram", names: ["diagram"] }];
 const HIGHLIGHT_ONLY = [
   { names: ["c", "h", "hpp"], language: cppLanguage },
   { names: ["typescript", "ts"], language: typescriptLanguage },
@@ -37,6 +40,11 @@ const infoName = (info) => (info || "").trim().split(/[\s{,]/)[0].toLowerCase();
 export function runnable(info) {
   const name = infoName(info);
   return RUNNABLE.find((l) => l.names.includes(name)) || null;
+}
+
+export function embedded(info) {
+  const name = infoName(info);
+  return EMBEDDED.find((l) => l.names.includes(name)) || null;
 }
 
 export function codeLanguage(info) {
@@ -284,6 +292,7 @@ export function dedent(code, columns) {
 /** What the word and character counts count: the note's text without its Markdown symbols. */
 export function plainText(text) {
   return text
+    .replace(/^[ \t]*(```+|~~~+)[ \t]*(?:graph|diagram)\b.*\n(?:[\s\S]*?\n)??[ \t]*\1[ \t]*$/gim, "") // pictures, not writing
     .replace(/^[ \t]*(```|~~~).*$/gm, "")
     .replace(/^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/gm, "")
     .replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, "")

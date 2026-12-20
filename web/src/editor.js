@@ -6,7 +6,7 @@ import { classHighlighter } from "@lezer/highlight";
 import { history, defaultKeymap, historyKeymap, undo, redo, selectAll, insertNewlineAndIndent } from "@codemirror/commands";
 import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
-import { memoMarkdown, readFence, dedent, runnable, counts } from "./syntax.js";
+import { memoMarkdown, readFence, dedent, runnable, embedded, counts } from "./syntax.js";
 import { preview, blocksIn, placeCell, dropCell, cellPlaces, commitCell, reveal, syncReveal } from "./preview.js";
 import { cells, newCellId, resetCell, applyEvent, sessionCSS, outputHTML, setFrameTheme } from "./output.js";
 import { context, setNotes, redraw } from "./context.js";
@@ -15,6 +15,7 @@ import { unfinishedMath } from "./math.js";
 import { closers, typePair, deletePair, wrapSelection } from "./pairs.js";
 import { autoMath, mathBefore } from "./automath.js";
 import { folds, foldHere, foldAll } from "./folds.js";
+import { embedHTML, focusWhenShown, leaveBlock } from "./embed.js";
 import { send } from "./bridge.js";
 import * as command from "./commands.js";
 
@@ -149,7 +150,9 @@ const runnableBlocks = () => blocksIn(view.state).filter((n) => n.name == "Fence
 
 function runHere(advance) {
   const pos = view.state.selection.main.head, node = command.fenceAt(view.state, pos);
-  if (!node || !runnable(readFence(node, slice).info)) return false;
+  if (!node) return false;
+  if (embedded(readFence(node, slice).info)) { leaveBlock(view, node); return true; } // always live: there is only its text to leave
+  if (!runnable(readFence(node, slice).info)) return false;
   run(node);
   if (advance) {
     const next = runnableBlocks().find((n) => n.from > node.from);
@@ -303,6 +306,15 @@ const typingElsewhere = () => {
   return el && el != document.body && el != view.contentDOM && (el.isContentEditable || /^(INPUT|TEXTAREA)$/.test(el.tagName));
 };
 
+/** Adds a graph or diagram and gives it the keyboard. */
+const insertEmbed = (kind) => (v) => {
+  const { doc, selection } = v.state, line = doc.lineAt(selection.main.head), start = line.length ? line.to + 1 : line.from;
+  const text = "```" + kind + "\n```";
+  focusWhenShown(start);
+  command.insertBlock(v, text, text.length + 1);
+  return true;
+};
+
 const COMMANDS = {
   bold: command.wrapWith("**"), italic: command.wrapWith("*"), underline: command.wrapWith("__"),
   highlight: command.wrapWith("=="), strike: command.wrapWith("~~"), code: command.wrapWith("`"),
@@ -310,7 +322,7 @@ const COMMANDS = {
   heading1: command.heading(1), heading2: command.heading(2), heading3: command.heading(3), body: command.heading(0),
   bullets: command.list("bullet"), numbers: command.list("number"), checkbox: command.list("check"), quote: command.quote,
   fold: foldHere, foldAll,
-  table: command.insertTable, codeBlock: command.insertCode("python"),
+  table: command.insertTable, codeBlock: command.insertCode("python"), terminal: command.insertCode("terminal"), graph: insertEmbed("graph"), diagram: insertEmbed("diagram"),
   runBlock: () => runHere(false), runAll,
   find: (v) => { openSearchPanel(v); return true; },
   undo, redo, selectAll,
@@ -358,6 +370,7 @@ window.memo = {
     root.style.setProperty("--font-size", fontSize + "px");
     root.classList.toggle("no-guides", !guides);
     setFrameTheme({ dark });
+    document.dispatchEvent(new Event("memo-theme"));
     pairing = closePairs;
     findingMath = math;
     if (checkSpelling != spelling) {
@@ -372,6 +385,12 @@ window.memo = {
     view.requestMeasure();
   },
   command(name) {
+    const block = document.activeElement?.closest?.(".memo-embed")?.memoBlock, writing = document.activeElement?.tagName == "TEXTAREA";
+    if (block && !writing) {
+      const answer = block.command?.(name);
+      if (answer == "note") return COMMANDS[name](view); // undo takes back the last change to the note, made here or not
+      if (answer) return true;
+    }
     if (typingElsewhere()) {
       if (name == "undo" || name == "redo") { document.execCommand(name); return true; }
       if (name == "selectAll") { const el = document.activeElement; if (el.select) el.select(); else getSelection().selectAllChildren(el); return true; }
@@ -416,7 +435,7 @@ window.memo = {
     ensureSyntaxTree(view.state, view.state.doc.length, 5000);
     const outputs = new Map();
     for (const place of view.state.field(cellPlaces)) { const cell = cells.get(place.id); if (cell) outputs.set(place.pos, outputHTML(cell)); }
-    return renderNote(view.state.doc.toString(), context, outputs);
+    return renderNote(view.state.doc.toString(), context, outputs, (fence, code) => { const kind = embedded(fence.info); return kind && code.trim() ? embedHTML(kind.id, code) : null; });
   },
   // For the app's self-test.
   test: { get view() { return view; }, cells, run, runAll, blocksIn, syntaxTree, reveal, syncReveal, cellPlaces, command, folds },

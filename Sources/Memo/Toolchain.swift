@@ -15,6 +15,7 @@ final class Toolchain {
         Language(id: "cpp", label: "C++", help: "Install Apple's command line tools with: xcode-select --install"),
         Language(id: "javascript", label: "JavaScript", help: "Install Node.js from nodejs.org."),
         Language(id: "r", label: "R", help: "Install R from r-project.org."),
+        Language(id: "terminal", label: "Terminal", help: ""),
     ]
 
     func prepare() {
@@ -67,6 +68,7 @@ final class Toolchain {
             return first(["/opt/homebrew/opt/openjdk/bin/java", "/usr/local/opt/openjdk/bin/java"]
                 + installed.map { "/Library/Java/JavaVirtualMachines/\($0)/Contents/Home/bin/java" } + onPath("java").filter { $0 != "/usr/bin/java" })
         case "javascript": return first(onPath("node"))
+        case "terminal": return "/bin/zsh"
         case "r": return first(onPath("Rscript") + ["/Library/Frameworks/R.framework/Resources/bin/Rscript"])
         case "cpp":
             guard let clang = first(["/Library/Developer/CommandLineTools/usr/bin/clang++", "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang++"] + onPath("clang++").filter { $0 != "/usr/bin/clang++" }) else { return nil }

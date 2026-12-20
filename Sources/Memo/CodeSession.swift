@@ -99,6 +99,8 @@ final class Runner {
     }
 
     func write(_ text: String) { try? input.fileHandleForWriting.write(contentsOf: Data(text.utf8)) }
+    /// Ends everything the program started, after it has ended itself. Only for one that led its own group.
+    func endGroup() { kill(-process.processIdentifier, SIGKILL) }
     func closeInput() { try? input.fileHandleForWriting.close() }
     /// Sends a signal to the program, and to what it started if it leads its own group.
     func signal(_ number: Int32) {
@@ -118,6 +120,8 @@ final class CodeSession {
     var statusChanged: (() -> Void)?
     var ended: ((String) -> Void)?
     var programs: [String: String] = [:]
+    /// Whether terminal blocks may change programs already on this Mac.
+    var terminalChangesMac = false
     /// The note's folder, where code reads and writes files.
     var workingFolder: URL
 
@@ -206,20 +210,36 @@ final class CodeSession {
         let kernel = try kernels[job.language] ?? start(job.language)
         kernel.outDone = nil; kernel.errDone = false
         let file = temporary.appendingPathComponent("block-\(UUID().uuidString)")
-        try Data(job.code.utf8).write(to: file)
+        // Commands are often copied with the "$ " or "% " that a terminal shows before them.
+        let code = job.language == "terminal" ? job.code.replacing(/(?m)^[ \t]*[$%] +(?=\S)/, with: "") : job.code
+        try Data(code.utf8).write(to: file)
         kernel.runner.write("\u{1e}\(kernel.token)\trun\t\(file.path)\n")
     }
 
     private func start(_ language: String) throws -> Kernel {
-        let program = try program(language), token = UUID().uuidString
+        var program = try program(language)
+        let token = UUID().uuidString
         func file(_ name: String) -> String { kernelFolder.appendingPathComponent(name).path }
-        let arguments: [String] = switch language {
+        // Packages installed from a note live apart from this Mac's own; see Packages.
+        let base = language == "python" ? program : language == "terminal" ? Toolchain.shared.find("python", chosen: programs["python"]) : nil
+        let python = base.map(Packages.shared.python(for:))
+        if language == "python", let python { program = python }
+        var arguments: [String] = switch language {
         case "python": ["-u", file("kernel.py")]
         case "java": ["--add-modules", "jdk.jshell", "-Dfile.encoding=UTF-8", file("MemoKernel.java")]
         case "javascript": ["--no-warnings", file("kernel.mjs")]
+        case "terminal": ["-f", file("kernel.zsh")]
         default: ["--no-save", "--no-restore", file("kernel.R")]
         }
         var environment = Toolchain.shared.environment(for: program)
+        Packages.shared.addPlaces(to: &environment)
+        if language == "terminal" {
+            environment = Packages.shared.terminalEnvironment(python: python, tools: kernelFolder.appendingPathComponent("terminal"), protected: !terminalChangesMac)
+            if !terminalChangesMac { arguments = ["-p", Packages.shared.protection(python: base), program] + arguments; program = "/usr/bin/sandbox-exec" }
+            // Leading its own group lets Stop reach everything a block started.
+            arguments = ["-e", "setpgrp(0, 0); exec @ARGV", program] + arguments
+            program = "/usr/bin/perl"
+        }
         environment["MEMO_TOKEN"] = token
         environment["MEMO_DIR"] = temporary.path
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -232,8 +252,10 @@ final class CodeSession {
         runner.onExit = { [weak self, weak kernel] _, _ in
             guard let self, let kernel, kernels[language] === kernel else { return }
             kernels[language] = nil
+            if language == "terminal" { kernel.runner.endGroup() } // what it left running in the background
             if current?.language == language {
-                fail(stopRequested ? "Stopped. The \(label(language)) session was restarted, so run your imports again." : "The \(label(language)) session ended unexpectedly. Run your imports again to continue.")
+                let again = language == "terminal" ? "Folders and variables set by earlier blocks are gone." : "Run your imports again to continue."
+                fail(stopRequested ? "Stopped. The \(label(language)) session was restarted. \(again)" : "The \(label(language)) session ended unexpectedly. \(again)")
             }
             statusChanged?()
         }
@@ -248,7 +270,7 @@ final class CodeSession {
         // Output can still arrive after a block is done (a timer in JavaScript); it belongs to the last block.
         guard let cell = lastCell[language] else { return }
         switch part {
-        case .text(let text): stream(text, isError: isError, cell: cell)
+        case .text(let text): stream(isError && language == "terminal" ? text.replacingOccurrences(of: "(eval):", with: "line ") : text, isError: isError, cell: cell)
         case .frame("done", let argument):
             if isError { kernel.errDone = true } else { kernel.outDone = argument == "ok" }
             if kernel.errDone, let ok = kernel.outDone, current?.language == language { kernel.outDone = nil; finish(ok: ok) }

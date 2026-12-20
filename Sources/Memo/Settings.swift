@@ -21,6 +21,7 @@ struct Settings: Codable, Equatable {
     var programs: [String: String] = [:]
     /// Keyboard shortcuts that differ from the built-in ones, by command.
     var hotkeys: [String: Hotkey] = [:]
+    var terminalChangesMac = false
 
     static let accents: [(name: String, hex: String)] = [
         ("Lavender", "#9B87F5"), ("Blue", "#4C8DF6"), ("Teal", "#2AA5A0"), ("Green", "#4CA866"),
@@ -45,6 +46,7 @@ struct Settings: Codable, Equatable {
         codeTabSize = min(8, max(1, read(.codeTabSize, codeTabSize)))
         programs = read(.programs, programs)
         hotkeys = read(.hotkeys, hotkeys)
+        terminalChangesMac = read(.terminalChangesMac, terminalChangesMac)
     }
 
     var usesTwelveHours: Bool {
@@ -108,7 +110,7 @@ enum Command: String, CaseIterable {
     case search, find, toggleSidebar, settings
     case bold, italic, underline, highlight, strike, code, link
     case heading1, heading2, heading3, body, bullets, numbers, checkbox, quote, fold, foldAll
-    case table, math, codeBlock
+    case table, math, codeBlock, terminal, graph, diagram
     case runBlock, runAll, stop, restart
 
     enum Group: String, CaseIterable { case notes = "Notes", find = "Find and view", format = "Format text", lines = "Headings and lists", insert = "Insert", code = "Code" }
@@ -119,7 +121,7 @@ enum Command: String, CaseIterable {
         case .search, .find, .toggleSidebar, .settings: .find
         case .bold, .italic, .underline, .highlight, .strike, .code, .link: .format
         case .heading1, .heading2, .heading3, .body, .bullets, .numbers, .checkbox, .quote, .fold, .foldAll: .lines
-        case .table, .math, .codeBlock: .insert
+        case .table, .math, .codeBlock, .terminal, .graph, .diagram: .insert
         case .runBlock, .runAll, .stop, .restart: .code
         }
     }
@@ -156,6 +158,9 @@ enum Command: String, CaseIterable {
         case .table: "Table"
         case .math: "Equation"
         case .codeBlock: "Code Block"
+        case .terminal: "Terminal"
+        case .graph: "Graph"
+        case .diagram: "Diagram"
         case .runBlock: "Run Code Block"
         case .runAll: "Run All Code Blocks"
         case .stop: "Stop Running Code"
@@ -195,6 +200,9 @@ enum Command: String, CaseIterable {
         case .table: Hotkey("t", [.command, .option])
         case .math: Hotkey("m", [.command, .option])
         case .codeBlock: Hotkey("c", [.command, .option])
+        case .terminal: Hotkey("t", [.command, .control])
+        case .graph: Hotkey("g", [.command, .control])
+        case .diagram: Hotkey("b", [.command, .control])
         case .runBlock: Hotkey("\r")
         case .runAll: Hotkey("\r", [.command, .shift])
         case .stop: Hotkey(".")

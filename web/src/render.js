@@ -3,8 +3,9 @@ import { classHighlighter, highlightCode } from "@lezer/highlight";
 import { parser, parseLine, parseTable, readFence, dedent, codeLanguage, runnable } from "./syntax.js";
 import { resolveLink } from "./links.js";
 import { renderMath } from "./math.js";
+import { escapeHTML } from "./html.js";
 
-export const escapeHTML = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+export { escapeHTML };
 
 const TAGS = {
   Emphasis: ["em", ""], StrongEmphasis: ["strong", ""], Underline: ["span", "md-underline"],
@@ -106,8 +107,8 @@ export function renderCode(code, info) {
   return out;
 }
 
-/** Renders a whole note. `outputs` maps a code block's start offset to the HTML of its output. */
-export function renderNote(text, context, outputs = new Map()) {
+/** Renders a whole note. `outputs` maps a code block's start offset to the HTML of its output; `figures(fence, code)` gives the picture for a graph or diagram. */
+export function renderNote(text, context, outputs = new Map(), figures = () => null) {
   const tree = parser.parse(text);
   const slice = (a, b) => text.slice(a, b);
   const blocks = [];
@@ -128,9 +129,10 @@ export function renderNote(text, context, outputs = new Map()) {
       else if (block.name == "Table") out += renderTable(source, context);
       else if (block.name == "BlockMath") out += `<div class="md-math-block">${renderMath(source.replace(/^\$\$|\$\$\s*$/g, ""), true)}</div>`;
       else {
-        const fence = readFence(block, slice);
+        const fence = readFence(block, slice), figure = figures(fence, dedent(fence.code, block.from - pos));
         const label = runnable(fence.info)?.label || fence.info;
-        out += `<div class="md-fence">${label ? `<div class="md-fence-label">${escapeHTML(label)}</div>` : ""}<pre>${renderCode(dedent(fence.code, block.from - pos), fence.info)}</pre></div>`;
+        if (figure) out += figure;
+        else out += `<div class="md-fence">${label ? `<div class="md-fence-label">${escapeHTML(label)}</div>` : ""}<pre>${renderCode(dedent(fence.code, block.from - pos), fence.info)}</pre></div>`;
         out += outputs.get(block.from) || "";
       }
       end = text.indexOf("\n", Math.max(block.to, pos));
