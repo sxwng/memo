@@ -1,0 +1,275 @@
+import AppKit
+import CoreServices
+
+/// One row of the sidebar's tree.
+struct Item: Identifiable, Equatable {
+    var ref: Ref
+    var created: Date
+    var modified: Date
+    var children: [Item] = []
+    var id: Ref { ref }
+    var name: String { ref.name }
+}
+
+/// The Memos folder: what is in it, and every change made to it. Notes are plain .md files; Memo's own data
+/// (settings, folder colors, open tabs) is in the hidden .memo folder inside it.
+final class Library: ObservableObject {
+    static let imageFolder = "imgs"
+    let root: URL
+    @Published private(set) var items: [Item] = []
+    @Published private(set) var problem: String?
+    /// Folder icon colors by folder path.
+    @Published private(set) var colors: [String: String] = [:]
+    var changed: (() -> Void)?
+
+    private let files = FileManager.default
+    /// How things are thrown away. The self-test swaps this out, to stay away from the real Trash.
+    var discard: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    private var stream: FSEventStreamRef?
+    private let scanQueue = DispatchQueue(label: "memo.scan")
+
+    init(root: URL) {
+        self.root = root.standardizedFileURL
+        open()
+    }
+    deinit { stopWatching() }
+
+    static var standardRoot: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Memos", isDirectory: true)
+    }
+    var dataFolder: URL { root.appendingPathComponent(".memo", isDirectory: true) }
+
+    func open() {
+        do {
+            try files.createDirectory(at: dataFolder, withIntermediateDirectories: true)
+            try files.createDirectory(at: root.appendingPathComponent(Self.imageFolder), withIntermediateDirectories: true)
+            _ = try files.contentsOfDirectory(atPath: root.path)
+            problem = nil
+        } catch {
+            problem = "Memo can't open its folder, \(root.path(percentEncoded: false)).\n\(error.localizedDescription)\n\nIf macOS asked for access to your Documents folder and it was turned down, allow Memo in System Settings → Privacy & Security → Files & Folders."
+            return
+        }
+        colors = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: colorsFile))) ?? [:]
+        items = Self.scan(root, path: "")
+        watch()
+    }
+
+    // MARK: reading
+
+    func url(_ ref: Ref) -> URL {
+        ref.path.isEmpty ? root : root.appendingPathComponent(ref.isFolder ? ref.path : ref.path + ".md", isDirectory: ref.isFolder)
+    }
+
+    private static func scan(_ folder: URL, path: String) -> [Item] {
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isPackageKey, .creationDateKey, .contentModificationDateKey]
+        guard let found = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles) else { return [] }
+        var out: [Item] = []
+        for url in found {
+            guard let v = try? url.resourceValues(forKeys: keys) else { continue }
+            let created = v.creationDate ?? .distantPast, modified = v.contentModificationDate ?? .distantPast
+            let name = url.lastPathComponent
+            if v.isDirectory == true, v.isPackage != true {
+                if path.isEmpty, name.folded == imageFolder { continue }
+                let ref = Ref.folder(joinPath(path, name))
+                let children = scan(url, path: ref.path)
+                // A folder counts as modified when anything inside it last was.
+                out.append(Item(ref: ref, created: created, modified: children.map(\.modified).max() ?? modified, children: children))
+            } else if url.pathExtension.lowercased() == "md" {
+                out.append(Item(ref: .note(joinPath(path, String(name.dropLast(3)))), created: created, modified: modified))
+            }
+        }
+        return out.sorted {
+            $0.ref.isFolder != $1.ref.isFolder ? $0.ref.isFolder : $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+    }
+
+    func refresh() {
+        let fresh = Self.scan(root, path: "")
+        if fresh != items { items = fresh; changed?() }
+    }
+
+    private func flat(_ items: [Item]) -> [Item] { items.flatMap { [$0] + flat($0.children) } }
+    var all: [Item] { flat(items) }
+    var notes: [String] { all.filter { !$0.ref.isFolder }.map(\.ref.path) }
+    var folders: [String] { all.filter(\.ref.isFolder).map(\.ref.path) }
+    func item(_ ref: Ref) -> Item? { all.first { $0.ref == ref } }
+    func exists(_ ref: Ref) -> Bool { files.fileExists(atPath: url(ref).path) }
+
+    func read(_ path: String) throws -> String {
+        let data = try Data(contentsOf: url(.note(path)))
+        return String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n")
+    }
+    func dates(_ path: String) -> (created: Date, modified: Date)? {
+        guard let a = try? files.attributesOfItem(atPath: url(.note(path)).path), let c = a[.creationDate] as? Date, let m = a[.modificationDate] as? Date else { return nil }
+        return (c, m)
+    }
+
+    // MARK: changing
+
+    /// Saving through a temporary file makes a new file each time, so the creation date is carried over by hand.
+    func write(_ text: String, to path: String, keepModified: Bool = false) throws {
+        let url = url(.note(path)), before = dates(path)
+        try Data(text.utf8).write(to: url, options: .atomic)
+        if let before {
+            var attributes: [FileAttributeKey: Any] = [.creationDate: before.created]
+            if keepModified { attributes[.modificationDate] = before.modified }
+            try? files.setAttributes(attributes, ofItemAtPath: url.path)
+        }
+    }
+
+    /// The name cleaned up, or an explanation of why it can't be used.
+    private func checked(_ name: String, in folder: String, isFolder: Bool) throws -> String {
+        var name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !isFolder, name.lowercased().hasSuffix(".md") { name = String(name.dropLast(3)).trimmingCharacters(in: .whitespaces) } // Memo adds it
+        guard !name.isEmpty else { throw MemoError("Please type a name.") }
+        guard !name.contains("/"), !name.contains(":") else { throw MemoError("Names can't contain / or : because macOS uses them in file paths.") }
+        guard !name.hasPrefix(".") else { throw MemoError("Names can't start with a period, because macOS hides those files.") }
+        guard name.utf8.count <= 240 else { throw MemoError("That name is too long.") }
+        if folder.isEmpty, isFolder, name.folded == Self.imageFolder { throw MemoError("“imgs” is where Memo keeps images. Please pick another name.") }
+        return name
+    }
+    private func requireFree(_ ref: Ref, except old: Ref? = nil) throws {
+        if let old, old.path.folded == ref.path.folded { return } // only capitals changed
+        if exists(ref) { throw MemoError("There is already a \(ref.isFolder ? "folder" : "note") called “\(ref.name)” in \(ref.parent.isEmpty ? "Memos" : "“\(Ref.folder(ref.parent).name)”").") }
+    }
+
+    func freeName(_ base: String, in folder: String, isFolder: Bool) -> String {
+        var name = base, n = 2
+        while exists(Ref(path: joinPath(folder, name), isFolder: isFolder)) { name = "\(base) \(n)"; n += 1 }
+        return name
+    }
+
+    func createNote(in folder: String, name: String = "Untitled", text: String = "") throws -> Ref {
+        let ref = Ref.note(joinPath(folder, freeName(name, in: folder, isFolder: false)))
+        try Data(text.utf8).write(to: url(ref), options: .withoutOverwriting)
+        refresh()
+        return ref
+    }
+    func createFolder(in folder: String, name: String = "New Folder") throws -> Ref {
+        let ref = Ref.folder(joinPath(folder, freeName(name, in: folder, isFolder: true)))
+        try files.createDirectory(at: url(ref), withIntermediateDirectories: false)
+        refresh()
+        return ref
+    }
+
+    func rename(_ ref: Ref, to name: String) throws -> Ref {
+        let name = try checked(name, in: ref.parent, isFolder: ref.isFolder)
+        return try relocate(ref, to: Ref(path: joinPath(ref.parent, name), isFolder: ref.isFolder))
+    }
+    func move(_ ref: Ref, into folder: String) throws -> Ref {
+        if ref.isFolder, folder == ref.path || folder.hasPrefix(ref.path + "/") { throw MemoError("A folder can't be moved into itself.") }
+        _ = try checked(ref.name, in: folder, isFolder: ref.isFolder)
+        return try relocate(ref, to: Ref(path: joinPath(folder, ref.name), isFolder: ref.isFolder))
+    }
+
+    /// Where `path` is after `old` became `new`.
+    static func moved(_ path: String, from old: Ref, to new: Ref) -> String {
+        if path == old.path { return new.path }
+        if old.isFolder, path.hasPrefix(old.path + "/") { return new.path + path.dropFirst(old.path.count) }
+        return path
+    }
+
+    private func relocate(_ old: Ref, to new: Ref) throws -> Ref {
+        if old == new { return old }
+        try requireFree(new, except: old)
+        let before = notes
+        try files.moveItem(at: url(old), to: url(new))
+        if old.isFolder {
+            colors = Dictionary(colors.map { (Self.moved($0.key, from: old, to: new), $0.value) }, uniquingKeysWith: { a, _ in a })
+            saveColors()
+        }
+        relink(before, old: old, new: new)
+        refresh()
+        return new
+    }
+
+    /// Keeps [links] working after a move: each note's links are rewritten where they would lead elsewhere.
+    private func relink(_ before: [String], old: Ref, new: Ref) {
+        let place = { (path: String) -> String in
+            // A note "A" and a folder "A" are different things; only the one that moved changes.
+            !old.isFolder && path != old.path ? path : Self.moved(path, from: old, to: new)
+        }
+        let oldIndex = NoteIndex(before), newIndex = NoteIndex(before.map(place))
+        for path in before {
+            let now = place(path)
+            guard let text = try? read(now),
+                  let fixed = Relinker.update(text, oldFolder: Ref.note(path).parent, newFolder: Ref.note(now).parent, old: oldIndex, new: newIndex, moved: place) else { continue }
+            try? write(fixed, to: now, keepModified: true)
+        }
+    }
+
+    func trash(_ ref: Ref) throws {
+        try discard(url(ref))
+        if ref.isFolder { colors = colors.filter { $0.key != ref.path && !$0.key.hasPrefix(ref.path + "/") }; saveColors() }
+        refresh()
+    }
+
+    private var colorsFile: URL { dataFolder.appendingPathComponent("folder-colors.json") }
+    private func saveColors() { try? JSONEncoder().encode(colors).write(to: colorsFile, options: .atomic) }
+    func setColor(_ hex: String?, for folder: String) { colors[folder] = hex; saveColors() }
+
+    // MARK: images
+
+    /// "Week 1: Cells" → "week_1_cells"
+    static func snakeCase(_ title: String) -> String {
+        let name = title.lowercased().replacing(/[^\p{L}\p{N}]+/, with: "_").trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+        return name.isEmpty ? "note" : String(name.prefix(80))
+    }
+    static let imageTypes: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "svg", "avif"]
+    static func isImage(_ url: URL) -> Bool { imageTypes.contains(url.pathExtension.lowercased()) }
+
+    private func nextImage(for title: String, type: String) throws -> URL {
+        let folder = root.appendingPathComponent(Self.imageFolder, isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        let prefix = Self.snakeCase(title) + "_img"
+        let used = try files.contentsOfDirectory(atPath: folder.path).compactMap { name -> Int? in
+            guard name.lowercased().hasPrefix(prefix) else { return nil }
+            return Int(name.dropFirst(prefix.count).prefix { $0 != "." })
+        }
+        return folder.appendingPathComponent("\(prefix)\((used.max() ?? 0) + 1).\(type.lowercased())")
+    }
+    private func link(_ image: URL) -> String { "![](\(Self.imageFolder)/\(image.lastPathComponent))" }
+
+    func addImage(_ data: Data, type: String, title: String) throws -> String {
+        let url = try nextImage(for: title, type: type)
+        try data.write(to: url, options: .withoutOverwriting)
+        return link(url)
+    }
+    /// Files an image: moved there when it was dragged in, copied when it was pasted. One already in imgs is only linked.
+    func addImage(_ source: URL, title: String, move: Bool) throws -> String {
+        let folder = root.appendingPathComponent(Self.imageFolder, isDirectory: true).standardizedFileURL
+        if source.standardizedFileURL.deletingLastPathComponent().path == folder.path { return link(source) }
+        let url = try nextImage(for: title, type: source.pathExtension)
+        if move { try files.moveItem(at: source, to: url) } else { try files.copyItem(at: source, to: url) }
+        return link(url)
+    }
+
+    // MARK: noticing changes made outside Memo
+
+    private func watch() {
+        stopWatching()
+        var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
+        let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
+            guard let info else { return }
+            let library = Unmanaged<Library>.fromOpaque(info).takeUnretainedValue()
+            library.scanQueue.async { [weak library] in
+                guard let root = library?.root else { return }
+                let fresh = Library.scan(root, path: "")
+                DispatchQueue.main.async {
+                    guard let library else { return }
+                    if fresh != library.items { library.refresh() }
+                    library.changed?()
+                }
+            }
+        }
+        stream = FSEventStreamCreate(nil, callback, &context, [root.path] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.3, FSEventStreamCreateFlags(kFSEventStreamCreateFlagNone))
+        guard let stream else { return }
+        FSEventStreamSetDispatchQueue(stream, .main)
+        FSEventStreamStart(stream)
+    }
+    private func stopWatching() {
+        guard let stream else { return }
+        FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream)
+        self.stream = nil
+    }
+}

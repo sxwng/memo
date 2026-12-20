@@ -1,0 +1,241 @@
+#if MEMO_TESTS
+import AppKit
+import SwiftUI
+
+/// Spec 3 (Settings).
+@MainActor let settingsTests: [TestCase] = [
+    test("Settings", "start as the spec says") { t in
+        let s = Settings()
+        t.expect(s.appearance == .system && s.clock == .system, "follow the Mac")
+        t.equal(Settings.accents[0].name, "Lavender"); t.equal(s.accent, Settings.accents[0].hex)
+        t.expect(s.showWords && s.showCharacters && s.indentGuides && s.codeTabSize == 4 && s.hotkeys.isEmpty, "\(s)")
+    },
+    test("Settings", "are kept in Memos, through a relaunch") { t in
+        t.w.settings.value.fontSize = 21; t.w.settings.value.accent = "#EE7560"; t.w.settings.value.clock = .twelve
+        t.w.settings.setHotkey(Hotkey("j"), for: .bold)
+        t.expect(t.has(".memo/settings.json"), "saved in Memos")
+        await t.quit(); t.launch()
+        let s = t.w.settings.value
+        t.expect(s.fontSize == 21 && s.accent == "#EE7560" && s.clock == .twelve && t.w.settings.hotkey(.bold) == Hotkey("j"), "\(s)")
+    },
+    test("Settings", "damaged, partial and out-of-range files are handled") { t in
+        @MainActor func read(_ json: String) throws -> Settings { try Data(json.utf8).write(to: t.file(".memo/s.json")); return SettingsStore(file: t.file(".memo/s.json")).value }
+        t.equal(try read("not json"), Settings())
+        t.equal(try read(""), Settings())
+        let s = try read(#"{"fontSize": 900, "codeTabSize": 0, "appearance": "purple", "showWords": false, "future": 1}"#)
+        t.expect(s.fontSize == 32 && s.codeTabSize == 1 && s.appearance == .system && !s.showWords, "\(s)")
+    },
+    test("Settings", "dark is dark grey, light is white, and Match follows the Mac") { t in
+        let editor = try await t.open("N", "x"), store = t.w.settings
+        store.value.appearance = .light; await t.pause(120)
+        t.equal(await t.css(editor, "body", "background-color"), "rgb(255, 255, 255)")
+        t.equal(NSApp.appearance?.name, .aqua)
+        store.value.appearance = .dark; await t.pause(120)
+        t.equal(await t.css(editor, "body", "background-color"), "rgb(36, 36, 38)")
+        t.equal(NSApp.appearance?.name, .darkAqua)
+        store.value.appearance = .system
+        t.expect(NSApp.appearance == nil, "nothing forced")
+        let alone = SettingsStore(file: t.file(".memo/none.json"))
+        for (name, dark) in [(NSAppearance.Name.darkAqua, true), (.aqua, false)] { alone.noteSystemAppearance(NSAppearance(named: name)!); t.equal(alone.isDark, dark) }
+    },
+    test("Settings", "accent color, text size and guides change the page") { t in
+        let editor = try await t.open("N", "- a\n    - b\n[x] c\n\nend")
+        await t.blur(editor)
+        t.w.settings.value.accent = "#4CA866"; t.w.settings.value.fontSize = 22
+        await t.pause(120)
+        t.equal(await t.css(editor, ".md-box.on", "background-color"), "rgb(76, 168, 102)")
+        t.equal(await t.css(editor, ".cm-content", "font-size"), "22px")
+        t.expect((await t.css(editor, ".md-guides", "background-image")).contains("gradient"), "guides show")
+        t.w.settings.value.indentGuides = false
+        await t.pause(120)
+        t.equal(await t.css(editor, ".md-guides", "background-image"), "none")
+        for (accent, text) in [("#FFF27A", "#1F1F23"), ("#203080", "#FFFFFF")] { t.equal(NSColor(hex: accent).readableText, text, "text on \(accent)") }
+    },
+    test("Settings", "guides are only outside code blocks") { t in
+        let editor = try await t.open("N", "```python\n        deep\n```\n    in\n\nend")
+        await t.blur(editor)
+        t.equal(await t.count(editor, ".cm-code.md-guides"), 0)
+        t.equal(await t.count(editor, ".md-guides"), 1)
+    },
+    test("Settings", "tab size applies to code") { t in
+        let editor = try await t.open("N", "```js\nx\n```")
+        t.w.settings.value.codeTabSize = 2
+        await t.pause(120)
+        await t.cursor(editor, 6)
+        await t.press(TestApp.tab)
+        t.equal(await t.text(editor), "```js\n  x\n```")
+    },
+    test("Settings", "word and character counts can be hidden") { t in
+        let editor = try await t.open("N", "one two three")
+        try await t.wait("the counts") { editor.stats.words == 3 && editor.stats.characters == 13 }
+        @MainActor func bar() async -> Data { // the bottom right of the window, where the counts are
+            await t.pause(200)
+            let p = t.picture(), scale = CGFloat(p.pixelsWide) / t.window.contentView!.bounds.width
+            let crop = p.cgImage!.cropping(to: CGRect(x: CGFloat(p.pixelsWide) - 300 * scale, y: CGFloat(p.pixelsHigh) - 24 * scale, width: 300 * scale, height: 24 * scale))!
+            return NSBitmapImageRep(cgImage: crop).tiffRepresentation!
+        }
+        let both = await bar()
+        t.w.settings.value.showWords = false
+        let characters = await bar()
+        t.w.settings.value.showCharacters = false
+        let none = await bar()
+        t.expect(both != characters && characters != none, "each should disappear")
+        await t.cursor(editor, 0, to: 3)
+        try await t.wait("the selection's count") { editor.stats.selectedWords == 1 && editor.stats.selectedCharacters == 3 }
+    },
+    test("Settings", "clock: 12-hour and 24-hour") { t in
+        var s = Settings()
+        @MainActor func at(_ hour: Int) -> Date { Calendar.current.date(bySettingHour: hour, minute: 5, second: 0, of: Date())! }
+        s.clock = .twentyFour; t.equal([0, 12, 15].map { s.time(at($0)) }, ["00:05", "12:05", "15:05"])
+        s.clock = .twelve; t.equal([0, 12, 15].map { s.time(at($0)) }, ["12:05 AM", "12:05 PM", "3:05 PM"])
+    },
+    test("Settings", "every command is in the menu with its shortcut, and none clash") { t in
+        @MainActor func items() -> [String: NSMenuItem] { Dictionary(NSApp.mainMenu!.items.flatMap { $0.submenu!.items }.compactMap { i in (i.representedObject as? String).map { ($0, i) } }, uniquingKeysWith: { a, _ in a }) }
+        for command in Command.allCases {
+            let item = items()[command.rawValue]
+            t.expect(item?.title == command.title && item?.keyEquivalent == command.standard.key && item?.keyEquivalentModifierMask == command.standard.flags, "\(command) in the menu")
+        }
+        t.equal(Set(Command.allCases.map(\.standard)).count, Command.allCases.count, "different shortcuts")
+        t.expect(Set(Command.allCases.map(\.standard)).isDisjoint(with: MainMenu.reserved), "none that macOS uses")
+        t.w.settings.setHotkey(Hotkey("j", [.command, .option]), for: .bold)
+        t.equal(items()["bold"]?.keyEquivalent, "j", "a new shortcut")
+        t.w.settings.setHotkey(Hotkey.none, for: .italic)
+        t.equal(items()["italic"]?.keyEquivalent, "", "no shortcut")
+        t.w.settings.setHotkey(Command.bold.standard, for: .bold)
+        t.expect(t.w.settings.value.hotkeys["bold"] == nil, "back to the standard one")
+    },
+    test("Settings", "a changed shortcut works, and the old one stops") { t in
+        let editor = try await t.open("N", "word")
+        t.w.settings.setHotkey(Hotkey("j"), for: .bold)
+        await t.cursor(editor, 2)
+        await t.key("b", 11, .command)
+        t.equal(await t.text(editor), "word")
+        await t.key("j", 38, .command)
+        t.equal(await t.text(editor), "**word**")
+    },
+    test("Settings", "a shortcut needs Command, Control or Option") { t in
+        @MainActor func press(_ key: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags) -> Hotkey? {
+            Hotkey(event: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!)
+        }
+        t.expect(press("a", 0, []) == nil && press("A", 0, .shift) == nil, "plain letters are for typing")
+        t.equal(press("b", 11, [.command, .shift])?.label, "⇧⌘B")
+        t.equal(Hotkey("\t", [.control, .shift]).label, "⌃⇧⇥")
+    },
+    test("Settings", "each category's page opens") { t in
+        t.equal(SettingsView.Page.allCases.map(\.rawValue), ["Appearance", "Editor", "Code", "Date & Time", "Shortcuts", "Storage"])
+        var seen = Set<Data>()
+        for page in SettingsView.Page.allCases {
+            let view = NSHostingView(rootView: SettingsView(page: page).environmentObject(t.w).environmentObject(t.w.settings))
+            view.frame = NSRect(x: 0, y: 0, width: 660, height: 480)
+            let holder = TestWindow(contentRect: NSRect(x: -20000, y: 0, width: 660, height: 480), styleMask: .borderless, backing: .buffered, defer: false)
+            holder.isReleasedWhenClosed = false
+            holder.contentView = view
+            await t.pause(150)
+            let canvas = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+            view.cacheDisplay(in: view.bounds, to: canvas)
+            seen.insert(canvas.tiffRepresentation!)
+            t.save(canvas, "settings-\(page)")
+        }
+        t.equal(seen.count, 6, "different pages")
+    },
+]
+
+/// Spec 4 (Layout).
+@MainActor let layoutTests: [TestCase] = [
+    test("Layout", "notes open as tabs, once each") { t in
+        for n in ["A", "B", "C"] { try t.put(n + ".md", n) }
+        try await t.open("A"); try await t.open("B"); try await t.open("C"); try await t.open("A")
+        t.equal(t.w.tabs.map(\.path), ["A", "B", "C"])
+        t.equal(t.w.activeTab?.path, "A")
+        await t.key("\t", 48, .control); t.equal(t.w.activeTab?.path, "B", "Control-Tab")
+        await t.key("\t", 48, [.control, .shift]); await t.key("\t", 48, [.control, .shift])
+        t.equal(t.w.activeTab?.path, "C", "backwards, around the end")
+        await t.key("1", 18, .command); t.equal(t.w.activeTab?.path, "A", "Command-1")
+        await t.key("9", 25, .command); t.equal(t.w.activeTab?.path, "C", "Command-9 is the last")
+        await t.key("w", 13, .command); t.equal(t.w.tabs.map(\.path), ["A", "B"]); t.equal(t.w.activeTab?.path, "B")
+        await t.key("w", 13, .command); await t.key("w", 13, .command); await t.key("w", 13, .command)
+        t.expect(t.w.tabs.isEmpty && t.window.isVisible, "closing the last tab keeps the window")
+        t.expect(!t.w.canPerform(.bold) && t.w.canPerform(.newNote), "what needs a note is off without one")
+    },
+    test("Layout", "each tab keeps its own text, cursor and undo") { t in
+        let a = try await t.open("A", "aa"), b = try await t.open("B", "bb")
+        await t.js(a, "v.dispatch({changes: {from: 0, insert: '1'}})"); await t.js(b, "v.dispatch({changes: {from: 0, insert: '2'}})")
+        await t.js(a, "memo.command('undo')")
+        t.equal([await t.text(a), await t.text(b)], ["aa", "2bb"])
+    },
+    test("Layout", "a click opens a note here, or in a new tab if this one is in use") { t in
+        for n in ["A", "B", "C"] { try t.put(n + ".md", n) }
+        await t.pause(150)
+        await t.click(t.row(.note("A")))
+        await t.click(t.row(.note("B")))
+        t.equal(t.w.tabs.map(\.path), ["B"], "an untouched tab is reused")
+        try await t.wait("the page") { t.w.active?.isReady == true }
+        await t.js(t.w.active!, "v.dispatch({changes: {from: 0, insert: 'x'}})")
+        try await t.wait("the edit") { t.w.active!.touched }
+        await t.click(t.row(.note("C")))
+        t.equal(t.w.tabs.map(\.path), ["B", "C"], "an edited one isn't")
+        await t.click(t.row(.note("A")))
+        t.w.open("A", newTab: true)
+        t.equal(t.w.tabs.map(\.path), ["B", "C", "A"], "Open in New Tab gives the replaced note its tab back")
+    },
+    test("Layout", "a double-click shows options; a folder opens with one") { t in
+        try t.put("F/in.md", "x"); try t.put("N.md", "x")
+        await t.pause(150)
+        await t.click(t.row(.folder("F")))
+        t.equal(t.w.expanded, ["F"])
+        await t.click(t.row(.folder("F")))
+        t.equal(t.w.expanded, [])
+        for ref in [Ref.folder("F"), .note("N")] {
+            await t.click(t.row(ref), count: 2)
+            t.equal(t.w.options, ref)
+            t.w.options = nil
+            await t.pause(60) // the next ones open while these are still fading out
+        }
+        t.w.showInFinder(.folder("F"))
+        t.equal(t.shownInFinder, ["F"])
+    },
+    test("Layout", "folder colors are kept, changed and forgotten") { t in
+        _ = try t.library.createFolder(in: "", name: "F")
+        t.library.setColor("#4CA866", for: "F")
+        await t.quit(); t.launch()
+        t.equal(t.library.colors, ["F": "#4CA866"])
+        try t.library.trash(.folder("F"))
+        _ = try t.library.createFolder(in: "", name: "F")
+        t.equal(t.library.colors, [:], "a new folder of the same name starts plain")
+    },
+    test("Layout", "the sidebar hides and comes back, and the gear opens Settings") { t in
+        let editor = try await t.open("N", "x")
+        await t.pause(200)
+        let narrow = editor.web.bounds.width
+        await t.key("\\", 42, .command); await t.pause(400)
+        t.expect(!t.w.sidebarVisible && editor.web.bounds.width > narrow + 150, "\(narrow) → \(editor.web.bounds.width)")
+        await t.key("f", 3, [.command, .shift]); await t.pause(400)
+        t.expect(t.w.sidebarVisible, "searching brings it back")
+        await t.click(NSPoint(x: 21, y: 18))
+        t.expect(t.w.showSettings, "the gear is in the corner of the sidebar")
+        t.w.showSettings = false
+        await t.pause(300)
+    },
+    test("Layout", "new notes and folders go where you are") { t in
+        try t.put("F/n.md", "x")
+        t.w.selection = .folder("F"); await t.key("n", 45, .command)
+        t.equal(t.w.activeTab?.path, "F/Untitled")
+        await t.key("n", 45, [.command, .shift])
+        t.expect(t.has("F/New Folder") && t.w.options == .folder("F/New Folder"), "ready to be named")
+        t.w.options = nil; t.w.selection = nil; await t.pause(300)
+        t.w.newNote()
+        t.equal(t.w.activeTab?.path, "Untitled", "at the top when nothing is selected")
+    },
+    test("Layout", "a relaunch brings back the window as it was") { t in
+        for n in ["A", "B", "F/C"] { try t.put(n + ".md", n) }
+        try await t.open("A"); try await t.open("B"); try await t.open("F/C")
+        t.w.activate(t.w.tabs[1].id); t.w.expanded = ["F"]; t.w.sidebarVisible = false
+        await t.quit()
+        try FileManager.default.removeItem(at: t.file("A.md"))
+        t.launch()
+        t.equal(t.w.tabs.map(\.path), ["B", "F/C"], "without the note that is gone")
+        t.expect(t.w.expanded == ["F"] && !t.w.sidebarVisible, "folders and sidebar")
+        t.expect(t.w.activeTab != nil, "some tab is in front")
+    },
+]
+#endif

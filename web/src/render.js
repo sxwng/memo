@@ -1,0 +1,153 @@
+// Turns a note into static HTML: whole notes for PDF export, and single pieces (table cells) for the editor.
+import { classHighlighter, highlightCode } from "@lezer/highlight";
+import { parser, parseLine, parseTable, readFence, dedent, codeLanguage, runnable } from "./syntax.js";
+import { resolveLink } from "./links.js";
+import { renderMath } from "./math.js";
+
+export const escapeHTML = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+const TAGS = {
+  Emphasis: ["em", ""], StrongEmphasis: ["strong", ""], Underline: ["span", "md-underline"],
+  Highlight: ["mark", "md-highlight"], Strikethrough: ["s", ""], InlineCode: ["code", "md-code"],
+};
+const HIDDEN = new Set(["EmphasisMark", "UnderlineMark", "HighlightMark", "StrikethroughMark", "CodeMark", "LinkMark", "NoteLinkMark", "HeaderMark", "QuoteMark", "ListMark", "MathMark", "CodeInfo", "LinkTitle"]);
+
+/** Splits "caption|300" (a width set by dragging an image's corner) into its parts. */
+export function imageParts(alt) {
+  const m = /^(.*?)\|(\d{2,4})$/.exec(alt);
+  return m ? { alt: m[1], width: Number(m[2]) } : { alt, width: null };
+}
+
+/** Images are written as imgs/name.png, from the top of Memos. The app serves them at memo://files/. */
+export function imageURL(src) {
+  if (/^(https?:|data:)/i.test(src)) return src;
+  let path = src.replace(/^<|>$/g, "");
+  try { path = decodeURI(path); } catch { /* keep as typed */ }
+  return "memo://files/" + path.replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/");
+}
+
+export function readImage(node, slice) {
+  const source = slice(node.from, node.to);
+  const url = node.getChild("URL");
+  return { ...imageParts(/^!\[([^\]]*)\]/.exec(source)?.[1] || ""), src: url ? slice(url.from, url.to) : "" };
+}
+
+/** Renders the inline content of [from, to), clipped to it, from a parsed tree. */
+function inline(tree, slice, from, to, context) {
+  const render = (node, start, end) => {
+    let out = "", pos = start;
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      if (child.to <= start || child.from >= end) continue;
+      const a = Math.max(child.from, start), b = Math.min(child.to, end);
+      if (a > pos) out += escapeHTML(slice(pos, a));
+      out += one(child, a, b);
+      pos = b;
+    }
+    return out + (pos < end ? escapeHTML(slice(pos, end)) : "");
+  };
+  const anchor = (link, body) => (link.kind == "web" ? `<a class="md-link" href="${escapeHTML(link.target)}">${body}</a>` : `<span class="md-link">${body}</span>`);
+  const one = (node, a, b) => {
+    const name = node.name;
+    if (HIDDEN.has(name)) return "";
+    if (TAGS[name]) {
+      const [tag, cls] = TAGS[name];
+      return `<${tag}${cls ? ` class="${cls}"` : ""}>${render(node, a, b)}</${tag}>`;
+    }
+    if (name == "InlineMath") return renderMath(slice(node.from, node.to).replace(/^\$+|\$+$/g, ""), slice(node.from, node.from + 2) == "$$");
+    if (name == "Escape") return escapeHTML(slice(node.from + 1, node.to));
+    if (name == "Image") {
+      const image = readImage(node, slice);
+      return `<img class="md-image" src="${escapeHTML(imageURL(image.src))}" alt="${escapeHTML(image.alt)}"${image.width ? ` style="width:${image.width}px"` : ""}>`;
+    }
+    if (name == "NoteLink") {
+      const text = slice(node.from, node.to).replace(/^\[+|\]+$/g, "");
+      const link = resolveLink(text, context.folder, context.index);
+      if (link) return anchor(link, escapeHTML(text));
+      return "[" + render(node, a, b) + "]";
+    }
+    if (name == "Link") {
+      const url = node.getChild("URL");
+      if (!url) return escapeHTML(slice(a, b));
+      const marks = node.getChildren("LinkMark");
+      const body = render(node, marks[0].to, marks[1].from);
+      const link = resolveLink(slice(url.from, url.to), context.folder, context.index);
+      return link ? anchor(link, body) : body;
+    }
+    if (name == "URL" || name == "Autolink") {
+      const text = slice(node.from, node.to).replace(/^<|>$/g, "");
+      const link = resolveLink(text.includes("@") && !/^\w+:/.test(text) ? "mailto:" + text : text, context.folder, context.index);
+      return link ? anchor(link, escapeHTML(text)) : escapeHTML(text);
+    }
+    return render(node, a, b);
+  };
+  return render(tree.topNode, from, to);
+}
+
+export function renderInline(text, context) {
+  // A leading zero-width mark keeps "- x" or "# x" inside a table cell from becoming a list or heading.
+  const source = "\u200b" + text.replace(/\\\|/g, "|");
+  return inline(parser.parse(source), (a, b) => source.slice(a, b), 1, source.length, context);
+}
+
+export function renderTable(source, context) {
+  const { rows, align, columns } = parseTable(source);
+  const cell = (tag, c, i) => `<${tag}${align[i] ? ` style="text-align:${align[i]}"` : ""}>${c ? renderInline(c.text, context) : ""}</${tag}>`;
+  const row = (tag, cells) => "<tr>" + Array.from({ length: columns }, (_, i) => cell(tag, cells[i], i)).join("") + "</tr>";
+  return `<table class="md-table"><thead>${row("th", rows[0])}</thead><tbody>${rows.slice(1).map((r) => row("td", r)).join("")}</tbody></table>`;
+}
+
+export function renderCode(code, info) {
+  const language = codeLanguage(info);
+  if (!language) return escapeHTML(code);
+  let out = "";
+  highlightCode(code, language.parser.parse(code), classHighlighter,
+    (text, cls) => { out += cls ? `<span class="${cls}">${escapeHTML(text)}</span>` : escapeHTML(text); },
+    () => { out += "\n"; });
+  return out;
+}
+
+/** Renders a whole note. `outputs` maps a code block's start offset to the HTML of its output. */
+export function renderNote(text, context, outputs = new Map()) {
+  const tree = parser.parse(text);
+  const slice = (a, b) => text.slice(a, b);
+  const blocks = [];
+  tree.iterate({
+    enter(ref) {
+      if (["FencedCode", "BlockMath", "Table", "HorizontalRule"].includes(ref.name)) { blocks.push(ref.node); return false; }
+    },
+  });
+  let out = "", pos = 0, b = 0;
+  while (pos <= text.length) {
+    let end = text.indexOf("\n", pos);
+    if (end < 0) end = text.length;
+    while (b < blocks.length && blocks[b].to < pos) b++;
+    const block = blocks[b];
+    if (block && block.from <= end && block.from >= pos) {
+      const source = slice(block.from, block.to);
+      if (block.name == "HorizontalRule") out += "<hr>";
+      else if (block.name == "Table") out += renderTable(source, context);
+      else if (block.name == "BlockMath") out += `<div class="md-math-block">${renderMath(source.replace(/^\$\$|\$\$\s*$/g, ""), true)}</div>`;
+      else {
+        const fence = readFence(block, slice);
+        const label = runnable(fence.info)?.label || fence.info;
+        out += `<div class="md-fence">${label ? `<div class="md-fence-label">${escapeHTML(label)}</div>` : ""}<pre>${renderCode(dedent(fence.code, block.from - pos), fence.info)}</pre></div>`;
+        out += outputs.get(block.from) || "";
+      }
+      end = text.indexOf("\n", Math.max(block.to, pos));
+      if (end < 0) end = text.length;
+      pos = end + 1;
+      continue;
+    }
+    const line = text.slice(pos, end), info = parseLine(line);
+    const body = inline(tree, slice, pos + info.markTo, end, context) || "&#8203;";
+    const pad = `style="--level:${info.level}"`;
+    if (info.kind == "heading") out += `<div class="md-line md-h${info.depth}">${body}</div>`;
+    else if (info.kind == "quote") out += `<div class="md-line md-quote">${body}</div>`;
+    else if (info.kind == "check") out += `<div class="md-line md-item${info.checked ? " md-done" : ""}" ${pad}><span class="md-marker"><span class="md-box${info.checked ? " on" : ""}"></span></span><span>${body}</span></div>`;
+    else if (info.kind == "bullet") out += `<div class="md-line md-item" ${pad}><span class="md-marker"><span class="md-bullet">•</span></span><span>${body}</span></div>`;
+    else if (info.kind == "number") out += `<div class="md-line md-item" ${pad}><span class="md-marker">${escapeHTML(line.slice(info.markFrom, info.markTo).trim())}</span><span>${body}</span></div>`;
+    else out += `<div class="md-line" ${pad}>${body}</div>`;
+    pos = end + 1;
+  }
+  return out;
+}

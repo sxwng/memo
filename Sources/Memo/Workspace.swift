@@ -1,0 +1,298 @@
+import AppKit
+import SwiftUI
+
+struct Notice: Identifiable {
+    let id = UUID()
+    var text: String
+    var action: (label: String, run: () -> Void)?
+}
+
+/// The window's state: open tabs, the sidebar, and every action the menus and buttons carry out.
+final class Workspace: ObservableObject {
+    struct Tab: Identifiable, Equatable {
+        let id = UUID()
+        var path: String
+        /// The note this tab showed before a click in the sidebar replaced it.
+        var replaced: String?
+    }
+    private struct Saved: Codable { var tabs: [String] = []; var active: Int?; var expanded: [String] = []; var sidebar = true; var width = 250.0 }
+
+    let library: Library
+    let settings: SettingsStore
+    let search: SearchModel
+    let resources: URL
+    @Published private(set) var tabs: [Tab] = []
+    @Published private(set) var activeID: UUID?
+    @Published var expanded: Set<String> = [] { didSet { remember() } }
+    @Published var sidebarVisible = true { didSet { remember() } }
+    @Published var sidebarWidth = 250.0
+    @Published var selection: Ref?
+    /// The row whose options are showing.
+    @Published var options: Ref?
+    @Published var showSettings = false
+    @Published var notice: Notice?
+    /// Raised to put the cursor in the search box.
+    @Published var searchFocus = 0
+    private(set) var editors: [UUID: EditorController] = [:]
+    private var restoring = true
+    /// Set while Memo itself moves something, when tabs and filters still have the old paths.
+    private var moving = false
+    var isTesting = false
+    var log: ((String) -> Void)?
+    weak var window: NSWindow?
+    var downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+    /// Leaving Memo: a web page in the browser, a file in Finder. The tests swap these out.
+    var openInBrowser: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    var selectInFinder: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+
+    init(library: Library, settings: SettingsStore, resources: URL) {
+        self.library = library
+        self.settings = settings
+        self.resources = resources
+        search = SearchModel(library: library)
+        library.changed = { [weak self] in self?.filesChanged() }
+        restore()
+    }
+
+    var active: EditorController? { activeID.flatMap { editors[$0] } }
+    var activeTab: Tab? { tabs.first { $0.id == activeID } }
+
+    // MARK: remembering the window
+
+    private var stateFile: URL { library.dataFolder.appendingPathComponent("window.json") }
+    private func restore() {
+        let saved = (try? JSONDecoder().decode(Saved.self, from: Data(contentsOf: stateFile))) ?? Saved()
+        expanded = Set(saved.expanded)
+        sidebarVisible = saved.sidebar
+        sidebarWidth = min(480, max(190, saved.width))
+        for path in saved.tabs where library.exists(.note(path)) { add(path, focus: nil) }
+        if let i = saved.active, tabs.indices.contains(i) { activeID = tabs[i].id } else { activeID = tabs.last?.id }
+        restoring = false
+    }
+    func remember() {
+        guard !restoring, library.problem == nil else { return }
+        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth)
+        try? JSONEncoder().encode(saved).write(to: stateFile, options: .atomic)
+    }
+
+    // MARK: telling the person something
+
+    func notify(_ text: String, action: (String, () -> Void)? = nil) {
+        log?("notice: " + text)
+        let fresh = Notice(text: text, action: action.map { (label: $0.0, run: $0.1) })
+        notice = fresh
+        DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in if self?.notice?.id == fresh.id { self?.notice = nil } }
+    }
+    func show(_ error: Error) {
+        log?("error: " + error.localizedDescription)
+        guard !isTesting else { return }
+        let alert = NSAlert()
+        alert.messageText = error.localizedDescription
+        if let window, window.isVisible, window.attachedSheet == nil { alert.beginSheetModal(for: window) } else { alert.runModal() }
+    }
+
+    // MARK: tabs
+
+    @discardableResult
+    private func add(_ path: String, focus: String?) -> Tab {
+        let tab = Tab(path: path)
+        let place = tabs.firstIndex { $0.id == activeID }.map { $0 + 1 } ?? tabs.count
+        tabs.insert(tab, at: restoring ? tabs.count : place)
+        editors[tab.id] = EditorController(path: path, workspace: self, focus: focus)
+        return tab
+    }
+
+    /// Opens a note. A click in the sidebar reuses the current tab if nothing was edited or run in it;
+    /// otherwise the note gets a tab of its own. A note that is already open is shown where it is.
+    func open(_ path: String, newTab: Bool, focus: String? = "text", search: String? = nil) {
+        guard library.exists(.note(path)) else { return show(MemoError("“\(Ref.note(path).name)” no longer exists.")) }
+        selection = .note(path)
+        if let tab = tabs.first(where: { $0.path == path }) {
+            if newTab, tab.id == activeID, let before = tab.replaced, library.exists(.note(before)), !tabs.contains(where: { $0.path == before }), let i = tabs.firstIndex(of: tab) {
+                // "Open in New Tab" after the click already showed it here: give the old note its tab back.
+                tabs[i].replaced = nil
+                let returned = Tab(path: before)
+                tabs.insert(returned, at: i)
+                editors[returned.id] = EditorController(path: before, workspace: self, focus: nil)
+            }
+            activate(tab.id)
+        } else if !newTab, let id = activeID, let i = tabs.firstIndex(where: { $0.id == id }), let editor = editors[id], !editor.touched {
+            let before = tabs[i].path
+            editor.close()
+            editors[id] = EditorController(path: path, workspace: self, focus: focus)
+            tabs[i].path = path
+            tabs[i].replaced = before
+        } else {
+            activeID = add(path, focus: focus).id
+        }
+        if let search { active?.show(search) }
+        remember()
+    }
+
+    func activate(_ id: UUID) {
+        activeID = id
+        if let tab = activeTab { selection = .note(tab.path) }
+        remember()
+        DispatchQueue.main.async { [weak self] in if let web = self?.active?.web { web.window?.makeFirstResponder(web) } }
+    }
+
+    func close(_ id: UUID, saving: Bool = true) {
+        guard let i = tabs.firstIndex(where: { $0.id == id }), let editor = editors.removeValue(forKey: id) else { return }
+        tabs.remove(at: i)
+        if activeID == id { activeID = tabs.isEmpty ? nil : tabs[min(i, tabs.count - 1)].id }
+        if saving { editor.flush { editor.close() } } else { editor.close() }
+        remember()
+    }
+    private func step(_ by: Int) {
+        guard let i = tabs.firstIndex(where: { $0.id == activeID }) else { return }
+        activate(tabs[(i + by + tabs.count) % tabs.count].id)
+    }
+    func selectTab(_ number: Int) {
+        guard !tabs.isEmpty else { return }
+        activate((number == 9 ? tabs.last! : tabs[min(number - 1, tabs.count - 1)]).id)
+    }
+
+    func flushAll(_ done: @escaping () -> Void) {
+        let group = DispatchGroup()
+        for editor in editors.values { group.enter(); editor.flush { group.leave() } }
+        group.notify(queue: .main, execute: done)
+    }
+
+    private func filesChanged() {
+        guard !moving else { return }
+        for editor in editors.values { editor.sendNotes(); editor.reloadIfChanged() }
+        search.refresh()
+        let missing = tabs.filter { !library.exists(.note($0.path)) }
+        guard !missing.isEmpty else { return }
+        // Some apps replace a file by deleting it first, so look again before closing its tab.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self else { return }
+            for tab in missing where tabs.contains(where: { $0.id == tab.id && $0.path == tab.path }) && !library.exists(.note(tab.path)) {
+                close(tab.id, saving: false)
+                notify("“\(Ref.note(tab.path).name)” was moved or deleted outside Memo, so its tab was closed.")
+            }
+        }
+    }
+    func settingsChanged() { editors.values.forEach { $0.sendSettings(); $0.sendInfo() } }
+
+    // MARK: notes and folders
+
+    /// New things go in the selected folder, or beside the selected note.
+    private var currentFolder: String {
+        guard let selection, library.exists(selection) else { return "" }
+        return selection.isFolder ? selection.path : selection.parent
+    }
+    private func reveal(_ ref: Ref) {
+        var parent = ref.parent
+        while !parent.isEmpty { expanded.insert(parent); parent = Ref.folder(parent).parent }
+    }
+
+    func newNote(in folder: String? = nil) {
+        do {
+            let ref = try library.createNote(in: folder ?? currentFolder)
+            reveal(ref)
+            open(ref.path, newTab: true, focus: "title")
+        } catch { show(error) }
+    }
+    func newFolder(in folder: String? = nil) {
+        do {
+            let ref = try library.createFolder(in: folder ?? currentFolder)
+            reveal(ref)
+            selection = ref
+            if !sidebarVisible { sidebarVisible = true }
+            options = ref
+        } catch { show(error) }
+    }
+
+    func rename(_ ref: Ref, to name: String, done: @escaping () -> Void = {}) {
+        relocate(ref, done: done) { try self.library.rename(ref, to: name) }
+    }
+    func move(_ ref: Ref, into folder: String) {
+        guard ref.parent != folder, ref.path != folder || !ref.isFolder else { return }
+        relocate(ref) { try self.library.move(ref, into: folder) }
+    }
+    private func relocate(_ old: Ref, done: @escaping () -> Void = {}, _ work: @escaping () throws -> Ref) {
+        flushAll { [self] in
+            do {
+                moving = true
+                defer { moving = false }
+                let new = try work()
+                for i in tabs.indices where old.isFolder || tabs[i].path == old.path {
+                    tabs[i].path = Library.moved(tabs[i].path, from: old, to: new)
+                    if let before = tabs[i].replaced { tabs[i].replaced = Library.moved(before, from: old, to: new) }
+                }
+                if old.isFolder { expanded = Set(expanded.map { Library.moved($0, from: old, to: new) }) }
+                if selection == old { selection = new }
+                if options == old { options = nil }
+                search.moved(from: old, to: new)
+                for tab in tabs { editors[tab.id]?.relocated(to: tab.path) }
+                editors.values.forEach { $0.sendNotes() }
+                reveal(new)
+                remember()
+                search.refresh()
+            } catch { show(error) }
+            done()
+        }
+    }
+
+    func trash(_ ref: Ref) {
+        options = nil
+        flushAll { [self] in
+            do {
+                try library.trash(ref)
+                for tab in tabs where tab.path == ref.path && !ref.isFolder || ref.isFolder && tab.path.hasPrefix(ref.path + "/") { close(tab.id, saving: false) }
+                if selection == ref { selection = activeTab.map { .note($0.path) } }
+                notify("“\(ref.name)” was moved to the Trash.")
+            } catch { show(error) }
+        }
+    }
+    func showInFinder(_ ref: Ref) { selectInFinder(library.url(ref)) }
+
+    // MARK: export
+
+    func exportPDF(done: ((URL?) -> Void)? = nil) {
+        guard let editor = active, editor.isReady else { return }
+        let title = editor.title
+        editor.flush { [self] in
+            editor.call("memo.exportHTML()") { [self] html in
+                guard let html = html as? String else { done?(nil); return show(MemoError("“\(title)” couldn't be exported.")) }
+                let dates = library.dates(editor.path).map { ["Created \(settings.value.dayAndTime($0.created))", "Last modified \(settings.value.dayAndTime($0.modified))"] } ?? []
+                let url = PDFExporter.destination(for: title, in: downloads)
+                PDFExporter(workspace: self).export(title: title, dates: dates, html: html, accent: settings.value.accent, to: url) { [self] error in
+                    if let error { done?(nil); return show(MemoError("“\(title)” couldn't be exported: \(error.localizedDescription)")) }
+                    notify("Saved “\(url.lastPathComponent)” to \(url.deletingLastPathComponent().lastPathComponent).", action: ("Show in Finder", { [weak self] in self?.selectInFinder(url) }))
+                    done?(url)
+                }
+            }
+        }
+    }
+
+    // MARK: commands
+
+    func canPerform(_ command: Command) -> Bool {
+        switch command {
+        case .stop: active?.isRunning ?? false
+        case .restart: !(active?.languages.isEmpty ?? true)
+        default: !command.needsNote || active != nil
+        }
+    }
+
+    func perform(_ command: Command) {
+        guard canPerform(command) else { return }
+        if command.isEditing { active?.perform(command.rawValue); return }
+        switch command {
+        case .newNote: newNote()
+        case .newFolder: newFolder()
+        case .closeTab: if let activeID { close(activeID) }
+        case .nextTab: step(1)
+        case .previousTab: step(-1)
+        case .exportPDF: exportPDF()
+        case .search: sidebarVisible = true; searchFocus += 1
+        case .toggleSidebar: withAnimation(.easeOut(duration: 0.16)) { sidebarVisible.toggle() }
+        case .settings: showSettings.toggle()
+        case .stop: active?.session.stop()
+        case .restart: active?.session.end(); notify("Code session restarted. Imports and variables were cleared.")
+        default: break
+        }
+    }
+}

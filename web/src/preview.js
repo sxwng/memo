@@ -1,0 +1,633 @@
+// The live preview: formats Markdown in place and shows the symbols only where the cursor is.
+import { StateEffect, StateField } from "@codemirror/state";
+import { EditorView, Decoration, ViewPlugin, WidgetType } from "@codemirror/view";
+import { syntaxTree, ensureSyntaxTree } from "@codemirror/language";
+import { parseLine, parseTable, formatTable, readFence, runnable, RUNNABLE } from "./syntax.js";
+import { resolveLink } from "./links.js";
+import { renderMath } from "./math.js";
+import { renderInline, readImage, imageURL } from "./render.js";
+import { cells, drawOutput } from "./output.js";
+import { context, redraw } from "./context.js";
+import { send } from "./bridge.js";
+
+// MARK: where the cursor is, for showing symbols
+
+/** Set while a mouse button is down, so text doesn't shift under a drag; released on mouse up. */
+let frozen = false;
+export const syncReveal = StateEffect.define();
+
+export const reveal = StateField.define({
+  create: () => ({ focused: false, ranges: [] }),
+  update(value, tr) {
+    for (const e of tr.effects) {
+      if (e.is(syncReveal) && !(frozen && !e.value.force)) return { focused: e.value.focused, ranges: tr.state.selection.ranges };
+    }
+    if (!tr.docChanged && !tr.selection) return value;
+    if (frozen && !tr.docChanged) return value;
+    return { focused: value.focused, ranges: tr.state.selection.ranges };
+  },
+});
+
+export const freezeWhileDragging = [
+  EditorView.domEventHandlers({
+    mousedown(event, view) {
+      if (event.button) return;
+      frozen = true;
+      const release = () => {
+        window.removeEventListener("mouseup", release, true);
+        setTimeout(() => {
+          frozen = false;
+          view.dispatch({ effects: syncReveal.of({ focused: view.hasFocus, force: true }) });
+        }, 0);
+      };
+      window.addEventListener("mouseup", release, true);
+    },
+  }),
+  EditorView.focusChangeEffect.of((_state, focused) => syncReveal.of({ focused })),
+];
+
+const touches = (shown, from, to) => shown.focused && shown.ranges.some((r) => r.from <= to && r.to >= from);
+
+// MARK: code results — where each one belongs
+
+export const placeCell = StateEffect.define({ map: (v, changes) => ({ ...v, pos: changes.mapPos(v.pos, 1) }) });
+export const dropCell = StateEffect.define();
+export const cellPlaces = StateField.define({
+  create: () => [],
+  update(places, tr) {
+    if (tr.docChanged && places.length) places = places.map((p) => ({ id: p.id, pos: tr.changes.mapPos(p.pos, 1) }));
+    for (const e of tr.effects) {
+      if (e.is(placeCell)) places = [...places.filter((p) => p.id != e.value.id), e.value];
+      if (e.is(dropCell)) places = places.filter((p) => p.id != e.value);
+    }
+    return places;
+  },
+});
+
+// MARK: widgets
+
+class MathWidget extends WidgetType {
+  constructor(tex, display) { super(); this.tex = tex; this.display = display; }
+  eq(o) { return o.tex == this.tex && o.display == this.display; }
+  toDOM(view) {
+    const dom = document.createElement(this.display ? "div" : "span");
+    dom.className = this.display ? "md-math-block" : "md-math";
+    dom.innerHTML = renderMath(this.tex, this.display) || "";
+    dom.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      const pos = view.posAtDOM(dom);
+      view.dispatch({ selection: { anchor: pos + (this.display ? 2 : 1) } });
+      view.focus();
+    });
+    return dom;
+  }
+  ignoreEvent() { return true; }
+}
+
+class BulletWidget extends WidgetType {
+  eq() { return true; }
+  toDOM() {
+    const dom = document.createElement("span");
+    dom.className = "md-marker";
+    dom.innerHTML = '<span class="md-bullet">•</span>';
+    return dom;
+  }
+  ignoreEvent() { return false; }
+}
+
+class CheckWidget extends WidgetType {
+  constructor(checked) { super(); this.checked = checked; }
+  eq(o) { return o.checked == this.checked; }
+  toDOM(view) {
+    const dom = document.createElement("span");
+    dom.className = "md-marker";
+    const box = dom.appendChild(document.createElement("span"));
+    box.className = "md-box" + (this.checked ? " on" : "");
+    box.setAttribute("role", "checkbox");
+    box.setAttribute("aria-checked", String(this.checked));
+    box.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const line = view.state.doc.lineAt(view.posAtDOM(dom));
+      toggleCheck(view, line);
+    });
+    return dom;
+  }
+  ignoreEvent() { return true; }
+}
+
+/** [-] and [x] swap; a standard "- [ ]" box goes back to [ ]. */
+export function toggleCheck(view, line) {
+  const info = parseLine(line.text);
+  if (info.kind != "check") return false;
+  const at = line.from + info.box + 1;
+  const off = info.bullet ? " " : "-";
+  // A cursor resting on the box would make it show as symbols, so it steps to the end of the line.
+  const { head } = view.state.selection.main, onBox = head >= line.from && head < line.from + info.markTo;
+  view.dispatch({ ...(onBox ? { selection: { anchor: line.to } } : {}), changes: { from: at, to: at + 1, insert: info.checked ? off : "x" }, userEvent: "input.check" });
+  return true;
+}
+
+class RuleWidget extends WidgetType {
+  eq() { return true; }
+  toDOM() { const dom = document.createElement("span"); dom.className = "md-rule"; return dom; }
+  ignoreEvent() { return false; }
+}
+
+class ImageWidget extends WidgetType {
+  constructor(image) { super(); this.image = image; }
+  eq(o) { return o.image.src == this.image.src && o.image.width == this.image.width && o.image.alt == this.image.alt; }
+  toDOM(view) {
+    const dom = document.createElement("span");
+    dom.className = "md-image-wrap";
+    const img = dom.appendChild(document.createElement("img"));
+    img.className = "md-image";
+    img.alt = this.image.alt;
+    img.draggable = false;
+    if (this.image.width) img.style.width = this.image.width + "px";
+    img.addEventListener("load", () => view.requestMeasure());
+    img.addEventListener("error", () => {
+      dom.classList.add("missing");
+      dom.textContent = `Image not found: ${this.image.src}`;
+      view.requestMeasure();
+    });
+    img.src = imageURL(this.image.src);
+    const grip = dom.appendChild(document.createElement("span"));
+    grip.className = "md-image-grip";
+    grip.title = "Drag to resize";
+    grip.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX, startWidth = img.getBoundingClientRect().width;
+      let width = startWidth;
+      const move = (m) => { width = Math.round(Math.max(40, Math.min(view.contentDOM.clientWidth, startWidth + m.clientX - startX))); img.style.width = width + "px"; };
+      const up = () => {
+        window.removeEventListener("mousemove", move, true);
+        window.removeEventListener("mouseup", up, true);
+        if (width != startWidth) setImageWidth(view, view.posAtDOM(dom), width);
+      };
+      window.addEventListener("mousemove", move, true);
+      window.addEventListener("mouseup", up, true);
+    });
+    return dom;
+  }
+  ignoreEvent(event) { return event.target?.classList?.contains("md-image-grip") ?? false; }
+}
+
+function setImageWidth(view, pos, width) {
+  const line = view.state.doc.lineAt(pos);
+  for (const m of line.text.matchAll(/!\[([^\]\n]*)\]\([^)\n]*\)/g)) {
+    const from = line.from + m.index;
+    if (pos < from || pos > from + m[0].length) continue;
+    const alt = m[1].replace(/\|\d{2,4}$/, "");
+    view.dispatch({ changes: { from: from + 2, to: from + 2 + m[1].length, insert: `${alt}|${Math.min(width, 9999)}` }, userEvent: "input.resize" });
+    return;
+  }
+}
+
+/** The bar on top of a code block: its language, and Run or Stop. */
+class FenceWidget extends WidgetType {
+  constructor(info, status, full) { super(); this.info = info; this.status = status; this.full = full; }
+  eq(o) { return o.info == this.info && o.status == this.status && o.full == this.full; }
+  toDOM(view) {
+    const dom = document.createElement("span");
+    dom.className = "md-fence-bar" + (this.full ? " full" : "");
+    const language = runnable(this.info);
+    const at = () => view.posAtDOM(dom);
+    if (this.full) {
+      const select = dom.appendChild(document.createElement("select"));
+      select.title = "Language of this code block";
+      const known = [...RUNNABLE.map((l) => [l.names[0], l.label])];
+      if (!language) known.unshift([this.info, this.info || "Plain text"]);
+      for (const [value, label] of known) select.add(new Option(label, value, false, value == (language?.names[0] ?? this.info)));
+      select.addEventListener("change", () => {
+        const line = view.state.doc.lineAt(at());
+        const ticks = /^\s*(`{3,}|~{3,})/.exec(line.text)?.[0] || "```";
+        view.dispatch({ changes: { from: line.from + ticks.length, to: line.to, insert: select.value } });
+      });
+    }
+    dom.appendChild(document.createElement("span")).className = "grow";
+    if (language) {
+      const busy = this.status == "running" || this.status == "queued";
+      const b = dom.appendChild(document.createElement("button"));
+      b.type = "button";
+      b.className = busy ? "stop" : "run";
+      b.textContent = busy ? "Stop" : "Run";
+      b.title = busy ? "Stop this block" : `Run this ${language.label} block (Shift-Return)`;
+      b.addEventListener("mousedown", (e) => e.preventDefault());
+      b.addEventListener("click", () => dom.dispatchEvent(new CustomEvent(busy ? "memo-stop" : "memo-run", { bubbles: true, detail: at() })));
+    }
+    return dom;
+  }
+  ignoreEvent() { return true; }
+}
+
+class OutputWidget extends WidgetType {
+  constructor(cell) { super(); this.cell = cell; this.version = cell.version; }
+  eq(o) { return o.cell == this.cell && o.version == this.version; }
+  get estimatedHeight() { return this.cell.height || 60; }
+  toDOM(view) {
+    const dom = document.createElement("div");
+    this.draw(dom, view);
+    return dom;
+  }
+  updateDOM(dom, view, from) {
+    if (from && from.cell.id != this.cell.id) return false;
+    this.draw(dom, view);
+    return true;
+  }
+  draw(dom, view) {
+    drawOutput(dom, this.cell);
+    view.requestMeasure({ read: () => { if (dom.isConnected) this.cell.height = dom.offsetHeight; } });
+  }
+  ignoreEvent() { return true; }
+}
+
+// MARK: tables — cells are edited in place
+
+let focusCell = null; // {from, row, column}: the cell to focus once its table has been redrawn
+export let commitCell = () => {};
+
+class TableWidget extends WidgetType {
+  constructor(source, links) { super(); this.source = source; this.links = links; }
+  eq(o) { return o.source == this.source && o.links == this.links; }
+  toDOM(view) {
+    const table = parseTable(this.source);
+    const wrap = document.createElement("div");
+    wrap.className = "md-table-wrap";
+    const dom = document.createElement("table");
+    dom.className = "md-table";
+    const from = () => view.posAtDOM(wrap);
+    const texts = () => table.rows.map((r) => Array.from({ length: table.columns }, (_, i) => r[i]?.text || ""));
+
+    const rewrite = (change, focus) => {
+      const rows = texts(), align = Array.from({ length: table.columns }, (_, i) => table.align[i] || "");
+      change(rows, align);
+      const start = from();
+      focusCell = focus ? { from: start, ...focus } : null;
+      const insert = rows.length && rows[0].length ? formatTable(rows, align) : "";
+      view.dispatch({ changes: { from: start, to: start + this.source.length, insert }, userEvent: "input.table" });
+    };
+
+    let active = null; // {row, column}
+    const bar = document.createElement("div");
+    bar.className = "md-table-bar";
+    const tool = (label, title, action) => {
+      const b = bar.appendChild(document.createElement("button"));
+      b.type = "button"; b.textContent = label; b.title = title;
+      b.addEventListener("mousedown", (e) => e.preventDefault());
+      b.addEventListener("click", () => { const at = active; commitCell(); action(at); });
+    };
+    const alive = () => view.contentDOM.querySelectorAll(".md-table-wrap");
+    // Committing a cell redraws the table, so tools act on the widget that is on the page afterwards.
+    const onCurrent = (run) => (at) => {
+      const start = from();
+      for (const other of alive()) if (view.posAtDOM(other) == start && other.memoRewrite) return run(other.memoRewrite, at);
+      run(rewrite, at);
+    };
+    tool("+ Row", "Add a row below", onCurrent((rw, at) => rw((rows) => rows.splice(at.row + 1, 0, Array(rows[0].length).fill("")), { row: at.row + 1, column: at.column })));
+    tool("+ Column", "Add a column to the right", onCurrent((rw, at) => rw((rows, align) => { rows.forEach((r) => r.splice(at.column + 1, 0, "")); align.splice(at.column + 1, 0, ""); }, { row: at.row, column: at.column + 1 })));
+    tool("− Row", "Delete this row", onCurrent((rw, at) => rw((rows) => rows.splice(at.row, 1), null)));
+    tool("− Column", "Delete this column", onCurrent((rw, at) => rw((rows, align) => { rows.forEach((r) => r.splice(at.column, 1)); align.splice(at.column, 1); }, null)));
+    tool("Edit as text", "Show this table's Markdown", () => { view.dispatch({ selection: { anchor: from() } }); view.focus(); });
+    wrap.append(bar, dom);
+    wrap.memoRewrite = rewrite;
+
+    const commit = () => {
+      if (!active) return;
+      const { row, column, td } = active;
+      active = null;
+      commitCell = () => {};
+      wrap.classList.remove("editing");
+      td.contentEditable = "false";
+      const raw = td.textContent.replace(/[\n\u00a0]+/g, " ").trim();
+      const typed = raw.replace(/\\?\|/g, "\\|");
+      const before = table.rows[row][column]?.text || "";
+      if (typed == before) { td.innerHTML = renderInline(before, context); return; }
+      const cell = table.rows[row][column];
+      const start = from();
+      if (cell && cell.text) view.dispatch({ changes: { from: start + cell.from, to: start + cell.to, insert: typed }, userEvent: "input.table" });
+      else rewrite((rows) => { rows[row][column] = typed; }, focusCell);
+    };
+    const edit = (td, row, column) => {
+      if (active?.td == td) return;
+      commitCell();
+      active = { row, column, td };
+      commitCell = commit;
+      wrap.classList.add("editing");
+      td.textContent = (table.rows[row][column]?.text || "").replace(/\\\|/g, "|");
+      td.contentEditable = "plaintext-only";
+      td.focus();
+      const range = document.createRange();
+      range.selectNodeContents(td);
+      range.collapse(false);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    };
+    const go = (row, column) => {
+      const start = from();
+      focusCell = { from: start, row, column };
+      const version = view.state.doc;
+      commit();
+      if (view.state.doc == version) { focusCell = null; const td = dom.rows[row]?.cells[column]; if (td) edit(td, row, column); }
+    };
+    table.rows.forEach((r, row) => {
+      const tr = dom.insertRow();
+      for (let column = 0; column < table.columns; column++) {
+        const td = tr.appendChild(document.createElement(row == 0 ? "th" : "td"));
+        if (table.align[column]) td.style.textAlign = table.align[column];
+        td.innerHTML = r[column] ? renderInline(r[column].text, context) : "";
+        td.addEventListener("mousedown", (e) => {
+          if (active?.td == td) return;
+          const link = e.target.closest?.(".md-link");
+          if (link) { e.preventDefault(); openLink(link.getAttribute("href") || link.textContent); return; }
+          e.preventDefault();
+          edit(td, row, column);
+        });
+        td.addEventListener("blur", () => { if (active?.td == td) commit(); });
+        td.addEventListener("keydown", (e) => {
+          if (active?.td != td) return;
+          const last = table.rows.length - 1;
+          if (e.key == "Tab") {
+            e.preventDefault();
+            const next = row * table.columns + column + (e.shiftKey ? -1 : 1);
+            if (next < 0) return;
+            if (next < table.rows.length * table.columns) return go(Math.floor(next / table.columns), next % table.columns);
+            const typed = td.textContent.trim().replace(/\\?\|/g, "\\|");
+            active = null; commitCell = () => {};
+            rewrite((rows) => { rows[row][column] = typed; rows.push(Array(rows[0].length).fill("")); }, { row: last + 1, column: 0 });
+          } else if (e.key == "Enter") {
+            e.preventDefault();
+            if (row < last) go(row + 1, column);
+            else { commit(); leave(1); }
+          } else if (e.key == "Escape") { e.preventDefault(); commit(); leave(1); }
+          else if (e.key == "ArrowDown" && row < last) { e.preventDefault(); go(row + 1, column); }
+          else if (e.key == "ArrowUp" && row > 0) { e.preventDefault(); go(row - 1, column); }
+          e.stopPropagation();
+        });
+        td.addEventListener("paste", (e) => {
+          e.preventDefault(); e.stopPropagation();
+          document.execCommand("insertText", false, (e.clipboardData.getData("text/plain") || "").replace(/\s*\n\s*/g, " "));
+        });
+      }
+    });
+    /** Puts the cursor on the line after the table, adding one if the note ends here. */
+    const leave = () => {
+      const doc = view.state.doc, end = doc.lineAt(Math.min(doc.length, tableEnd(view, start0())));
+      if (end.number == doc.lines) view.dispatch({ changes: { from: doc.length, insert: "\n" }, selection: { anchor: doc.length + 1 } });
+      else view.dispatch({ selection: { anchor: end.to + 1 } });
+      view.focus();
+    };
+    const start0 = () => (wrap.isConnected ? from() : lastStart);
+    let lastStart = 0;
+    queueMicrotask(() => {
+      if (!wrap.isConnected) return;
+      lastStart = from();
+      const target = focusCell;
+      if (target && target.from == lastStart) {
+        focusCell = null;
+        const td = dom.rows[target.row]?.cells[target.column];
+        if (td) edit(td, target.row, target.column);
+      }
+    });
+    return wrap;
+  }
+  ignoreEvent() { return true; }
+}
+
+function tableEnd(view, pos) {
+  let end = pos;
+  syntaxTree(view.state).iterate({ from: pos, to: pos + 1, enter(n) { if (n.name == "Table") end = n.to; } });
+  return end;
+}
+
+// MARK: links
+
+export function openLink(text) {
+  const link = resolveLink(text, context.folder, context.index);
+  if (link) send("open", link);
+}
+
+const linkClicks = EditorView.domEventHandlers({
+  mousedown(event, view) {
+    if (event.button) return false;
+    const dom = event.target.closest?.("[data-link]");
+    if (!dom || !view.contentDOM.contains(dom)) return false;
+    event.preventDefault();
+    openLink(dom.dataset.link);
+    return true;
+  },
+});
+
+// MARK: blocks that replace or follow whole lines
+
+const BLOCKS = new Set(["FencedCode", "BlockMath", "Table"]);
+
+/** The tree's blocks that span lines, without walking into paragraphs. */
+export function blocksIn(state, from = 0, to = state.doc.length) {
+  const tree = ensureSyntaxTree(state, to, 60) || syntaxTree(state);
+  const found = [];
+  tree.iterate({
+    from, to,
+    enter(ref) {
+      if (BLOCKS.has(ref.name)) { found.push(ref.node); return false; }
+      if (ref.name == "Paragraph" || ref.name.startsWith("ATXHeading")) return false;
+    },
+  });
+  return found;
+}
+
+function buildBlocks(state) {
+  const shown = state.field(reveal), places = state.field(cellPlaces), doc = state.doc;
+  const decorations = [];
+  for (const node of blocksIn(state)) {
+    const first = doc.lineAt(node.from), last = doc.lineAt(node.to);
+    if (node.name == "Table") {
+      if (touches(shown, first.from, last.to) || node.from != first.from) continue;
+      decorations.push(Decoration.replace({ widget: new TableWidget(doc.sliceString(node.from, node.to), context.index), block: true }).range(node.from, node.to));
+    } else if (node.name == "BlockMath") {
+      const tex = doc.sliceString(node.from, node.to).replace(/^\$\$|\$\$\s*$/g, "");
+      const widget = new MathWidget(tex, true);
+      if (touches(shown, first.from, last.to)) decorations.push(Decoration.widget({ widget, block: true, side: 1 }).range(last.to));
+      else decorations.push(Decoration.replace({ widget, block: true }).range(first.from, last.to));
+    } else {
+      const place = places.find((p) => p.pos == node.from);
+      const cell = place && cells.get(place.id);
+      if (cell) decorations.push(Decoration.widget({ widget: new OutputWidget(cell), block: true, side: 1 }).range(last.to));
+    }
+  }
+  return Decoration.set(decorations, true);
+}
+
+const blockField = StateField.define({
+  create: (state) => buildBlocks(state),
+  update(value, tr) {
+    const stale = tr.docChanged || tr.startState.field(reveal) != tr.state.field(reveal)
+      || tr.startState.field(cellPlaces) != tr.state.field(cellPlaces)
+      || syntaxTree(tr.startState) != syntaxTree(tr.state)
+      || tr.effects.some((e) => e.is(redraw));
+    return stale ? buildBlocks(tr.state) : value;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+// MARK: formatting inside lines
+
+const STYLES = {
+  Emphasis: "md-em", StrongEmphasis: "md-strong", Underline: "md-underline", Highlight: "md-highlight",
+  Strikethrough: "md-strike", InlineCode: "md-code",
+};
+const MARKS = new Set(["EmphasisMark", "UnderlineMark", "HighlightMark", "StrikethroughMark", "CodeMark"]);
+const hide = Decoration.replace({});
+const dim = Decoration.mark({ class: "md-symbol" });
+
+function buildInline(view) {
+  const { state } = view, doc = state.doc, shown = state.field(reveal), places = state.field(cellPlaces);
+  const out = [], seen = new Set(), blockLines = new Map();
+  const slice = (a, b) => doc.sliceString(a, b);
+  const add = (decoration, from, to) => { if (to > from) out.push(decoration.range(from, to)); };
+  const line = (number, spec) => out.push(Decoration.line(spec).range(doc.line(number).from));
+
+  for (const { from, to } of view.visibleRanges) {
+    for (const node of blocksIn(state, from, to)) {
+      const first = doc.lineAt(node.from).number, last = doc.lineAt(node.to).number;
+      for (let n = first; n <= last; n++) blockLines.set(n, { node, first, last });
+    }
+    syntaxTree(state).iterate({
+      from, to,
+      enter(ref) {
+        const { name } = ref;
+        if (BLOCKS.has(name)) return false;
+        const key = name + ref.from;
+        if (STYLES[name]) {
+          if (seen.has(key)) return;
+          seen.add(key);
+          add(Decoration.mark({ class: STYLES[name] }), ref.from, ref.to);
+          const open = touches(shown, ref.from, ref.to);
+          for (let c = ref.node.firstChild; c; c = c.nextSibling) if (MARKS.has(c.name)) add(open ? dim : hide, c.from, c.to);
+          return;
+        }
+        if (name == "InlineMath") {
+          if (seen.has(key)) return false;
+          seen.add(key);
+          if (touches(shown, ref.from, ref.to)) { add(Decoration.mark({ class: "md-math-source" }), ref.from, ref.to); return false; }
+          const source = slice(ref.from, ref.to);
+          if (source.includes("\n")) return false;
+          add(Decoration.replace({ widget: new MathWidget(source.replace(/^\$+|\$+$/g, ""), false) }), ref.from, ref.to);
+          return false;
+        }
+        if (name == "Image") {
+          if (seen.has(key)) return false;
+          seen.add(key);
+          const widget = new ImageWidget(readImage(ref.node, slice));
+          if (!widget.image.src || slice(ref.from, ref.to).includes("\n")) return false;
+          if (touches(shown, ref.from, ref.to)) {
+            add(dim, ref.from, ref.to);
+            out.push(Decoration.widget({ widget, side: 1 }).range(ref.to));
+          } else add(Decoration.replace({ widget }), ref.from, ref.to);
+          return false;
+        }
+        if (name == "NoteLink" || name == "Link") {
+          if (seen.has(key)) return;
+          seen.add(key);
+          let bodyFrom, bodyTo, target;
+          if (name == "NoteLink") {
+            const marks = ref.node.getChildren("NoteLinkMark");
+            [bodyFrom, bodyTo] = [marks[0].to, marks[1].from];
+            target = slice(bodyFrom, bodyTo);
+          } else {
+            const marks = ref.node.getChildren("LinkMark"), url = ref.node.getChild("URL");
+            if (!url || marks.length < 2) return;
+            [bodyFrom, bodyTo] = [marks[0].to, marks[1].from];
+            target = slice(url.from, url.to);
+          }
+          if (!resolveLink(target, context.folder, context.index)) return;
+          const open = touches(shown, ref.from, ref.to);
+          if (slice(ref.from, ref.to).includes("\n")) return;
+          add(Decoration.mark({ class: "md-link", attributes: open ? {} : { "data-link": target } }), bodyFrom, bodyTo);
+          add(open ? dim : hide, ref.from, bodyFrom);
+          add(open ? dim : hide, bodyTo, ref.to);
+          return name == "Link" ? undefined : false;
+        }
+        if (name == "URL" && ref.node.parent?.name != "Link" && ref.node.parent?.name != "Image") {
+          if (seen.has(key)) return;
+          seen.add(key);
+          const text = slice(ref.from, ref.to), target = text.includes("@") && !/^\w+:/.test(text) ? "mailto:" + text : text;
+          if (resolveLink(target, context.folder, context.index)) {
+            add(Decoration.mark({ class: "md-link", attributes: touches(shown, ref.from, ref.to) ? {} : { "data-link": target } }), ref.from, ref.to);
+          }
+          return;
+        }
+        if (name == "Escape" && !seen.has(key)) {
+          seen.add(key);
+          if (!touches(shown, ref.from, ref.to)) add(hide, ref.from, ref.from + 1);
+        }
+      },
+    });
+
+    const lastLine = doc.lineAt(to).number;
+    for (let n = doc.lineAt(from).number; n <= lastLine; n++) {
+      if (seen.has(n)) continue;
+      seen.add(n);
+      const block = blockLines.get(n), l = doc.line(n);
+      if (block) {
+        if (block.node.name != "FencedCode") { line(n, { class: "md-source" }); continue; }
+        const { node, first, last } = block;
+        const fence = n == first || n == last ? readFence(node, slice) : null;
+        const isLast = n == last && n != first && fence.closed;
+        line(n, { class: "cm-code" + (n == first ? " cm-code-first" : "") + (n == last ? " cm-code-last" : "") + (isLast && !touches(shown, l.from, l.to) ? " cm-code-end" : ""), attributes: { spellcheck: "false" } });
+        if (n == first) {
+          const place = places.find((p) => p.pos == node.from);
+          const status = place ? cells.get(place.id)?.status : null;
+          const open = touches(shown, l.from, l.to);
+          const widget = new FenceWidget(fence.info, status, !open);
+          if (open) out.push(Decoration.widget({ widget, side: 1 }).range(l.to));
+          else add(Decoration.replace({ widget }), l.from, l.to);
+        } else if (isLast && !touches(shown, l.from, l.to)) add(hide, l.from, l.to);
+        continue;
+      }
+      const info = parseLine(l.text), on = touches(shown, l.from, l.to);
+      if (info.kind == "heading") {
+        line(n, { class: `md-h${info.depth}` });
+        add(on ? dim : hide, l.from, l.from + info.markTo);
+        continue;
+      }
+      if (info.kind == "quote") {
+        line(n, { class: "md-quote" });
+        add(on ? dim : hide, l.from, l.from + info.markTo);
+        continue;
+      }
+      if (!info.kind && /^\s*([-*_])[ \t]*(?:\1[ \t]*){2,}$/.test(l.text)) {
+        if (!on) add(Decoration.replace({ widget: new RuleWidget() }), l.from, l.to);
+        continue;
+      }
+      if (!info.kind && !info.indent) continue;
+      const markText = l.text.slice(info.markFrom, info.markTo).trim();
+      const width = !info.kind ? 0 : info.kind == "number" ? Math.max(1.6, markText.length * 0.62 + 0.4) : 1.6;
+      line(n, {
+        class: (info.kind ? "md-item" : "md-indented") + (info.checked ? " md-done" : "") + (info.level ? " md-guides" : ""),
+        attributes: { style: `--level:${info.level};--columns:${info.columns};--marker:${width}em` },
+      });
+      add(Decoration.mark({ class: "md-indent" }), l.from, l.from + info.indent);
+      const a = l.from + info.markFrom, b = l.from + info.markTo;
+      if (!info.kind) continue;
+      const open = touches(shown, a, b - 1);
+      if (info.kind == "number" || open) add(Decoration.mark({ class: "md-marker" + (open && info.kind != "number" ? " md-symbol" : "") }), a, b);
+      else add(Decoration.replace({ widget: info.kind == "check" ? new CheckWidget(info.checked) : new BulletWidget() }), a, b);
+    }
+  }
+  return Decoration.set(out, true);
+}
+
+const inlinePlugin = ViewPlugin.fromClass(class {
+  constructor(view) { this.decorations = buildInline(view); }
+  update(update) {
+    if (update.docChanged || update.viewportChanged
+      || update.startState.field(reveal) != update.state.field(reveal)
+      || update.startState.field(cellPlaces) != update.state.field(cellPlaces)
+      || syntaxTree(update.startState) != syntaxTree(update.state)
+      || update.transactions.some((tr) => tr.effects.some((e) => e.is(redraw)))) this.decorations = buildInline(update.view);
+  }
+}, { decorations: (plugin) => plugin.decorations });
+
+export const preview = [reveal, cellPlaces, blockField, inlinePlugin, linkClicks, freezeWhileDragging];

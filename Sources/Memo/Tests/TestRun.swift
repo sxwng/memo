@@ -1,0 +1,356 @@
+#if MEMO_TESTS
+import AppKit
+import SwiftUI
+import WebKit
+
+/// One test: its area (a section of Memo's spec), what it shows to be true, and how.
+@MainActor struct TestCase {
+    let area: String, name: String
+    let run: @MainActor (TestApp) async throws -> Void
+}
+@MainActor func test(_ area: String, _ name: String, _ run: @escaping @MainActor (TestApp) async throws -> Void) -> TestCase { TestCase(area: area, name: name, run: run) }
+
+struct TestFailure: Error { var message: String }
+
+/// `Memo --tests <folder> [--only text] [--from n]`, in builds made by test.sh. Each test gets its own empty Memos
+/// folder and window inside <folder>. The window is off screen and never takes the keyboard.
+@MainActor enum TestRun {
+    static let all = organizationTests + writingTests + codeTests + imageTests + exportTests + settingsTests + layoutTests + searchTests + safetyTests
+
+    static func start(_ app: AppDelegate) {
+        func argument(_ name: String) -> String? {
+            let a = CommandLine.arguments
+            return a.firstIndex(of: name).flatMap { a.indices.contains($0 + 1) ? a[$0 + 1] : nil }
+        }
+        guard let folder = argument("--tests") else { print("usage: Memo --tests <folder>"); exit(2) }
+        let out = URL(fileURLWithPath: folder, isDirectory: true).resolvingSymlinksInPath()
+        let only = argument("--only")?.lowercased(), from = Int(argument("--from") ?? "") ?? 0
+        setvbuf(stdout, nil, _IOLBF, 0)
+        Task { @MainActor in
+            for (i, test) in all.enumerated() where i >= from && (only.map { "\(test.area) \(test.name)".lowercased().contains($0) } ?? true) {
+                print("start\t\(i)\t\(test.area)\t\(test.name)") // if Memo crashes, test.sh reports the test it was on
+                let fixture = TestApp(app, out.appendingPathComponent("\(i)", isDirectory: true), pictures: out), began = Date()
+                do { try await test.run(fixture) } catch let failure as TestFailure { fixture.failures.append(failure.message) } catch { fixture.failures.append(error.localizedDescription) }
+                await fixture.close()
+                let time = String(format: "%.1f", Date().timeIntervalSince(began))
+                if fixture.failures.isEmpty { print("pass\t\(i)\t\(test.area)\t\(test.name)\t\(time)") }
+                for failure in fixture.failures { print("fail\t\(i)\t\(test.area)\t\(test.name)\t\(failure.replacingOccurrences(of: "\n", with: "⏎"))") }
+            }
+            print("end")
+            exit(0)
+        }
+    }
+}
+
+/// A window that believes it is in front, so pages keep running and keys arrive, while it stays off screen.
+final class TestWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+    override var isMainWindow: Bool { true }
+    override var canBecomeKey: Bool { true }
+    override var occlusionState: NSWindow.OcclusionState { .visible }
+    override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
+}
+
+/// Memo running on a folder of its own, with the tools a test needs.
+@MainActor final class TestApp {
+    let app: AppDelegate, folder: URL, pictures: URL
+    var failures: [String] = []
+    private(set) var log: [String] = [], opened: [String] = [], shownInFinder: [String] = []
+    var root: URL { folder.appendingPathComponent("Memos", isDirectory: true) }
+    var w: Workspace { app.workspace }
+    var window: NSWindow { app.window }
+    var library: Library { w.library }
+    private let files = FileManager.default
+    private var sessions: [CodeSession] = []
+
+    init(_ app: AppDelegate, _ folder: URL, pictures: URL) {
+        self.app = app; self.folder = folder; self.pictures = pictures
+        try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+        launch()
+    }
+
+    /// Opens Memo on this test's folder, as starting the app does. Calling it again is a relaunch.
+    func launch() {
+        app.open(root, in: TestWindow.self)
+        w.isTesting = true
+        w.downloads = folder
+        w.library.discard = { try FileManager.default.removeItem(at: $0) }
+        w.log = { [weak self] in self?.log.append($0) }
+        w.openInBrowser = { [weak self] in self?.opened.append($0.absoluteString) }
+        w.selectInFinder = { [weak self] in self?.shownInFinder.append($0.lastPathComponent) }
+        window.setFrameOrigin(NSPoint(x: -20000, y: 0))
+        window.orderFrontRegardless()
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+    }
+    /// Quits the way the app does: saves everything, then lets go.
+    func quit() async {
+        await withCheckedContinuation { go in w.flushAll { go.resume() } }
+        w.remember()
+        w.editors.values.forEach { $0.close() }
+        window.orderOut(nil)
+        window.contentView = nil
+    }
+    func close() async {
+        sessions.forEach { $0.close() }
+        await quit()
+        try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+        if failures.isEmpty { try? files.removeItem(at: folder) }
+    }
+
+    // MARK: saying what should be true
+
+    func expect(_ ok: Bool, _ message: @autoclosure () -> String, line: Int = #line) { if !ok { failures.append("line \(line): \(message())") } }
+    func equal<T: Equatable>(_ got: T, _ want: T, _ what: String = "", line: Int = #line) {
+        if got != want { failures.append("line \(line): \(what.isEmpty ? "" : what + ": ")got \(got), expected \(want)") }
+    }
+    func refuses(_ what: String, line: Int = #line, _ work: () throws -> Void) {
+        do { try work(); failures.append("line \(line): \(what) should have been refused") } catch {}
+    }
+    func wait(_ what: String, _ seconds: Double = 10, line: Int = #line, _ ready: () async -> Bool) async throws {
+        let end = Date().addingTimeInterval(seconds)
+        while !(await ready()) {
+            if Date() > end { throw TestFailure(message: "line \(line): gave up waiting for \(what)\(log.isEmpty ? "" : " (Memo said: \(log.joined(separator: "; ")))")") }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+    func pause(_ milliseconds: Int) async { try? await Task.sleep(for: .milliseconds(milliseconds)) }
+    func said(_ part: String) -> Bool { log.contains { $0.contains(part) } }
+
+    // MARK: files
+
+    func file(_ path: String) -> URL { root.appendingPathComponent(path) }
+    func has(_ path: String) -> Bool { files.fileExists(atPath: file(path).path) }
+    func put(_ path: String, _ text: String) throws {
+        try files.createDirectory(at: file(path).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: file(path))
+        library.refresh()
+    }
+    func saved(_ path: String) -> String { (try? String(contentsOf: file(path), encoding: .utf8)) ?? "(no file)" }
+    func image(_ name: String, width: CGFloat = 60, type: NSBitmapImageRep.FileType = .png) throws -> URL {
+        let url = folder.appendingPathComponent(name)
+        try Self.imageData(width: width, type: type).write(to: url)
+        return url
+    }
+    static func imageData(width: CGFloat = 60, type: NSBitmapImageRep.FileType = .png) -> Data {
+        let image = NSImage(size: NSSize(width: width, height: 40), flipped: false) { NSColor.systemRed.setFill(); $0.fill(); return true }
+        return NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(using: type, properties: [:])!
+    }
+    func board(_ fill: (NSPasteboard) -> Void) -> NSPasteboard {
+        let board = NSPasteboard(name: .init("memo-tests"))
+        board.clearContents()
+        fill(board)
+        return board
+    }
+
+    // MARK: the open note's page
+
+    /// Makes a note (or uses the one there) and opens it in a tab of its own.
+    @discardableResult func open(_ path: String = "Note", _ text: String? = nil, focus: String? = "text") async throws -> EditorController {
+        if let text { try put(path + ".md", text) }
+        w.open(path, newTab: true, focus: focus)
+        guard let editor = w.active, editor.path == path else { throw TestFailure(message: "“\(path)” didn't open") }
+        try await wait("the editor to load") { editor.isReady }
+        return editor
+    }
+    @discardableResult func js(_ editor: EditorController, _ script: String, _ arguments: [String: Any] = [:]) async -> Any? {
+        await withCheckedContinuation { go in
+            editor.web.callAsyncJavaScript("const v = memo.test.view;" + script, arguments: arguments, in: nil, in: .page) { result in
+                switch result {
+                case .success(let value): go.resume(returning: value is NSNull ? nil : value)
+                case .failure(let error): self.failures.append("script failed: \((error as NSError).userInfo["WKJavaScriptExceptionMessage"] ?? error)"); go.resume(returning: nil)
+                }
+            }
+        }
+    }
+    func text(_ editor: EditorController) async -> String { await js(editor, "return v.state.doc.toString()") as? String ?? "" }
+    func cursor(_ editor: EditorController, _ position: Int, to end: Int? = nil) async {
+        await js(editor, "v.focus(); v.dispatch({selection: {anchor: a, head: b}}); await new Promise((r) => setTimeout(r, 30))", ["a": position, "b": end ?? position])
+    }
+    /// Moves the cursor away, so everything shows formatted.
+    func blur(_ editor: EditorController) async { await js(editor, "v.contentDOM.blur(); await new Promise((r) => setTimeout(r, 40))") }
+    func css(_ editor: EditorController, _ selector: String, _ property: String) async -> String {
+        await js(editor, "const e = document.querySelector(s); return e ? getComputedStyle(e).getPropertyValue(p) : 'nothing matches ' + s", ["s": selector, "p": property]) as? String ?? ""
+    }
+    func count(_ editor: EditorController, _ selector: String) async -> Int { await js(editor, "return document.querySelectorAll(s).length", ["s": selector]) as? Int ?? -1 }
+    /// The note as it looks: the visible text of the editor.
+    func visible(_ editor: EditorController) async -> String { await js(editor, "return v.contentDOM.innerText") as? String ?? "" }
+
+    // MARK: keys, clicks and drops, sent as macOS would send them
+
+    func key(_ characters: String, _ code: UInt16 = 0, _ flags: NSEvent.ModifierFlags = []) async {
+        for down in [true, false] {
+            let event: NSEvent
+            if flags.isEmpty {
+                event = NSEvent.keyEvent(with: down ? .keyDown : .keyUp, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                                         characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+            } else { // made by the system from the physical key, so it has the same characters as a real press
+                let press = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)!
+                press.flags = CGEventFlags(rawValue: UInt64(flags.rawValue))
+                event = NSEvent(cgEvent: press)!
+            }
+            if down, !flags.isDisjoint(with: [.command, .control]), NSApp.mainMenu!.performKeyEquivalent(with: event) { continue }
+            if flags.isEmpty { window.sendEvent(event) } else if let target = window.firstResponder { if down { target.keyDown(with: event) } else { target.keyUp(with: event) } }
+        }
+        await pause(25)
+    }
+    func type(_ text: String) async { for c in text { if c == "\n" { await key("\r", 36) } else { await key(String(c)) } } }
+    static let tab = ("\t", UInt16(48)), escape = ("\u{1b}", UInt16(53)), delete = ("\u{7f}", UInt16(51)), up = ("\u{f700}", UInt16(126)), down = ("\u{f701}", UInt16(125))
+    func press(_ key: (String, UInt16), _ flags: NSEvent.ModifierFlags = []) async { await self.key(key.0, key.1, flags) }
+
+    func click(_ point: NSPoint, count: Int = 1) async {
+        for n in 1...count { for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: n, clickCount: n, pressure: 1)!
+            // A page ignores the first click on an app that isn't in front, so it is handed its clicks directly.
+            if let web = w.active?.web, let hit = window.contentView!.hitTest(point), hit.isDescendant(of: web) {
+                if type == .leftMouseDown { window.makeFirstResponder(web); hit.mouseDown(with: event) } else { hit.mouseUp(with: event) }
+            } else { window.sendEvent(event) }
+            await pause(20)
+        } }
+        await pause(150)
+    }
+    /// Clicks what `find` (a JavaScript expression) gives, in the middle.
+    func click(_ editor: EditorController, _ find: String, line: Int = #line) async {
+        guard let p = await js(editor, "const e = \(find); if (!e) return null; const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]") as? [Double] else {
+            failures.append("line \(line): nothing to click: \(find)"); return
+        }
+        await click(editor.web.convert(NSPoint(x: p[0], y: editor.web.isFlipped ? p[1] : editor.web.bounds.height - p[1]), to: nil))
+    }
+    /// The middle of a sidebar row, counting the rows that show.
+    func row(_ ref: Ref) -> NSPoint {
+        func shown(_ items: [Item]) -> [Ref] { items.flatMap { [$0.ref] + (w.expanded.contains($0.ref.path) && $0.ref.isFolder ? shown($0.children) : []) } }
+        let i = shown(library.items).firstIndex(of: ref) ?? 500
+        return NSPoint(x: 120, y: window.contentView!.bounds.height - (38 + 28 + 8 + 13 + CGFloat(i) * 27))
+    }
+    var middleOfPage: NSPoint { let f = w.active!.web.convert(w.active!.web.bounds, to: nil); return NSPoint(x: f.midX, y: f.midY) }
+
+    @discardableResult func drop(_ board: NSPasteboard, at point: NSPoint) async -> Bool {
+        func targets(_ view: NSView) -> [NSView] {
+            guard !view.isHidden, view.bounds.contains(view.convert(point, from: nil)) else { return [] }
+            return view.subviews.reversed().flatMap(targets) + (view.registeredDraggedTypes.isEmpty ? [] : [view])
+        }
+        await pause(150)
+        let drag = TestDrag(board, point, window)
+        for view in targets(window.contentView!) where !view.draggingEntered(drag).isEmpty {
+            _ = view.draggingUpdated(drag)
+            await pause(50)
+            let done = view.prepareForDragOperation(drag) && view.performDragOperation(drag)
+            view.concludeDragOperation(drag)
+            await pause(350)
+            return done
+        }
+        return false
+    }
+    func drag(_ ref: Ref, to point: NSPoint) async { await drop(board { $0.setString(ref.token, forType: .string) }, at: point) }
+
+    // MARK: pictures of the window
+
+    func picture() -> NSBitmapImageRep {
+        let view = window.contentView!
+        view.layoutSubtreeIfNeeded()
+        let canvas = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+        view.cacheDisplay(in: view.bounds, to: canvas)
+        return canvas
+    }
+    func save(_ picture: NSBitmapImageRep, _ name: String) { try? picture.representation(using: .png, properties: [:])?.write(to: pictures.appendingPathComponent(name + ".png")) }
+    func pagePicture(_ editor: EditorController) async -> NSBitmapImageRep? {
+        let image: NSImage? = await withCheckedContinuation { go in editor.web.takeSnapshot(with: nil) { image, _ in go.resume(returning: image) } }
+        return image?.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))
+    }
+
+    // MARK: code
+
+    /// A code session without a page, for trying many blocks quickly.
+    func session(_ folder: String = "") -> TestCode {
+        let session = CodeSession(workingFolder: library.url(.folder(folder)), kernelFolder: w.resources.appendingPathComponent("kernels"))
+        sessions.append(session)
+        return TestCode(session, self)
+    }
+    /// Runs every block in an open note and returns each one's status and text.
+    func runAll(_ editor: EditorController) async throws -> [(status: String, text: String)] {
+        await js(editor, "memo.test.runAll()")
+        await pause(120)
+        try await wait("the code to finish", 60) { !editor.session.isBusy && editor.session.queue.isEmpty }
+        await pause(200)
+        return await results(editor)
+    }
+    func results(_ editor: EditorController) async -> [(status: String, text: String)] {
+        let found = await js(editor, """
+            return v.state.field(memo.test.cellPlaces).slice().sort((a, b) => a.pos - b.pos).map((p) => {
+              const c = memo.test.cells.get(p.id); return [c.status, c.items.map((i) => i.text ?? "<" + i.type + ">").join("|").trim()]; });
+            """) as? [[String]] ?? []
+        return found.map { ($0[0], $0[1]) }
+    }
+}
+
+/// What one block did.
+struct TestResult {
+    var ok = false, out = "", err = "", result = "", error = "", images = 0, html = "", prompts: [String] = [], skipped = false, done = false
+    var all: String { "ok=\(ok) out=\(out.debugDescription) err=\(err.debugDescription) result=\(result) error=\(error) images=\(images)" }
+}
+
+@MainActor final class TestCode {
+    let session: CodeSession
+    private unowned let app: TestApp
+    private(set) var results: [String: TestResult] = [:]
+    private var count = 0
+    init(_ session: CodeSession, _ app: TestApp) {
+        self.session = session; self.app = app
+        session.send = { [weak self] in self?.take($0) }
+    }
+    private func take(_ events: [[String: Any]]) {
+        for e in events {
+            let id = e["cell"] as! String, text = e["text"] as? String ?? ""
+            var r = results[id] ?? TestResult()
+            switch e["type"] as! String {
+            case "stream": if e["stream"] as? String == "stderr" { r.err += text } else { r.out += text }
+            case "result": r.result += text
+            case "error": r.error += text
+            case "image": r.images += 1
+            case "html": r.html += e["html"] as? String ?? ""
+            case "input": r.prompts.append(text)
+            case "skipped": r.skipped = true; r.done = true
+            case "done": r.ok = e["ok"] as? Bool ?? false; r.done = true
+            default: break
+            }
+            results[id] = r
+        }
+    }
+    @discardableResult func start(_ language: String, _ code: String, cell: String? = nil) -> String {
+        count += 1
+        let id = cell ?? "t\(count)"
+        results[id] = nil
+        session.run(.init(cell: id, language: language, code: code))
+        return id
+    }
+    func finish(_ id: String, line: Int = #line) async throws -> TestResult {
+        try await app.wait("the block to finish", 40, line: line) { self.results[id]?.done == true }
+        return results[id]!
+    }
+    func run(_ language: String, _ code: String, cell: String? = nil, line: Int = #line) async throws -> TestResult { try await finish(start(language, code, cell: cell), line: line) }
+}
+
+/// Stands in for macOS during a drag, so a drop can be tested without moving the real mouse.
+final class TestDrag: NSObject, NSDraggingInfo {
+    let draggingPasteboard: NSPasteboard, draggingLocation: NSPoint
+    weak var draggingDestinationWindow: NSWindow?
+    init(_ board: NSPasteboard, _ point: NSPoint, _ window: NSWindow) { draggingPasteboard = board; draggingLocation = point; draggingDestinationWindow = window }
+    var draggingSourceOperationMask: NSDragOperation { [.copy, .move, .generic] }
+    var draggedImageLocation: NSPoint { draggingLocation }
+    var draggedImage: NSImage? { nil }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 1 }
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {
+        draggingPasteboard.readObjects(forClasses: classes, options: searchOptions)?.enumerated().forEach { i, object in
+            guard let writer = object as? NSPasteboardWriting else { return }
+            var stop = ObjCBool(false)
+            block(NSDraggingItem(pasteboardWriter: writer), i, &stop)
+        }
+    }
+    func resetSpringLoading() {}
+}
+#endif

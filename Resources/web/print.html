@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en" data-theme="light" class="print">
+<head>
+<meta charset="utf-8">
+<title>Memo</title>
+<link rel="stylesheet" href="katex/katex.min.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="page"></main>
+<script>
+// Shows a note for the PDF and answers once its fonts, images and web pages have loaded.
+window.show = async (title, meta, html, accent) => {
+  document.documentElement.style.setProperty("--accent", accent);
+  const page = document.getElementById("page");
+  const head = document.createElement("div");
+  head.id = "title"; head.textContent = title;
+  const dates = document.createElement("div");
+  dates.id = "meta";
+  for (const text of meta) { const s = document.createElement("span"); s.textContent = text; dates.append(s); }
+  const body = document.createElement("div");
+  body.id = "body"; body.innerHTML = html;
+  const loaded = [...body.querySelectorAll("img, iframe")].map((el) => new Promise((done) => {
+    if (el.tagName == "IMG" && el.complete && el.naturalWidth) return done();
+    el.addEventListener("load", done); el.addEventListener("error", done);
+  }));
+  window.addEventListener("message", (e) => {
+    const h = e.data && e.data.memoFrame && e.data.memoFrame.height;
+    if (h) for (const f of body.querySelectorAll("iframe")) if (f.contentWindow == e.source) f.style.height = Math.min(h, 3000) + "px";
+  });
+  page.replaceChildren(head, dates, body);
+  await Promise.race([Promise.all([...loaded, document.fonts.ready]), new Promise((r) => setTimeout(r, 8000))]);
+  if (body.querySelector("iframe")) await new Promise((r) => setTimeout(r, 400));
+  return true;
+};
+</script>
+</body>
+</html>

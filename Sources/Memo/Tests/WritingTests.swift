@@ -1,0 +1,226 @@
+#if MEMO_TESTS
+import AppKit
+
+/// Spec 2 (Notes): text formatting as it shows on the page, typing with real keys, tables, math, links and saving.
+/// The rules of the syntax itself are tested in web/test.
+@MainActor let writingTests: [TestCase] = [
+    test("Writing", "each style shows, and its symbols hide until the cursor is there") { t in
+        let editor = try await t.open("N", "*it* **bo** __un__ ==hi== ~~st~~ `co`\n\nend")
+        await t.blur(editor)
+        t.equal(String(await t.visible(editor).prefix(17)), "it bo un hi st co")
+        t.equal(await t.css(editor, ".md-em", "font-style"), "italic")
+        t.expect(Int(await t.css(editor, ".md-strong", "font-weight")) ?? 0 >= 600, "bold")
+        t.expect(await t.css(editor, ".md-underline", "text-decoration-line") == "underline", "underline")
+        t.expect(await t.css(editor, ".md-highlight", "background-color") != "rgba(0, 0, 0, 0)", "highlight")
+        await t.cursor(editor, 7)
+        let shown = await t.visible(editor)
+        t.expect(shown.hasPrefix("it **bo** un"), "only the symbols at the cursor show: \(shown)")
+    },
+    test("Writing", "headings come in three sizes") { t in
+        let editor = try await t.open("N", "# one\n## two\n### three\nplain")
+        await t.blur(editor)
+        var sizes: [Double] = []
+        for line in [".md-h1", ".md-h2", ".md-h3", ".cm-line:last-child"] { sizes.append(Double(await t.css(editor, line, "font-size").dropLast(2)) ?? 0) }
+        t.expect(sizes[0] > sizes[1] && sizes[1] > sizes[2] && sizes[2] > sizes[3], "\(sizes)")
+        t.expect(!(await t.visible(editor)).contains("#"), "hashes should hide")
+    },
+    test("Writing", "every list form shows as a list") { t in
+        let editor = try await t.open("N", "- a\n* b\n1. c\n1) d\n(1) e\n[1] f\n[-] g\n[x] h\n- [ ] i\n\nend")
+        await t.blur(editor)
+        t.equal(await t.count(editor, ".md-bullet"), 2)
+        t.equal(await t.count(editor, ".md-item"), 9)
+        t.equal(await t.count(editor, ".md-box"), 3)
+        t.equal(await t.count(editor, ".md-box.on"), 1)
+    },
+    test("Writing", "clicking a checkbox ticks and unticks it") { t in
+        let editor = try await t.open("N", "[-] a\n- [ ] b\n\nend")
+        await t.click(editor, "document.querySelectorAll('.md-box')[0]")
+        await t.click(editor, "document.querySelectorAll('.md-box')[1]")
+        t.equal(await t.text(editor), "[x] a\n- [x] b\n\nend")
+        await t.click(editor, "document.querySelectorAll('.md-box')[0]")
+        await t.click(editor, "document.querySelectorAll('.md-box')[1]")
+        t.equal(await t.text(editor), "[-] a\n- [ ] b\n\nend")
+    },
+    test("Writing", "typing with the keyboard") { t in
+        let editor = try await t.open("N", "")
+        await t.type("- hi\nyou")
+        t.equal(await t.text(editor), "- hi\n- you")
+        await t.press(TestApp.tab)
+        t.equal(await t.text(editor), "- hi\n    - you")
+        await t.press(TestApp.tab, .shift)
+        await t.key("b", 11, .command)
+        t.equal(await t.text(editor), "- hi\n- **you**")
+        await t.key("z", 6, .command)
+        t.equal(await t.text(editor), "- hi\n- you")
+        await t.key("z", 6, [.command, .shift])
+        t.equal(await t.text(editor), "- hi\n- **you**", "redo")
+        await t.key("a", 0, .command)
+        await t.press(TestApp.delete)
+        t.equal(await t.text(editor), "", "select all, delete")
+        await t.type("```python\nif x:\ny")
+        t.equal(await t.text(editor), "```python\nif x:\n    y\n```")
+    },
+    test("Writing", "brackets pair in code but not in text") { t in
+        let editor = try await t.open("N", "")
+        await t.type("(a [b] \"c\"")
+        t.equal(await t.text(editor), "(a [b] \"c\"")
+        await t.js(editor, "v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: '```js\\n\\n```'}, selection: {anchor: 6}})")
+        await t.type("f(")
+        t.equal(await t.text(editor), "```js\nf()\n```")
+        await t.js(editor, "v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: 'word'}, selection: {anchor: 0, head: 4}})")
+        await t.type("*")
+        t.equal(await t.text(editor), "*word*", "typing a symbol over a selection wraps it")
+    },
+    test("Writing", "a table shows with a bold top row and is edited in place") { t in
+        let editor = try await t.open("N", "| a | b |\n| --- | --- |\n| 1 | 2 |\n\nend")
+        await t.blur(editor)
+        t.expect(Int(await t.css(editor, ".md-table th", "font-weight")) ?? 0 >= 600, "top row should be bold")
+        t.expect(Int(await t.css(editor, ".md-table td", "font-weight")) ?? 900 < 600, "other rows shouldn't")
+        await t.click(editor, "document.querySelectorAll('.md-table td')[0]")
+        await t.type("x|y")
+        await t.press(TestApp.tab)
+        await t.pause(120)
+        await t.type("3")
+        await t.press(TestApp.tab)
+        await t.pause(120)
+        await t.type("new")
+        await t.press(TestApp.escape)
+        await t.pause(120)
+        t.equal(await t.text(editor), "| a | b |\n| --- | --- |\n| 1x\\|y | 23 |\n| new |  |\n\nend")
+    },
+    test("Writing", "table buttons add and remove rows and columns") { t in
+        let editor = try await t.open("N", "| a | b |\n| --- | :---: |\n| 1 | 2 |\n\nend")
+        @MainActor func tool(_ name: String, cell: Int) async {
+            await t.click(editor, "document.querySelectorAll('.md-table th, .md-table td')[\(cell)]")
+            await t.click(editor, "[...document.querySelectorAll('.md-table-bar button')].find((b) => b.textContent == '\(name)' && b.offsetParent)")
+            await t.press(TestApp.escape)
+            await t.pause(100)
+        }
+        await tool("+ Row", cell: 2)
+        t.equal(await t.text(editor), "| a | b |\n| --- | :---: |\n| 1 | 2 |\n|  |  |\n\nend")
+        await tool("− Row", cell: 4)
+        await tool("+ Column", cell: 0)
+        t.equal(await t.text(editor), "| a |  | b |\n| --- | --- | :---: |\n| 1 |  | 2 |\n\nend")
+        await tool("− Column", cell: 1)
+        t.equal(await t.text(editor), "| a | b |\n| --- | :---: |\n| 1 | 2 |\n\nend")
+        await tool("− Column", cell: 1)
+        await tool("− Column", cell: 0)
+        t.equal(await t.text(editor), "\n\nend", "removing the last column removes the table")
+    },
+    test("Writing", "typing can go on after a table, code or equation that ends the note") { t in
+        for end in ["| a |\n| --- |\n| 1 |", "```js\nx\n```", "$$\nx\n$$"] {
+            let editor = try await t.open("N\(end.count)", end)
+            await t.js(editor, "document.getElementById('below').dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true}))")
+            await t.type("ok")
+            t.equal(await t.text(editor), end + "\nok")
+        }
+    },
+    test("Writing", "equations show as math; broken and unfinished ones don't break the note") { t in
+        let editor = try await t.open("N", "in $x^2$ line\n\n$$\na &= b \\\\\nc &= d\n$$\n\nbad $\\frac{1$ and $5\n\n$$\nnot closed\n\nend")
+        await t.blur(editor)
+        t.equal(await t.count(editor, ".md-math .katex"), 1, "inline")
+        t.equal(await t.count(editor, ".md-math .katex-error"), 1, "broken")
+        t.equal(await t.count(editor, ".md-math-block .katex"), 1, "multi-line")
+        t.expect((await t.visible(editor)).contains("not closed"), "text after an unclosed $$ stays text")
+        await t.js(editor, "document.querySelector('.md-math-block').dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true}))")
+        await t.pause(60)
+        t.expect((await t.visible(editor)).contains("a &= b"), "clicking an equation shows its source")
+    },
+    test("Writing", "links open notes, websites and files") { t in
+        try t.put("F/Other.md", "o"); try t.put("F/N.md", "[Other] [example.com] [site](https://a.org/x) [~/Desktop] [nowhere]\n\nend")
+        let editor = try await t.open("F/N")
+        await t.blur(editor)
+        t.equal(await t.count(editor, ".md-link"), 4, "brackets that lead nowhere aren't links")
+        for i in [1, 2, 3] { await t.click(editor, "document.querySelectorAll('.md-link')[\(i)]") }
+        t.equal(t.opened, ["https://example.com", "https://a.org/x"])
+        t.equal(t.shownInFinder, ["Desktop"], "files are shown, never run")
+        await t.click(editor, "document.querySelectorAll('.md-link')[0]")
+        t.equal(t.w.activeTab?.path, "F/Other")
+        t.equal(t.w.tabs.count, 2, "in a tab of its own")
+    },
+    test("Writing", "a link starts working when its note appears") { t in
+        let editor = try await t.open("N", "[Later]\n\nend")
+        await t.blur(editor)
+        t.equal(await t.count(editor, ".md-link"), 0)
+        try t.put("Later.md", "x")
+        try await t.wait("the link") { await t.count(editor, ".md-link") == 1 }
+    },
+    test("Writing", "note names are suggested after a bracket") { t in
+        try t.put("F/Chemistry.md", "x")
+        let editor = try await t.open("N", "")
+        await t.type("[chem")
+        try await t.wait("suggestions", 3) { await t.count(editor, ".cm-tooltip-autocomplete li") == 1 }
+        await t.pause(120)
+        await t.type("\n")
+        t.equal(await t.text(editor), "[F/Chemistry]")
+    },
+    test("Writing", "the title renames the note, and refuses bad names") { t in
+        let editor = try await t.open("N", "x")
+        @MainActor func title(_ s: String) async { await t.js(editor, "const e = document.getElementById('title'); e.focus(); e.textContent = s; e.blur()", ["s": s]); await t.pause(300) }
+        await title("Better")
+        t.expect(t.has("Better.md") && !t.has("N.md"), "renamed")
+        for bad in ["", "a/b", ".x"] {
+            await title(bad)
+            t.equal(await t.js(editor, "return document.getElementById('title').textContent") as? String, "Better", "after “\(bad)”")
+        }
+        t.equal(t.library.notes, ["Better"])
+    },
+    test("Writing", "Find in Note finds and moves") { t in
+        let editor = try await t.open("N", "one two one")
+        await t.key("f", 3, .command)
+        try await t.wait("the find bar", 3) { await t.count(editor, ".cm-search") == 1 }
+        await t.type("one")
+        t.equal(await t.count(editor, ".cm-searchMatch"), 2)
+        await t.press(TestApp.escape)
+        t.equal(await t.count(editor, ".cm-search"), 0)
+    },
+
+    test("Saving", "a note saves by itself, during long typing too") { t in
+        let editor = try await t.open("N", "")
+        await t.type("abc")
+        try await t.wait("saving") { t.saved("N.md") == "abc" }
+        await t.js(editor, "window.typing = setInterval(() => v.dispatch({changes: {from: 0, insert: 'x'}}), 100)")
+        await t.pause(5200)
+        let during = t.saved("N.md")
+        await t.js(editor, "clearInterval(window.typing)")
+        t.expect(during.count > 10, "should save without a pause in typing: \(during)")
+    },
+    test("Saving", "closing a tab or quitting right after typing keeps the text") { t in
+        var editor = try await t.open("N", "")
+        await t.js(editor, "v.dispatch({changes: {from: 0, insert: 'closed'}})")
+        t.w.close(t.w.activeID!)
+        try await t.wait("the closed tab's text", 2) { // well before the backup save would hide a problem
+            t.saved("N.md") == "closed" }
+        editor = try await t.open("M", "| a |\n| --- |\n| 1 |\n\nend")
+        await t.click(editor, "document.querySelector('.md-table td')")
+        await t.type("2")
+        await t.quit()
+        t.equal(t.saved("M.md"), "| a |\n| --- |\n| 12 |\n\nend", "even a table cell still being edited")
+        t.launch()
+    },
+    test("Saving", "any text comes back exactly") { t in
+        let text = "é漢字🙂👩‍👩‍👧 שלום\t\ttabs  \n\n\n   trailing  \n\\ | ` $ * _ = [ ] { } <x> &amp;\u{a0}\u{200b}\nlast\n\n"
+        let editor = try await t.open("N", text)
+        t.equal(await t.text(editor), text)
+        await t.js(editor, "v.dispatch({changes: {from: v.state.doc.length, insert: '.'}})")
+        try await t.wait("saving") { t.saved("N.md") == text + "." }
+    },
+    test("Saving", "an unwritable note says so and keeps the text on screen") { t in
+        let editor = try await t.open("F/N", "x")
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: t.file("F").path)
+        await t.js(editor, "v.dispatch({changes: {from: 0, insert: 'y'}})")
+        try await t.wait("a message") { t.said("couldn't be saved") }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: t.file("F").path)
+        await t.js(editor, "v.dispatch({changes: {from: 0, insert: 'z'}})")
+        try await t.wait("saving again") { t.saved("F/N.md") == "zyx" }
+    },
+    test("Saving", "a very long note opens and types quickly") { t in
+        let part = "## Part\nSome *text* with **styles** and $x^2$.\n- item\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```python\nprint(1)\n```\n\n"
+        let began = Date()
+        let editor = try await t.open("Long", String(repeating: part, count: 800))
+        t.expect(Date().timeIntervalSince(began) < 5, "opening 10,400 lines took \(Date().timeIntervalSince(began)) s")
+        let each = await t.js(editor, "const a = performance.now(); for (let i = 0; i < 20; i++) { v.dispatch({changes: {from: 8, insert: 'x'}, selection: {anchor: 9}}); v.contentDOM.offsetHeight; } return (performance.now() - a) / 20") as? Double ?? 999
+        t.expect(each < 60, "each key took \(Int(each)) ms")
+    },
+]
+#endif

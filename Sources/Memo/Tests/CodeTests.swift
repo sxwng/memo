@@ -1,0 +1,302 @@
+#if MEMO_TESTS
+import AppKit
+
+/// Spec 2 (Code blocks): every language, what carries from block to block, errors, stopping, and sessions ending.
+@MainActor let codeTests: [TestCase] = [
+    test("Code", "Python: imports, variables, results, tables and plots") { t in
+        let c = t.session()
+        var r = try await c.run("python", "import math, matplotlib.pyplot as plt\nx = 9")
+        t.expect(r.ok && r.out.isEmpty, "an import alone: \(r.all)")
+        r = try await c.run("python", "print(math.sqrt(x), 'é🙂')\nx + 1")
+        t.equal([r.out, r.result], ["3.0 é🙂\n", "10"])
+        r = try await c.run("python", "import pandas as pd\npd.DataFrame({'a': [1]})")
+        t.expect(r.html.contains("<table"), r.all)
+        r = try await c.run("python", "plt.plot([1, 2])\nplt.show()\nplt.plot([2, 1]);")
+        t.equal(r.images, 2, "one shown, one left open")
+        r = try await c.run("python", "x = None\nx")
+        t.expect(r.ok && r.result.isEmpty, "None shows nothing: \(r.all)")
+    },
+    test("Code", "Python: errors, exit, input and pasted notebook lines") { t in
+        let c = t.session()
+        var r = try await c.run("python", "def f():\n    return 1 / 0\nf()")
+        t.expect(!r.ok && r.error.contains("ZeroDivisionError") && r.error.contains("line 2") && !r.error.contains("kernel.py"), r.error)
+        r = try await c.run("python", "if x\n")
+        t.expect(!r.ok && r.error.contains("SyntaxError"), r.error)
+        r = try await c.run("python", "y = 1\nraise SystemExit")
+        t.expect(r.ok, "leaving quietly isn't an error: \(r.all)")
+        r = try await c.run("python", "y")
+        t.equal(r.result, "1", "variables survive errors and exit")
+        let id = c.start("python", "name = input('who? ')\nprint('hi', name)")
+        try await t.wait("the question") { c.results[id]?.prompts == ["who? "] }
+        c.session.input("Ada")
+        r = try await c.finish(id)
+        t.equal(r.out, "hi Ada\n")
+        r = try await c.run("python", "%matplotlib inline\n!echo shell")
+        t.equal(r.out, "shell\n")
+        r = try await c.run("python", "import asyncio\nawait asyncio.sleep(0)\nprint('waited')")
+        t.equal(r.out, "waited\n")
+    },
+    test("Code", "Java: imports, variables, classes and whole programs") { t in
+        let c = t.session()
+        var r = try await c.run("java", "import java.util.stream.*;\nint x = 4;")
+        t.expect(r.ok, r.all)
+        r = try await c.run("java", "System.out.println(IntStream.of(1, x).sum());\nx * 2")
+        t.equal([r.out, r.result], ["5\n", "8"])
+        r = try await c.run("java", "public class Main {\n  static int sq(int n) { return n * n; }\n  public static void main(String[] args) { System.out.println(sq(x())); }\n  static int x() { return 5; }\n}")
+        t.equal(r.out, "25\n", "main runs by itself")
+        r = try await c.run("java", "Main.sq(3)")
+        t.equal(r.result, "9", "classes carry over")
+        r = try await c.run("java", "new Later().go();\nclass Later { void go() { System.out.println(\"later\"); } }")
+        t.equal(r.out, "later\n", "a class may come after its use")
+    },
+    test("Code", "Java: errors and input") { t in
+        let c = t.session()
+        var r = try await c.run("java", "int a = 1;\nint b = \"s\";")
+        t.expect(!r.ok && r.error.contains("Line 2") && r.error.contains("incompatible types"), r.error)
+        r = try await c.run("java", "int[] n = new int[1];\nn[3] = 1;")
+        t.expect(!r.ok && r.error.contains("ArrayIndexOutOfBounds"), r.error)
+        let id = c.start("java", "Scanner in = new Scanner(System.in);\nSystem.out.println(\"hi \" + in.nextLine());")
+        await t.pause(700)
+        c.session.input("Ada")
+        r = try await c.finish(id)
+        t.equal(r.out, "hi Ada\n")
+        r = try await c.run("java", "1 + 1")
+        t.equal(r.result, "2", "the session goes on")
+    },
+    test("Code", "C++: includes, functions and types carry over") { t in
+        let c = t.session()
+        var r = try await c.run("cpp", "#include <iostream>\n#include <vector>\nusing namespace std;\nstruct P { int x; };\nint sq(int n) { return n * n; }\ntemplate <typename T> T twice(T v) { return v + v; }")
+        t.expect(r.ok, r.all)
+        r = try await c.run("cpp", "vector<int> v = {1, 2};\nfor (int i : v) cout << sq(i) << ' ';\nP p{7};\ncout << twice(p.x) << endl;")
+        t.equal(r.out, "1 4 14\n")
+        r = try await c.run("cpp", "int main() {\n  cout << sq(5) << endl;\n}")
+        t.equal(r.out, "25\n", "a block with its own main")
+        r = try await c.run("cpp", "int total = 0;\nvoid add(int n) { total += n; }\nadd(2); add(3);\ncout << total;")
+        t.equal(r.out, "5", "a function may use a variable above it")
+        r = try await c.run("cpp", "int sq(int k) { return -k; }\ncout << sq(2);")
+        t.equal(r.out, "-2", "a function can be written again")
+        r = try await c.run("cpp", "cout << sq(2);")
+        t.equal(r.out, "-2", "and the new one is used from then on")
+        r = try await c.run("cpp", "#include <bits/stdc++.h>\nmap<string, int> m{{\"a\", 1}};\ncout << m[\"a\"];")
+        t.equal(r.out, "1")
+    },
+    test("Code", "C++: errors, crashes, exit codes and input") { t in
+        let c = t.session()
+        var r = try await c.run("cpp", "#include <iostream>\nint a = 1;\nint b = a + missing;")
+        t.expect(!r.ok && r.error.contains("Line 3: int b = a + missing;"), r.error)
+        r = try await c.run("cpp", "int bad( {")
+        t.expect(!r.ok, "nonsense doesn't compile")
+        r = try await c.run("cpp", "std::cout << 1;")
+        t.expect(!r.ok, "a block that failed leaves nothing behind")
+        r = try await c.run("cpp", "#include <iostream>\nint main() { return 3; }")
+        t.expect(!r.ok && r.error.contains("exit code 3"), r.error)
+        r = try await c.run("cpp", "#include <cstdlib>\nabort();")
+        t.expect(!r.ok && r.error.contains("crashed"), r.error)
+        let id = c.start("cpp", "#include <cstdio>\nint n;\nprintf(\"how many? \");\nscanf(\"%d\", &n);\nprintf(\"%d\\n\", n + 1);")
+        try await t.wait("the question", 20) { c.results[id]?.out == "how many? " }
+        c.session.input("41")
+        r = try await c.finish(id)
+        t.equal(r.out, "how many? 42\n")
+    },
+    test("Code", "JavaScript: imports, variables, await and errors") { t in
+        let c = t.session()
+        var r = try await c.run("javascript", "import { basename } from 'path'\nimport fs, * as all from 'node:fs'\nconst n = 2")
+        t.expect(r.ok, r.all)
+        r = try await c.run("javascript", "console.log(basename('/a/b.txt'), typeof fs.readFileSync, typeof all.readFileSync)\nn * 21")
+        t.equal([r.out, r.result], ["b.txt function function\n", "42"])
+        r = try await c.run("javascript", "const n = 3\nconst later = await Promise.resolve(n)\nlater")
+        t.equal(r.result, "3", "const can be run again, and await works")
+        r = try await c.run("javascript", "let a = 1\nnull.x")
+        t.expect(!r.ok && r.error.contains("TypeError") && r.error.contains("line 2"), r.error)
+        r = try await c.run("javascript", "let = = 1")
+        t.expect(!r.ok && r.error.contains("SyntaxError"), r.error)
+        r = try await c.run("javascript", "import x from 'no-such-package-here'")
+        t.expect(!r.ok && r.error.contains("npm install"), r.error)
+        r = try await c.run("javascript", "require('os').EOL.length")
+        t.equal(r.result, "1")
+    },
+    test("Code", "R: libraries, variables, plots and errors") { t in
+        let c = t.session()
+        var r = try await c.run("r", "library(stats)\nx <- c(1, 2, 6)")
+        t.expect(r.ok && r.out.isEmpty, r.all)
+        r = try await c.run("r", "mean(x)\nplot(x)\nhist(x)")
+        t.expect(r.out == "[1] 3\n" && r.images == 2, r.all)
+        r = try await c.run("r", "warning('careful')\nstop('bad')")
+        t.expect(!r.ok && r.error == "Error: bad" && r.err.contains("careful"), r.all)
+        r = try await c.run("r", "y <- (1 +")
+        t.expect(!r.ok && r.error.contains("unexpected end of input"), r.error)
+        r = try await c.run("r", "x[3]")
+        t.equal(r.out, "[1] 6\n", "variables survive errors")
+    },
+    test("Code", "HTML shows as a page, styled by CSS blocks") { t in
+        let editor = try await t.open("Web", "```html\n<h1 id='h'>Hi</h1>\n<script>setTimeout(() => console.log(getComputedStyle(h).color), 100); missing()</script>\n```\n\n```css\nh1 { color: rgb(1, 2, 3); }\n```\n\nend")
+        _ = try await t.runAll(editor)
+        try await t.wait("the styled page") { await t.results(editor).first?.text.contains("rgb(1, 2, 3)") == true }
+        let page = await t.results(editor)[0]
+        t.expect(page.text.contains("stopped with an error"), "errors in the page show: \(page.text)")
+        t.equal(await t.count(editor, "iframe.live"), 1)
+        let typo = try await t.open("Typo", "```html\n<script>let = = 1</script>\n```\n\nend")
+        _ = try await t.runAll(typo)
+        try await t.wait("the typo to be named") { await t.results(typo).first?.text.contains("SyntaxError") == true }
+    },
+    test("Code", "empty, blank and comment-only blocks are fine") { t in
+        let c = t.session()
+        for (language, comment) in [("python", "# note"), ("java", "// note"), ("cpp", "// note"), ("javascript", "// note"), ("r", "# note")] {
+            for code in ["", "\n  \n", comment] {
+                let r = try await c.run(language, code)
+                t.expect(r.ok && r.out.isEmpty && r.error.isEmpty, "\(language) \(code.debugDescription): \(r.all)")
+            }
+        }
+    },
+    test("Code", "output: errors apart, control characters, and more than fits") { t in
+        let c = t.session()
+        var r = try await c.run("python", "import sys\nprint('out')\nprint('err', file=sys.stderr)")
+        t.equal([r.out, r.err], ["out\n", "err\n"])
+        r = try await c.run("python", "print('a\\x1eb\\x1e' + 'done\\tok')\nsys.stdout.buffer.write(b'\\xff\\xfe')\nprint('end')")
+        t.expect(r.ok && r.out.contains("a\u{1e}b\u{1e}done\tok") && r.out.contains("end"), r.out.debugDescription)
+        let began = Date()
+        r = try await c.run("python", "for i in range(300000): print('line', i)")
+        t.expect(r.ok && r.out.hasSuffix("line 299999\n"), "the end of long output is kept")
+        t.expect(Date().timeIntervalSince(began) < 20, "took \(Date().timeIntervalSince(began)) s")
+    },
+    test("Code", "Stop ends endless code in every language") { t in
+        let c = t.session()
+        _ = try await c.run("python", "kept = 7")
+        for (language, code) in [("python", "while True: print('x')"), ("python", "import time\ntime.sleep(60)"), ("java", "while (true) { Thread.sleep(5); }"), ("cpp", "while (true) {}"), ("javascript", "while (true) {}"), ("javascript", "await new Promise(() => {})"), ("r", "repeat {}")] {
+            let id = c.start(language, code)
+            try await t.wait("\(language) to start") { c.session.current?.cell == id }
+            await t.pause(language == "java" || language == "cpp" ? 1800 : 700)
+            let asked = Date()
+            c.session.stop(id)
+            let r = try await c.finish(id)
+            t.expect(!r.ok && r.error.contains("Stopped"), "\(language): \(r.error)")
+            t.expect(Date().timeIntervalSince(asked) < 4, "\(language) took \(Date().timeIntervalSince(asked)) s")
+        }
+        let r = try await c.run("python", "kept")
+        t.equal(r.result, "7", "stopping Python keeps its variables")
+    },
+    test("Code", "Run All goes in order and stops at an error") { t in
+        let editor = try await t.open("N", "```python\na = 1\n```\n```javascript\nconsole.log('js')\n```\n```python\nnope\n```\n```python\nprint('never')\n```\n```text\nnot code\n```\n")
+        let r = try await t.runAll(editor)
+        t.equal(r.map(\.status), ["done", "done", "error", "skipped"])
+        t.expect(r[1].text == "js" && r[2].text.contains("NameError") && r[3].text.isEmpty, "\(r)")
+    },
+    test("Code", "results stay with their block, and can be cleared") { t in
+        let editor = try await t.open("N", "```python\nprint('one')\n```\n\n```python\nprint('two')\n```\n\nend")
+        _ = try await t.runAll(editor)
+        await t.js(editor, "v.dispatch({changes: {from: 0, insert: 'above\\n\\n'}})")
+        t.equal(await t.results(editor).map(\.text), ["one", "two"])
+        let order = await t.js(editor, "return [...v.contentDOM.querySelectorAll('.memo-output-text')].map((e) => e.textContent).join()") as? String
+        t.equal(order, "one,two")
+        await t.js(editor, "const at = v.state.doc.toString().indexOf('```python'); v.dispatch({changes: {from: at, to: at + 26}})")
+        t.equal(await t.count(editor, ".memo-output"), 1, "deleting a block hides its result")
+        await t.js(editor, "[...document.querySelectorAll('.memo-output-foot button')].find((b) => b.textContent == 'Clear').click()")
+        t.equal(await t.count(editor, ".memo-output"), 0)
+    },
+    test("Code", "Shift-Return runs a block and goes to the next; the menu runs it too") { t in
+        let editor = try await t.open("N", "```python\nprint(1)\n```\n\n```python\nprint(2)\n```")
+        await t.cursor(editor, 12)
+        await t.key("\r", 36, .shift)
+        try await t.wait("the first result", 20) { await t.results(editor).first?.text == "1" }
+        let line = await t.js(editor, "return v.state.doc.lineAt(v.state.selection.main.head).text") as? String
+        t.equal(line, "print(2)")
+        await t.key("\r", 36, .command)
+        try await t.wait("the second result", 20) { await t.results(editor).map(\.text) == ["1", "2"] }
+        t.equal(await t.text(editor), "```python\nprint(1)\n```\n\n```python\nprint(2)\n```", "running changes nothing in the note")
+    },
+    test("Code", "the bar on a block runs it and changes its language") { t in
+        let editor = try await t.open("N", "```python\nprint(5)\n```\n\nend")
+        await t.blur(editor)
+        await t.click(editor, "document.querySelector('.md-fence-bar button.run')")
+        try await t.wait("the result", 20) { await t.results(editor).first?.text == "5" }
+        await t.js(editor, "const s = document.querySelector('.md-fence-bar select'); s.value = 'r'; s.dispatchEvent(new Event('change'))")
+        t.equal(await t.text(editor), "```r\nprint(5)\n```\n\nend")
+    },
+    test("Code", "sessions belong to one note, and end when it closes") { t in
+        let a = try await t.open("A", "```python\nsecret = 1\n```\n"), b = try await t.open("B", "```python\nsecret\n```\n")
+        _ = try await t.runAll(a)
+        t.equal(try await t.runAll(b).map(\.status), ["error"], "notes don't share variables")
+        t.equal(a.languages, ["Python"])
+        let running = a.session.processes, temporary = a.session.temporaryFolder
+        t.expect(running.count == 1 && kill(running[0], 0) == 0, "the session should be running")
+        t.w.close(t.w.tabs[0].id)
+        try await t.wait("the program to end") { kill(running[0], 0) != 0 }
+        t.expect(!FileManager.default.fileExists(atPath: temporary.path), "nothing is left outside Memos")
+        try await t.open("A", "```python\nsecret\n```\n")
+        t.equal(try await t.runAll(t.w.active!).map(\.status), ["error"], "reopening starts afresh")
+    },
+    test("Code", "a session ends after 30 idle minutes, but not while code runs") { t in
+        t.equal(CodeSession.idleLimit, 30 * 60)
+        CodeSession.idleLimit = 2
+        defer { CodeSession.idleLimit = 30 * 60 }
+        let editor = try await t.open("N", "```python\nimport time\nx = 1\ntime.sleep(4)\nprint('done')\n```\n")
+        let r = try await t.runAll(editor)
+        t.equal(r.map(\.text), ["done"], "longer than the limit, but busy")
+        for _ in 0..<6 { await t.pause(500); editor.session.touch() }
+        t.equal(editor.languages, ["Python"], "activity keeps it")
+        try await t.wait("the session to end", 8) { editor.languages.isEmpty }
+        t.expect(t.said("30 minutes"), "\(t.log)")
+    },
+    test("Code", "Restart clears variables; a session that dies starts again") { t in
+        let editor = try await t.open("N", "```python\nx = 1\n```\n")
+        _ = try await t.runAll(editor)
+        t.w.perform(.restart)
+        t.expect(editor.languages.isEmpty, "\(editor.languages)")
+        let c = t.session()
+        _ = try await c.run("python", "x = 1")
+        let r = try await c.run("python", "import os\nos._exit(1)")
+        t.expect(!r.ok && r.error.contains("ended unexpectedly"), r.error)
+        let next = try await c.run("python", "print('back')")
+        t.equal(next.out, "back\n")
+    },
+    test("Code", "files are read and written beside the note") { t in
+        try t.put("Data/N.md", "x"); try t.put("Data/in.csv", "5")
+        let c = t.session("Data")
+        for (language, code) in [("python", "print(open('in.csv').read())"), ("javascript", "console.log(require('fs').readFileSync('in.csv', 'utf8'))"), ("r", "cat(readLines('in.csv', warn = FALSE), '\\n', sep = '')"), ("java", "System.out.println(Files.readString(Path.of(\"in.csv\")));"), ("cpp", "#include <fstream>\n#include <iostream>\nint n;\nstd::ifstream(\"in.csv\") >> n;\nstd::cout << n << std::endl;")] {
+            let r = try await c.run(language, code)
+            t.equal(r.out, "5\n", language)
+        }
+        _ = try await c.run("python", "open('out.txt', 'w').write('hi')")
+        t.equal(t.saved("Data/out.txt"), "hi")
+    },
+    test("Code", "a missing language is explained") { t in
+        let c = t.session()
+        c.session.programs = ["java": "/nowhere/java"]
+        let r = try await c.run("java", "1")
+        t.expect(!r.ok && r.error.contains("/nowhere/java") && r.error.contains("Settings"), r.error)
+    },
+    test("Code", "Memo reads a session's output the same however it arrives") { t in
+        let bytes = Data("2.0\né\u{1e}T\tresult\tp\u{1e}\u{1e}T\tdone\tok\u{1e}🙂\u{1e}x".utf8)
+        var wrong = 0
+        for i in 0...bytes.count { for j in i...bytes.count {
+            var reader = FrameReader(token: "T"), seen = ""
+            for piece in [bytes[..<i], bytes[i..<j], bytes[j...]] {
+                for part in reader.read(Data(piece)) { switch part { case .text(let s): seen += s; case .frame(let kind, let value): seen += "<\(kind) \(value)>" } }
+            }
+            if seen != "2.0\né<result p><done ok>🙂\u{1e}x" { wrong += 1 }
+        } }
+        t.equal(wrong, 0, "ways of splitting that read differently")
+    },
+    test("Code", "C++ is split into the right pieces") { t in
+        @MainActor func kinds(_ code: String) -> [CppProgram.Chunk.Kind] { CppProgram.split(code).map(\.kind) }
+        let cases: [(String, [CppProgram.Chunk.Kind])] = [
+            ("struct P { int x; } p;", [.declaration]),
+            ("class A { public: void f() { } };\nA a;", [.declaration, .variable]),
+            ("enum class E { a, b };", [.declaration]),
+            ("namespace n { int x; }", [.declaration]),
+            ("std::vector<int> v = {1, 2};", [.variable]),
+            ("auto f = [](int a) { return a; };", [.variable]),
+            ("if (a) { } else if (b) { } else { }\nx++;", [.statement, .statement]),
+            ("do { x--; } while (x);", [.statement]),
+            ("try { } catch (...) { }", [.statement]),
+            ("cout << \"};\" << '}' << R\"(;})\";", [.statement]),
+            ("// int f() { }\n/* ; */ x = 1'000;", [.statement]),
+            ("template <typename T>\nT id(T x) { return x; }", [.declaration]),
+            ("#define A(x) \\\n  x;\nint y = A(1);", [.preprocessor, .variable]),
+            ("int main(int argc, char** argv) { return 0; }", [.main]),
+            ("int f(int a) const noexcept { return a; }", [.declaration]),
+        ]
+        for (code, want) in cases { t.equal(kinds(code), want, code) }
+    },
+]
+#endif

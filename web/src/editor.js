@@ -1,0 +1,371 @@
+// Sets up the editor page and the `memo` object the Mac app talks to.
+import { EditorState, Compartment, Prec, Annotation, Transaction, EditorSelection } from "@codemirror/state";
+import { EditorView, Decoration, keymap, placeholder, dropCursor } from "@codemirror/view";
+import { syntaxHighlighting, indentUnit, bracketMatching, syntaxTree, ensureSyntaxTree } from "@codemirror/language";
+import { classHighlighter } from "@lezer/highlight";
+import { history, defaultKeymap, historyKeymap, undo, redo, selectAll } from "@codemirror/commands";
+import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
+import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
+import { memoMarkdown, readFence, dedent, runnable, counts } from "./syntax.js";
+import { preview, blocksIn, placeCell, dropCell, cellPlaces, commitCell, reveal, syncReveal } from "./preview.js";
+import { cells, newCellId, resetCell, applyEvent, sessionCSS, outputHTML, setFrameTheme } from "./output.js";
+import { context, setNotes, redraw } from "./context.js";
+import { renderNote } from "./render.js";
+import { send } from "./bridge.js";
+import * as command from "./commands.js";
+
+const $ = (id) => document.getElementById(id);
+const external = Annotation.define();
+const tabSize = new Compartment();
+let tab = 4;
+let view;
+
+// MARK: typing
+
+const inCode = (state, pos) => !!command.codeAt(state, pos);
+const WRAP = { "*": "*", "_": "_", "=": "=", "`": "`", "$": "$", "~": "~", "(": ")", "[": "]", "{": "}", '"': '"' };
+
+/** Brackets and quotes pair up in code only. In text, typing a symbol over a selection wraps it. */
+const textInput = Prec.highest(EditorView.inputHandler.of((v, from, to, text) => {
+  if (v.composing || text.length != 1 || !/[()[\]{}'"`*_=$~]/.test(text) || inCode(v.state, from)) return false;
+  if (from != to && WRAP[text] && !v.state.sliceDoc(from, to).includes("\n")) {
+    v.dispatch({ changes: [{ from, insert: text }, { from: to, insert: WRAP[text] }], selection: { anchor: from + 1, head: to + 1 }, userEvent: "input.type" });
+    return true;
+  }
+  v.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + 1 }, userEvent: "input.type", scrollIntoView: true });
+  return true;
+}));
+
+function noteLinks(ctx) {
+  if (inCode(ctx.state, ctx.pos)) return null;
+  const typed = ctx.matchBefore(/\[\[?[^[\]\n]*$/);
+  if (!typed) return null;
+  const open = typed.text.startsWith("[[") ? 2 : 1;
+  if (open == 1 && !/[\p{L}]/u.test(typed.text)) return null;
+  const close = "]".repeat(open);
+  return {
+    from: typed.from + open,
+    options: context.index.notes.filter((n) => n != context.path).map((path) => {
+      const cut = path.lastIndexOf("/");
+      return {
+        label: path.slice(cut + 1), detail: cut < 0 ? "" : path.slice(0, cut), type: "note",
+        apply(v, _c, from, to) {
+          const has = v.state.sliceDoc(to, to + open) == close;
+          v.dispatch({ changes: { from, to, insert: path + (has ? "" : close) }, selection: { anchor: from + path.length + open } });
+        },
+      };
+    }),
+    validFor: /^[^[\]\n]*$/,
+  };
+}
+
+/** Down at the end of a note that finishes with a table, code or math adds a line to write on. */
+function downPastEnd(v) {
+  const { state } = v, { main } = state.selection;
+  if (!main.empty || state.doc.lineAt(main.head).number != state.doc.lines || !endsInBlock(state)) return false;
+  v.dispatch({ changes: { from: state.doc.length, insert: "\n" }, selection: { anchor: state.doc.length + 1 }, scrollIntoView: true, userEvent: "input" });
+  return true;
+}
+const endsInBlock = (state) => state.doc.length > 0 && blocksIn(state, Math.max(0, state.doc.length - 1)).some((n) => n.to >= state.doc.length);
+
+// MARK: running code
+
+const slice = (a, b) => view.state.sliceDoc(a, b);
+const USES_INPUT = /\bcin\b|\bscanf\s*\(|\bgetline\s*\(|\bgetchar\s*\(|\bfgets\s*\(|System\.in\b|IO\.readln|\breadline\s*\(|\breadLines\s*\(|\bscan\s*\(|process\.stdin/;
+
+function run(node) {
+  const fence = readFence(node, slice), language = runnable(fence.info);
+  if (!language) return false;
+  const code = dedent(fence.code, node.from - view.state.doc.lineAt(node.from).from);
+  const place = view.state.field(cellPlaces).find((p) => p.pos == node.from);
+  const before = place && cells.get(place.id);
+  if (before && (before.status == "queued" || before.status == "running")) return false;
+  const id = place?.id || newCellId();
+  const cell = resetCell(id, language.id, USES_INPUT.test(code));
+  if (language.id == "html") {
+    cell.items = [{ type: "html", html: code, rev: 0, live: true }];
+    cell.status = "done";
+    send("activity");
+  } else if (language.id == "css") {
+    sessionCSS.set(id, code);
+    let pages = 0;
+    for (const other of cells.values()) for (const item of other.items) if (item.live) { item.rev++; other.version++; pages++; }
+    cell.items = [{ type: "text", stream: "result", rev: 0, text: pages ? "Styles added to this note's HTML blocks." : "Styles saved. HTML blocks you run in this note will use them." }];
+    cell.status = "done";
+    send("activity");
+  } else send("run", { cell: id, lang: language.id, code });
+  view.dispatch({ effects: [placeCell.of({ id, pos: node.from }), redraw.of(null)] });
+  return true;
+}
+
+const runnableBlocks = () => blocksIn(view.state).filter((n) => n.name == "FencedCode" && runnable(readFence(n, slice).info));
+
+function runHere(advance) {
+  const pos = view.state.selection.main.head, node = command.fenceAt(view.state, pos);
+  if (!node || !runnable(readFence(node, slice).info)) return false;
+  run(node);
+  if (advance) {
+    const next = runnableBlocks().find((n) => n.from > node.from);
+    const doc = view.state.doc, last = doc.lineAt(node.to);
+    if (next) view.dispatch({ selection: { anchor: doc.lineAt(next.from).to + 1 }, scrollIntoView: true });
+    else if (last.number < doc.lines) view.dispatch({ selection: { anchor: last.to + 1 }, scrollIntoView: true });
+    else view.dispatch({ changes: { from: doc.length, insert: "\n" }, selection: { anchor: doc.length + 1 }, scrollIntoView: true });
+  }
+  return true;
+}
+
+function runAll() {
+  for (const node of runnableBlocks()) run(node);
+  return true;
+}
+
+// MARK: note ↔ app
+
+let changeTimer = 0, statTimer = 0, dirty = false, lastActivity = 0;
+function activity() {
+  if (Date.now() - lastActivity < 10_000) return;
+  lastActivity = Date.now();
+  send("activity");
+}
+function sendText() {
+  clearTimeout(changeTimer);
+  if (!dirty) return;
+  dirty = false;
+  send("change", { text: view.state.doc.toString() });
+}
+function sendStats() {
+  clearTimeout(statTimer);
+  const { state } = view;
+  const selected = state.selection.ranges.map((r) => state.sliceDoc(r.from, r.to)).join("\n");
+  send("stats", { ...counts(state.doc.toString()), selected: selected.trim() ? counts(selected) : null });
+}
+
+const watch = EditorView.updateListener.of((update) => {
+  if (update.docChanged && !update.transactions.every((tr) => tr.annotation(external))) {
+    if (!dirty) { dirty = true; send("dirty"); }
+    clearTimeout(changeTimer);
+    changeTimer = setTimeout(sendText, 300);
+    activity();
+  }
+  if (update.docChanged || update.selectionSet) {
+    clearTimeout(statTimer);
+    statTimer = setTimeout(sendStats, 120);
+  }
+});
+
+const keys = [
+  { key: "Enter", run: command.smartEnter(() => tab) },
+  { key: "Shift-Enter", run: () => runHere(true) },
+  { key: "Mod-Enter", run: () => runHere(false) },
+  { key: "Tab", run: command.smartTab(() => tab, false), shift: command.smartTab(() => tab, true) },
+  { key: "Backspace", run: command.smartBackspace(() => tab) },
+  { key: "ArrowDown", run: downPastEnd },
+];
+// Combinations Memo's own menu uses (or may be given) must not also do something in the editor.
+const standard = defaultKeymap.filter((k) => !["Mod-i", "Mod-Enter", "Mod-[", "Mod-]", "Mod-Alt-\\", "Ctrl-m", "Shift-Alt-m"].includes(k.key));
+
+function makeState(text) {
+  return EditorState.create({
+    doc: text,
+    extensions: [
+      tabSize.of([indentUnit.of(" ".repeat(tab)), EditorState.tabSize.of(tab)]),
+      history(),
+      textInput,
+      closeBrackets(),
+      autocompletion({ override: [noteLinks], icons: false }),
+      keymap.of([...completionKeymap, ...keys, ...closeBracketsKeymap, ...searchKeymap, ...historyKeymap, ...standard]),
+      memoMarkdown,
+      syntaxHighlighting(classHighlighter),
+      bracketMatching({ brackets: "()[]{}", renderMatch: (m, s) => (inCode(s, m.start.from) ? [matchMark.range(m.start.from, m.start.to), ...(m.end ? [matchMark.range(m.end.from, m.end.to)] : [])] : []) }),
+      preview,
+      search({ top: true }),
+      dropCursor(),
+      placeholder("Start writing…"),
+      EditorView.lineWrapping,
+      EditorView.contentAttributes.of({ spellcheck: "true", autocorrect: "off", autocapitalize: "off" }),
+      EditorView.domEventHandlers({ paste: onPaste, keydown: () => { activity(); } }),
+      watch,
+    ],
+  });
+}
+const matchMark = Decoration.mark({ class: "cm-matchingBracket" });
+
+function onPaste(event) {
+  const types = [...(event.clipboardData?.types || [])];
+  const text = event.clipboardData?.getData("text/plain") || "";
+  // Text wins (Word and Excel also put a picture on the clipboard); a lone web address is a copied image.
+  const picture = types.includes("Files") || types.some((t) => t.startsWith("image/"));
+  if (picture && (!text.trim() || /^\S+$/.test(text.trim()) || types.includes("Files") && !types.includes("text/html") && !types.includes("text/rtf"))) {
+    event.preventDefault();
+    send("pasteImage", { text });
+    return true;
+  }
+  return false;
+}
+
+// The page around the editor: title, dates, and results' buttons.
+function setupPage() {
+  const title = $("title");
+  let original = "";
+  title.addEventListener("focus", () => { original = title.textContent; });
+  title.addEventListener("keydown", (e) => {
+    if (e.key == "Enter" || e.key == "Tab" || e.key == "ArrowDown") { e.preventDefault(); title.blur(); view.focus(); view.dispatch({ selection: { anchor: 0 } }); }
+    if (e.key == "Escape") { title.textContent = original; title.blur(); }
+  });
+  title.addEventListener("blur", () => {
+    const name = title.textContent.replace(/\s+/g, " ").trim();
+    if (!name || name == original) title.textContent = original;
+    else send("rename", { title: name });
+  });
+  const editor = $("editor");
+  editor.addEventListener("memo-run", (e) => { const node = command.fenceAt(view.state, e.detail); if (node) run(node); });
+  editor.addEventListener("memo-stop", (e) => {
+    const node = command.fenceAt(view.state, e.detail), place = node && view.state.field(cellPlaces).find((p) => p.pos == node.from);
+    if (place) send("stop", { cell: place.id });
+  });
+  editor.addEventListener("memo-clear", (e) => {
+    cells.delete(e.detail);
+    if (sessionCSS.delete(e.detail)) for (const c of cells.values()) for (const i of c.items) if (i.live) { i.rev++; c.version++; }
+    view.dispatch({ effects: [dropCell.of(e.detail), redraw.of(null)] });
+  });
+  editor.addEventListener("memo-output", () => view.dispatch({ effects: redraw.of(null) }));
+  editor.addEventListener("memo-resize", () => view.requestMeasure());
+  // Copying out of a result copies what is selected there, not the note's own selection.
+  document.addEventListener("copy", (e) => {
+    const at = getSelection().anchorNode, inOutput = (at?.nodeType == 1 ? at : at?.parentElement)?.closest?.(".memo-output");
+    if (!inOutput) return;
+    e.clipboardData.setData("text/plain", getSelection().toString());
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  document.addEventListener("mousedown", (e) => {
+    activity();
+    if (e.target.id != "below" && e.target != document.documentElement && e.target != document.body) return;
+    e.preventDefault();
+    const { doc } = view.state;
+    if (endsInBlock(view.state)) view.dispatch({ changes: { from: doc.length, insert: "\n" }, selection: { anchor: doc.length + 1 }, userEvent: "input" });
+    else view.dispatch({ selection: { anchor: doc.length } });
+    view.focus();
+  });
+}
+
+const typingElsewhere = () => {
+  const el = document.activeElement;
+  return el && el != document.body && el != view.contentDOM && (el.isContentEditable || /^(INPUT|TEXTAREA)$/.test(el.tagName));
+};
+
+const COMMANDS = {
+  bold: command.wrapWith("**"), italic: command.wrapWith("*"), underline: command.wrapWith("__"),
+  highlight: command.wrapWith("=="), strike: command.wrapWith("~~"), code: command.wrapWith("`"),
+  math: command.insertMath, link: command.wrapWith("[", "]"),
+  heading1: command.heading(1), heading2: command.heading(2), heading3: command.heading(3), body: command.heading(0),
+  bullets: command.list("bullet"), numbers: command.list("number"), checkbox: command.list("check"), quote: command.quote,
+  table: command.insertTable, codeBlock: command.insertCode("python"),
+  runBlock: () => runHere(false), runAll,
+  find: (v) => { openSearchPanel(v); return true; },
+  undo, redo, selectAll,
+};
+
+/** Replaces the text with the smallest change, so the cursor and results stay where they are. */
+function replaceText(text) {
+  const now = view.state.doc.toString();
+  if (now == text) return;
+  let a = 0, b = 0;
+  const max = Math.min(now.length, text.length);
+  while (a < max && now[a] == text[a]) a++;
+  while (b < max - a && now[now.length - 1 - b] == text[text.length - 1 - b]) b++;
+  view.dispatch({ changes: { from: a, to: now.length - b, insert: text.slice(a, text.length - b) }, annotations: [external.of(true), Transaction.addToHistory.of(true)] });
+}
+
+window.memo = {
+  /** Opens a note in this page. */
+  load({ text, title, path, folder, notes, created, modified, focus }) {
+    context.path = path; context.folder = folder;
+    setNotes(notes);
+    setFrameTheme({ base: "memo://files/" + folder.split("/").filter(Boolean).map((p) => encodeURIComponent(p) + "/").join("") });
+    view.setState(makeState(text));
+    this.setInfo({ title, created, modified });
+    sendStats();
+    if (focus == "title") { const t = $("title"); t.focus(); getSelection().selectAllChildren(t); }
+    else if (focus == "text" && !text) view.focus(); // otherwise the cursor would show the first line's symbols
+  },
+  setInfo({ title, created, modified }) {
+    if (title != null && document.activeElement != $("title")) $("title").textContent = title;
+    if (created != null) $("created").textContent = created;
+    if (modified != null) $("modified").textContent = modified;
+  },
+  setPath({ path, folder }) {
+    context.path = path; context.folder = folder;
+    view.dispatch({ effects: redraw.of(null) });
+  },
+  setNotes(notes) { if (setNotes(notes)) view.dispatch({ effects: redraw.of(null) }); },
+  setText(text) { replaceText(text); },
+  setSettings({ dark, accent, accentText, fontSize, guides, tabSize: size }) {
+    const root = document.documentElement;
+    root.dataset.theme = dark ? "dark" : "light";
+    root.style.setProperty("--accent", accent);
+    root.style.setProperty("--accent-text", accentText);
+    root.style.setProperty("--font-size", fontSize + "px");
+    root.classList.toggle("no-guides", !guides);
+    setFrameTheme({ dark });
+    if (size != tab) {
+      tab = size;
+      view.dispatch({ effects: tabSize.reconfigure([indentUnit.of(" ".repeat(tab)), EditorState.tabSize.of(tab)]) });
+    }
+    view.requestMeasure();
+  },
+  command(name) {
+    if (typingElsewhere()) {
+      if (name == "undo" || name == "redo") { document.execCommand(name); return true; }
+      if (name == "selectAll") { const el = document.activeElement; if (el.select) el.select(); else getSelection().selectAllChildren(el); return true; }
+      if (["bold", "italic", "underline", "highlight", "strike", "code"].includes(name)) return false;
+    }
+    commitCell();
+    return COMMANDS[name]?.(view) ?? false;
+  },
+  kernel(events) {
+    for (const event of events) { const cell = cells.get(event.cell); if (cell) applyEvent(cell, event); }
+    view.dispatch({ effects: redraw.of(null) });
+  },
+  /** Inserts an image (or link) the app just filed; x and y are where it was dropped. */
+  insert(text, x, y) {
+    if (x != null) {
+      const pos = view.posAtCoords({ x, y }, false);
+      command.insertBlock(view, text, text.length, pos);
+    } else {
+      view.dispatch(view.state.replaceSelection(text), { scrollIntoView: true, userEvent: "input.paste" });
+      view.focus();
+    }
+  },
+  /** Returns the note's text for saving. `finish` also ends the editing of a table cell, as when quitting. */
+  flush(finish) {
+    if (finish) commitCell();
+    clearTimeout(changeTimer);
+    dirty = false;
+    return view.state.doc.toString();
+  },
+  /** Shows the first place `query` appears (opening a search result). */
+  show(query) {
+    if (!query) return;
+    const at = view.state.doc.toString().toLowerCase().indexOf(query.toLowerCase());
+    if (at < 0) return;
+    view.dispatch({ selection: EditorSelection.single(at, at + query.length), effects: EditorView.scrollIntoView(at, { y: "center" }) });
+    view.focus();
+  },
+  focus() { view.focus(); },
+  /** The note as static HTML, with its results, for the PDF. */
+  exportHTML() {
+    commitCell();
+    ensureSyntaxTree(view.state, view.state.doc.length, 5000);
+    const outputs = new Map();
+    for (const place of view.state.field(cellPlaces)) { const cell = cells.get(place.id); if (cell) outputs.set(place.pos, outputHTML(cell)); }
+    return renderNote(view.state.doc.toString(), context, outputs);
+  },
+  // For the app's self-test.
+  test: { get view() { return view; }, cells, run, runAll, blocksIn, syntaxTree, reveal, syncReveal, cellPlaces, command },
+};
+
+setupPage();
+view = new EditorView({ state: makeState(""), parent: $("editor") });
+window.addEventListener("error", (e) => send("problem", { text: `${e.message} (${e.filename}:${e.lineno})` }));
+send("ready");

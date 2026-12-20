@@ -1,0 +1,200 @@
+import SwiftUI
+
+struct SettingsView: View {
+    enum Page: String, CaseIterable {
+        case appearance = "Appearance", editor = "Editor", code = "Code", time = "Date & Time", shortcuts = "Shortcuts", storage = "Storage"
+        var symbol: String {
+            switch self {
+            case .appearance: "paintpalette"
+            case .editor: "text.cursor"
+            case .code: "curlybraces"
+            case .time: "clock"
+            case .shortcuts: "keyboard"
+            case .storage: "internaldrive"
+            }
+        }
+    }
+    @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var settings: SettingsStore
+    @State var page = Page.appearance
+
+    var body: some View {
+        let theme = settings.theme
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Settings").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 8).padding(.bottom, 8)
+                ForEach(Page.allCases, id: \.self) { item in
+                    Button { page = item } label: {
+                        Label(item.rawValue, systemImage: item.symbol).font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8).padding(.vertical, 6)
+                            .background(page == item ? theme.selected : .clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+                Spacer()
+            }.padding(12).frame(width: 170).background(theme.side)
+            Rectangle().fill(theme.line).frame(width: 1)
+            VStack(spacing: 0) {
+                ScrollView { content(theme).padding(22).frame(maxWidth: .infinity, alignment: .topLeading) }
+                HStack { Spacer(); Button("Done") { workspace.showSettings = false }.buttonStyle(AccentButton(theme: theme)).keyboardShortcut(.defaultAction) }.padding(14)
+            }
+        }
+        .frame(width: 660, height: 480).background(theme.page).foregroundStyle(theme.text).tint(theme.accent)
+        .onExitCommand { workspace.showSettings = false }
+    }
+
+    @ViewBuilder private func content(_ theme: Theme) -> some View {
+        switch page {
+        case .appearance:
+            form {
+                row("Mode") { picker(\.appearance, [(.system, "Match this Mac"), (.light, "Light"), (.dark, "Dark")]) }
+                row("Accent color") {
+                    HStack(spacing: 9) {
+                        ForEach(Settings.accents, id: \.hex) { choice in
+                            Button { settings.value.accent = choice.hex } label: {
+                                Circle().fill(Color(hex: choice.hex)).frame(width: 21, height: 21)
+                                    .overlay(Circle().strokeBorder(theme.text.opacity(settings.value.accent == choice.hex ? 0.85 : 0), lineWidth: 2))
+                            }.buttonStyle(.plain).help(choice.name).accessibilityLabel(choice.name)
+                        }
+                        ColorPicker("", selection: Binding(get: { Color(hex: settings.value.accent) }, set: { settings.value.accent = NSColor($0).hex }), supportsOpacity: false).labelsHidden().help("Another color")
+                    }
+                }
+            }
+        case .editor:
+            form {
+                row("Text size") {
+                    HStack { Slider(value: $settings.value.fontSize, in: 11...32, step: 1).frame(width: 190); Text("\(Int(settings.value.fontSize))").monospacedDigit().frame(width: 24, alignment: .trailing) }
+                }
+                toggle("Word count", \.showWords)
+                toggle("Character count", \.showCharacters)
+                toggle("Indentation guides", \.indentGuides, "Faint vertical lines that show how far text is indented, outside code blocks.")
+            }
+        case .code:
+            form {
+                row("Tab size") { Stepper("\(settings.value.codeTabSize) space\(settings.value.codeTabSize == 1 ? "" : "s")", value: $settings.value.codeTabSize, in: 1...8) }
+                Divider()
+                Text("Programs that run code blocks").font(.system(size: 13, weight: .semibold))
+                Text("Memo finds these by itself. Type a location only to use a different one. Changes apply the next time a note's code session starts.").font(.system(size: 12)).foregroundStyle(theme.muted)
+                ForEach(Toolchain.languages, id: \.id) { ProgramRow(language: $0, theme: theme) }
+            }
+        case .time:
+            form {
+                row("Clock") { picker(\.clock, [(.system, "Match this Mac"), (.twelve, "12-hour"), (.twentyFour, "24-hour")]) }
+                Text("Example: \(settings.value.dayAndTime(Date()))").font(.system(size: 12)).foregroundStyle(theme.muted)
+            }
+        case .shortcuts:
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("Click a shortcut, then press the new keys. Press Delete to remove it.").font(.system(size: 12)).foregroundStyle(theme.muted)
+                    Spacer()
+                    Button("Restore All") { settings.value.hotkeys = [:] }.disabled(settings.value.hotkeys.isEmpty)
+                }
+                ForEach(Command.Group.allCases, id: \.self) { group in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(group.rawValue).font(.system(size: 13, weight: .semibold))
+                        ForEach(Command.allCases.filter { $0.group == group }, id: \.self) { HotkeyRow(command: $0, theme: theme) }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("While typing").font(.system(size: 13, weight: .semibold))
+                    ForEach([("Run block and go to the next", "⇧↩"), ("Indent, or move to the next table cell", "⇥"), ("Outdent", "⇧⇥"), ("Go to tab 1–9", "⌘1 – ⌘9")], id: \.0) { name, keys in
+                        HStack { Text(name); Spacer(); Text(keys).foregroundStyle(theme.muted).padding(.trailing, 10) }.font(.system(size: 13))
+                    }
+                }
+            }
+        case .storage:
+            form {
+                Text("Everything Memo saves is in one folder on this Mac:").font(.system(size: 13))
+                Text(workspace.library.root.path(percentEncoded: false)).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                Button("Show in Finder") { workspace.showInFinder(.folder("")) }
+                Text("Notes are ordinary .md files. Images are in imgs, and settings are in a hidden folder called .memo.").font(.system(size: 12)).foregroundStyle(theme.muted)
+            }
+        }
+    }
+
+    private func form(@ViewBuilder _ content: () -> some View) -> some View { VStack(alignment: .leading, spacing: 16, content: content) }
+    private func row(_ label: String, @ViewBuilder _ content: () -> some View) -> some View {
+        HStack { Text(label).font(.system(size: 13)).frame(width: 130, alignment: .leading); content(); Spacer(minLength: 0) }
+    }
+    private func picker<T: Hashable>(_ path: WritableKeyPath<Settings, T>, _ choices: [(T, String)]) -> some View {
+        Picker("", selection: Binding(get: { settings.value[keyPath: path] }, set: { settings.value[keyPath: path] = $0 })) {
+            ForEach(choices, id: \.0) { Text($0.1).tag($0.0) }
+        }.pickerStyle(.segmented).labelsHidden().fixedSize()
+    }
+    private func toggle(_ label: String, _ path: WritableKeyPath<Settings, Bool>, _ note: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            row(label) { Toggle("", isOn: Binding(get: { settings.value[keyPath: path] }, set: { settings.value[keyPath: path] = $0 })).toggleStyle(.switch).controlSize(.small).labelsHidden() }
+            if let note { Text(note).font(.system(size: 12)).foregroundStyle(settings.theme.muted) }
+        }
+    }
+}
+
+private struct ProgramRow: View {
+    @EnvironmentObject var settings: SettingsStore
+    var language: Toolchain.Language
+    var theme: Theme
+    @State private var found: String?
+    @State private var looked = false
+
+    var body: some View {
+        let chosen = settings.value.programs[language.id] ?? ""
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(language.label).font(.system(size: 13)).frame(width: 130, alignment: .leading)
+                TextField(found ?? "", text: Binding(get: { chosen }, set: { settings.value.programs[language.id] = $0.isEmpty ? nil : $0 }), prompt: Text(found ?? (looked ? "Not installed" : "Looking…")))
+                    .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
+            }
+            if looked, found == nil { Text(chosen.isEmpty ? language.help : "There is no program at this location.").font(.system(size: 11.5)).foregroundStyle(theme.muted).padding(.leading, 138) }
+        }
+        .task(id: chosen) {
+            let id = language.id
+            found = await Task.detached { Toolchain.shared.find(id, chosen: chosen) }.value
+            looked = true
+        }
+    }
+}
+
+private struct HotkeyRow: View {
+    @EnvironmentObject var settings: SettingsStore
+    var command: Command
+    var theme: Theme
+    @State private var recording = false
+    @State private var monitor: Any?
+    @State private var clash: String?
+
+    var body: some View {
+        let key = settings.hotkey(command)
+        HStack {
+            Text(command.title.replacingOccurrences(of: "…", with: "")).font(.system(size: 13))
+            Spacer()
+            if let clash { Text(clash).font(.system(size: 11.5)).foregroundStyle(theme.muted) }
+            if settings.value.hotkeys[command.rawValue] != nil, !recording {
+                Button { settings.setHotkey(nil, for: command); clash = nil } label: { Image(systemName: "arrow.uturn.backward").font(.system(size: 10)) }.buttonStyle(.plain).help("Back to \(command.standard.label)")
+            }
+            Button { recording ? stop() : start() } label: {
+                Text(recording ? "Press keys…" : key.label).font(.system(size: 12.5)).foregroundStyle(recording ? theme.accent : theme.text)
+                    .frame(minWidth: 74).padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(theme.hover, in: RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(recording ? theme.accent : theme.line))
+            }.buttonStyle(.plain)
+        }.onDisappear(perform: stop)
+    }
+
+    private func start() {
+        recording = true
+        clash = nil
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53 { stop(); return nil }                                   // Escape
+            if event.keyCode == 51, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) { settings.setHotkey(Hotkey.none, for: command); stop(); return nil } // Delete
+            guard let key = Hotkey(event: event) else { NSSound.beep(); return nil }
+            if let other = Command.allCases.first(where: { $0 != command && settings.hotkey($0) == key }) { clash = "\(key.label) is used by \(other.title)" }
+            else if MainMenu.reserved.contains(key) { clash = "\(key.label) is used by macOS" }
+            else { settings.setHotkey(key, for: command) }
+            stop()
+            return nil
+        }
+    }
+    private func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        recording = false
+    }
+}

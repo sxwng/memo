@@ -1,0 +1,8 @@
+.build/
+build/
+node_modules/
+.DS_Store
+__pycache__/
+
+# The name of your own signing certificate, if you have one (see build.sh).
+.signing-identity

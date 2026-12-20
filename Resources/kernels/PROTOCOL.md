@@ -1,0 +1,15 @@
+# How Memo talks to a language session
+
+Each session is one long-running process per language per open note. Memo writes lines to its standard input:
+
+    \x1e<token>\trun\t<path of a file holding the block's code>\n
+
+While a block runs, any other line on standard input is text the person typed for the program.
+
+The session prints normally; those bytes are shown as they are. Anything richer is a frame on standard output:
+
+    \x1e<token>\t<type>\t<argument>\x1e
+
+`image`, `html`, `result`, `error` and `input` carry the path of a file with the content (a PNG, or UTF-8 text) in
+MEMO_DIR. `done` carries `ok` or `error` and ends the block; it is also written to standard error so Memo knows both
+streams are finished. The token is in MEMO_TOKEN, and differs per session, so a program's output can't imitate a frame.

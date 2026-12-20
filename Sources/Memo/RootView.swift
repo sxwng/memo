@@ -1,0 +1,231 @@
+import SwiftUI
+import WebKit
+
+struct RootView: View {
+    @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var settings: SettingsStore
+    @ObservedObject var library: Library
+    @State private var startWidth: Double?
+
+    var body: some View {
+        let theme = settings.theme
+        Group {
+            if let problem = library.problem { trouble(problem, theme) } else {
+                HStack(spacing: 0) {
+                    if workspace.sidebarVisible {
+                        Sidebar(library: library, search: workspace.search).frame(width: workspace.sidebarWidth)
+                        Rectangle().fill(theme.line).frame(width: 1).overlay(grip)
+                            .zIndex(1)
+                    }
+                    VStack(spacing: 0) {
+                        TabBar(theme: theme)
+                        if let editor = workspace.active { FormatBar(editor: editor, theme: theme) }
+                        ZStack {
+                            EditorStack(workspace: workspace, active: workspace.activeID, count: workspace.tabs.count, paths: workspace.tabs.map(\.path))
+                            if workspace.active == nil { welcome(theme) }
+                        }
+                        if let editor = workspace.active { StatusBar(editor: editor, theme: theme) }
+                    }.background(theme.page)
+                }
+            }
+        }
+        .foregroundStyle(theme.text).tint(theme.accent)
+        .background(theme.page)
+        .overlay(alignment: .bottom) { if let notice = workspace.notice { NoticeView(notice: notice, theme: theme).padding(.bottom, 38).transition(.opacity) } }
+        .animation(.easeOut(duration: 0.15), value: workspace.notice?.id)
+        .ignoresSafeArea()
+        .sheet(isPresented: $workspace.showSettings) { SettingsView().environmentObject(workspace).environmentObject(settings) }
+    }
+
+    private var grip: some View {
+        Color.clear.frame(width: 9).contentShape(Rectangle())
+            .onHover { if $0 { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { drag in
+                    let start = startWidth ?? workspace.sidebarWidth
+                    startWidth = start
+                    workspace.sidebarWidth = min(480, max(190, start + drag.translation.width))
+                }
+                .onEnded { _ in startWidth = nil; workspace.remember() })
+    }
+    private func welcome(_ theme: Theme) -> some View {
+        VStack(spacing: 12) {
+            Text("No note is open").font(.system(size: 15, weight: .medium))
+            Button("New Note") { workspace.perform(.newNote) }.buttonStyle(AccentButton(theme: theme))
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(theme.page)
+    }
+    private func trouble(_ text: String, _ theme: Theme) -> some View {
+        VStack(spacing: 14) {
+            Text(text).multilineTextAlignment(.center).frame(maxWidth: 460)
+            Button("Try Again") { library.open() }.buttonStyle(AccentButton(theme: theme))
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct AccentButton: ButtonStyle {
+    var theme: Theme
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.system(size: 13, weight: .medium)).foregroundStyle(theme.accentText).padding(.horizontal, 14).padding(.vertical, 6)
+            .background(theme.accent.opacity(configuration.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: 7))
+    }
+}
+
+struct TabBar: View {
+    @EnvironmentObject var workspace: Workspace
+    var theme: Theme
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if !workspace.sidebarVisible { IconButton(symbol: "sidebar.left", help: "Show sidebar", theme: theme) { workspace.perform(.toggleSidebar) } }
+            ScrollViewReader { scroll in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 3) {
+                        ForEach(workspace.tabs) { TabButton(tab: $0, theme: theme).id($0.id) }
+                        IconButton(symbol: "plus", help: "New note", theme: theme, size: 12) { workspace.perform(.newNote) }
+                    }
+                }
+                .onChange(of: workspace.activeID) { if let id = workspace.activeID { scroll.scrollTo(id) } }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.leading, workspace.sidebarVisible ? 8 : 82).padding(.trailing, 8).frame(height: 38)
+        .background(theme.side)
+        .overlay(alignment: .bottom) { Rectangle().fill(theme.line).frame(height: 1) }
+    }
+}
+
+struct TabButton: View {
+    @EnvironmentObject var workspace: Workspace
+    var tab: Workspace.Tab
+    var theme: Theme
+    @State private var hovering = false
+
+    var body: some View {
+        let on = workspace.activeID == tab.id
+        HStack(spacing: 5) {
+            Text(Ref.note(tab.path).name).font(.system(size: 12.5, weight: on ? .medium : .regular)).lineLimit(1).foregroundStyle(on ? theme.text : theme.muted)
+            Button { workspace.close(tab.id) } label: {
+                Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(theme.muted).frame(width: 16, height: 16).contentShape(Rectangle())
+            }.buttonStyle(.plain).opacity(on || hovering ? 1 : 0).help("Close tab").accessibilityLabel("Close \(Ref.note(tab.path).name)")
+        }
+        .padding(.leading, 11).padding(.trailing, 5).frame(height: 27).frame(maxWidth: 200)
+        .background(on ? theme.page : hovering ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(theme.line, lineWidth: on ? 1 : 0))
+        .contentShape(Rectangle()).onTapGesture { workspace.activate(tab.id) }.onHover { hovering = $0 }
+        .help(tab.path.replacingOccurrences(of: "/", with: " › "))
+        .contextMenu {
+            Button("Close Tab") { workspace.close(tab.id) }
+            Button("Close Other Tabs") { workspace.tabs.filter { $0.id != tab.id }.forEach { workspace.close($0.id) } }
+            Divider()
+            Button("Show in Finder") { workspace.showInFinder(.note(tab.path)) }
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// Buttons for the formatting most notes need, so the symbols don't have to be remembered.
+struct FormatBar: View {
+    @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var settings: SettingsStore
+    @ObservedObject var editor: EditorController
+    var theme: Theme
+
+    private static let groups: [[(Command, String)]] = [
+        [(.bold, "bold"), (.italic, "italic"), (.underline, "underline"), (.highlight, "highlighter"), (.strike, "strikethrough")],
+        [(.bullets, "list.bullet"), (.numbers, "list.number"), (.checkbox, "checkmark.square"), (.quote, "text.quote")],
+        [(.link, "link"), (.table, "tablecells"), (.math, "function"), (.codeBlock, "curlybraces")],
+    ]
+
+    var body: some View {
+        HStack(spacing: 1) {
+            Menu {
+                ForEach([Command.body, .heading1, .heading2, .heading3], id: \.self) { command in Button(command.title) { workspace.perform(command) } }
+            } label: { Image(systemName: "textformat.size").font(.system(size: 13)) }
+                .menuStyle(.borderlessButton).fixedSize().help("Headings").padding(.horizontal, 4)
+            ForEach(Self.groups.indices, id: \.self) { i in
+                Rectangle().fill(theme.line).frame(width: 1, height: 16).padding(.horizontal, 5)
+                ForEach(Self.groups[i], id: \.0) { command, symbol in
+                    IconButton(symbol: symbol, help: help(command), theme: theme, size: 12.5) { workspace.perform(command) }
+                }
+            }
+            Spacer(minLength: 8)
+            if editor.isRunning { IconButton(symbol: "stop.fill", help: help(.stop), theme: theme, size: 12, on: true) { workspace.perform(.stop) } }
+            IconButton(symbol: "play", help: help(.runAll), theme: theme, size: 12.5) { workspace.perform(.runAll) }
+            IconButton(symbol: "arrow.down.doc", help: help(.exportPDF), theme: theme, size: 12.5) { workspace.perform(.exportPDF) }
+        }
+        .padding(.horizontal, 10).frame(height: 34)
+        .overlay(alignment: .bottom) { Rectangle().fill(theme.line).frame(height: 1) }
+    }
+    private func help(_ command: Command) -> String {
+        let key = settings.hotkey(command)
+        return key.key.isEmpty ? command.title : "\(command.title) (\(key.label))"
+    }
+}
+
+struct StatusBar: View {
+    @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var settings: SettingsStore
+    @ObservedObject var editor: EditorController
+    var theme: Theme
+
+    var body: some View {
+        let stats = editor.stats, s = settings.value
+        HStack(spacing: 12) {
+            if !editor.languages.isEmpty {
+                Menu {
+                    Button("Restart Code Session") { workspace.perform(.restart) }
+                } label: {
+                    Text("\(editor.languages.joined(separator: ", ")) \(editor.isRunning ? "running" : "ready")").font(.system(size: 11))
+                }.menuStyle(.borderlessButton).fixedSize().help("Imports and variables are kept until this note is closed or left alone for 30 minutes")
+            }
+            Spacer()
+            if s.showWords { Text(count(stats.words, stats.selectedWords, "word")) }
+            if s.showCharacters { Text(count(stats.characters, stats.selectedCharacters, "character")) }
+        }
+        .font(.system(size: 11)).monospacedDigit().foregroundStyle(theme.muted).padding(.horizontal, 14).frame(height: 26)
+        .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
+    }
+    private func count(_ all: Int, _ selected: Int?, _ noun: String) -> String {
+        let total = "\(all.formatted()) \(noun)\(all == 1 ? "" : "s")"
+        return selected.map { "\($0.formatted()) of \(total)" } ?? total
+    }
+}
+
+struct NoticeView: View {
+    @EnvironmentObject var workspace: Workspace
+    var notice: Notice
+    var theme: Theme
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(notice.text).font(.system(size: 12.5)).lineLimit(3)
+            if let action = notice.action { Button(action.label) { action.run(); workspace.notice = nil }.buttonStyle(.plain).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.accent) }
+            Button { workspace.notice = nil } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(theme.muted) }.buttonStyle(.plain).accessibilityLabel("Dismiss")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 9).frame(maxWidth: 560)
+        .background(theme.side, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.line)).shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Keeps every open note's page alive and shows the active one.
+struct EditorStack: NSViewRepresentable {
+    var workspace: Workspace
+    var active: UUID?
+    var count: Int
+    var paths: [String]
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ view: NSView, context: Context) {
+        let pages = workspace.editors
+        for old in view.subviews where !pages.values.contains(where: { $0.web === old }) { old.removeFromSuperview() }
+        for (id, editor) in pages {
+            if editor.web.superview !== view {
+                editor.web.frame = view.bounds
+                editor.web.autoresizingMask = [.width, .height]
+                view.addSubview(editor.web)
+            }
+            editor.web.isHidden = id != active
+        }
+    }
+}
