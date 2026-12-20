@@ -22,7 +22,9 @@ export class EmbedWidget extends WidgetType {
   eq(o) { return o.kind == this.kind && o.source == this.source && o.after == this.after; }
   get estimatedHeight() { return 360; }
   toDOM(view) {
-    const dom = document.createElement("div");
+    // The space around it is the slot's padding, not a margin, so the editor counts it when it measures the block.
+    const slot = document.createElement("div"), dom = slot.appendChild(document.createElement("div"));
+    slot.className = "memo-embed-slot";
     dom.className = "memo-embed memo-" + this.kind;
     dom.contentEditable = "false";
     dom.memoKind = this.kind;
@@ -51,21 +53,23 @@ export class EmbedWidget extends WidgetType {
       resized() { view.requestMeasure(); },
     });
     dom.memoBlock = block;
+    slot.memoEmbed = dom;
     queueMicrotask(() => {
       if (!dom.isConnected) return;
       block.shown();
       const at = node();
       if (at && focusNext == at.from) { focusNext = null; block.focus(); }
     });
-    return dom;
+    return slot;
   }
-  updateDOM(dom) {
-    if (dom.memoKind != this.kind) return false;
+  updateDOM(slot) {
+    const dom = slot.memoEmbed;
+    if (!dom || dom.memoKind != this.kind) return false;
     dom.memoAfter = this.after;
     dom.memoBlock.update(this.source);
     return true;
   }
-  destroy(dom) { dom.memoBlock?.destroy(); }
+  destroy(slot) { slot.memoEmbed?.memoBlock?.destroy(); }
   ignoreEvent() { return true; }
 }
 

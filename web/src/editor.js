@@ -480,5 +480,7 @@ window.memo = {
 setupPage();
 setDrawers({ graph: graphPicture, diagram: diagramPicture });
 view = new EditorView({ state: makeState(""), parent: $("editor") });
+// Equations change size once their fonts arrive: measure again, so clicks keep landing on the line under the pointer.
+document.fonts?.addEventListener?.("loadingdone", () => view.requestMeasure());
 window.addEventListener("error", (e) => send("problem", { text: `${e.message} (${e.filename}:${e.lineno})` }));
 send("ready");

@@ -238,18 +238,21 @@ class OutputWidget extends WidgetType {
   eq(o) { return o.cell == this.cell && o.version == this.version; }
   get estimatedHeight() { return this.cell.height || 60; }
   toDOM(view) {
-    const dom = document.createElement("div");
-    this.draw(dom, view);
-    return dom;
+    // Padded, not given a margin, so the editor counts the space when it measures the block.
+    const slot = document.createElement("div");
+    slot.className = "memo-output-slot";
+    this.draw(slot, view);
+    return slot;
   }
-  updateDOM(dom, view, from) {
+  updateDOM(slot, view, from) {
     if (from && from.cell.id != this.cell.id) return false;
-    this.draw(dom, view);
+    this.draw(slot, view);
     return true;
   }
-  draw(dom, view) {
+  draw(slot, view) {
+    const dom = slot.firstChild || slot.appendChild(document.createElement("div"));
     drawOutput(dom, this.cell);
-    view.requestMeasure({ read: () => { if (dom.isConnected) this.cell.height = dom.offsetHeight; } });
+    view.requestMeasure({ read: () => { if (slot.isConnected) this.cell.height = slot.offsetHeight; } });
   }
   ignoreEvent() { return true; }
 }
@@ -450,7 +453,7 @@ export function blocksIn(state, from = 0, to = state.doc.length) {
   return found;
 }
 
-const hidden = Decoration.replace({ block: true }), atom = Decoration.mark({});
+const atom = Decoration.mark({});
 
 /** The block decorations, and the picture lines under graphs and diagrams, which are hidden and skipped over. */
 function buildBlocks(state) {
@@ -472,12 +475,13 @@ function buildBlocks(state) {
         // Shown in place of its text, unless the cursor is in the text; then below it, following along.
         const open = !embed.closed || node.from != first.from || touches(shown, first.from, last.to);
         const widget = new EmbedWidget(embed.kind, embed.source, open);
-        decorations.push(open ? Decoration.widget({ widget, block: true, side: 1 }).range(last.to) : Decoration.replace({ widget, block: true }).range(first.from, last.to));
+        // The line under it with its picture for other apps is covered by the block too: a line of no height of its
+        // own would catch clicks meant for the line below it.
         const picture = embed.closed && pictureAfter(doc, node, embed.kind);
         if (picture) {
-          decorations.push(hidden.range(picture.from, picture.to));
+          decorations.push(Decoration.replace({ widget, block: true }).range(open ? picture.from : first.from, picture.to));
           atoms.push(atom.range(last.to, Math.min(doc.length, picture.to + 1)));
-        }
+        } else decorations.push(open ? Decoration.widget({ widget, block: true, side: 1 }).range(last.to) : Decoration.replace({ widget, block: true }).range(first.from, last.to));
         continue;
       }
       const place = places.find((p) => p.pos == node.from);

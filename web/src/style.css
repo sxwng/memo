@@ -157,6 +157,10 @@ body { font: var(--font-size)/1.6 -apple-system, BlinkMacSystemFont, "Helvetica 
 [data-theme="dark"] :is(.cm-code, .md-fence) .tok-meta { color: #d3c37d; }
 
 /* Graphs and diagrams */
+/* In the editor, blocks get their space from a padded slot: the editor doesn't count margins when it measures, and a
+   click below a block would then land on the wrong line. */
+.memo-embed-slot { padding: 6px 0; } .memo-embed-slot > .memo-embed { margin: 0; }
+.memo-output-slot { padding: 6px 0 4px; } .memo-output-slot > .memo-output { margin: 0; }
 .memo-embed { margin: 6px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); overflow: hidden; font: 13px/1.4 -apple-system, sans-serif; cursor: default; user-select: none; -webkit-user-select: none; position: relative; }
 .embed-bar { display: flex; align-items: center; gap: 5px; padding: 4px 6px 4px 14px; background: var(--code-head); border-bottom: 1px solid var(--line); min-height: 33px; flex-wrap: wrap; }
 .embed-name { font-weight: 500; font-size: 12px; color: var(--muted); margin-right: 6px; }

@@ -98,6 +98,31 @@ import AppKit
             if let page = await t.pagePicture(editor) { t.save(page, "math-typing-\(n)") }
         }
     },
+    test("Writing", "a click on any line puts the cursor on that line") { t in
+        // Graphs, a diagram, equations and lists in a row: each block above a line must be measured right, or clicks
+        // land on the wrong line, more so the further down they are.
+        let graph = "```graph\ny=x^2\n```\n"
+        let diagram = "```diagram\na: One {blue}\nb: Two\na -> b\n```\n"
+        let part = "## Part\n\ndefined by\n$$\\sigma(z)=\\frac{1}{2}$$\n" + graph + "- first item\n- second item with $x$\n    - deeper\n\n"
+        let text = "Intro\n\n" + diagram + "after the diagram\n\n" + part + part + part + "end"
+        let editor = try await t.open("N", text)
+        try await t.wait("the picture's line") { await t.text(editor).contains("![Graph]") }
+        await t.pause(1500)
+        let lines = (await t.text(editor)).components(separatedBy: "\n")
+        // Lines shown as themselves: not those in blocks shown as something else.
+        let plain = await t.js(editor, "const out = []; for (let n = 1; n <= v.state.doc.lines; n++) { const l = v.state.doc.line(n); if (memo.test.blocksIn(v.state, l.from, l.to).length == 0) out.push(n); } return out") as? [Int] ?? []
+        for (number, line) in lines.enumerated() where plain.contains(number + 1) && !line.hasPrefix("![") {
+          for across in [30, 250] {
+            // The middle of the line as drawn, at two places along it.
+            let find = "({ getBoundingClientRect() { const c = v.coordsAtPos(v.state.doc.line(\(number + 1)).from, 1); const r = v.contentDOM.getBoundingClientRect(); return { left: r.left + \(across), width: 0, top: (c.top + c.bottom) / 2, height: 0 }; } })"
+            await t.js(editor, "const b = v.lineBlockAt(v.state.doc.line(\(number + 1)).from); v.dispatch({ effects: v.constructor.scrollIntoView(b.from, { y: 'center' }) }); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            await t.click(editor, find)
+            let at = await t.js(editor, "return v.state.doc.lineAt(v.state.selection.main.head).number") as? Int ?? -1
+            t.equal(at, number + 1, "a click on line \(number + 1), “\(line)”, \(across) in")
+            await t.pause(60)
+          }
+        }
+    },
     test("Writing", "deleting numbered items moves the later ones up, and one undo puts it all back") { t in
         let editor = try await t.open("N", "1. a\n2. b\n3. c\n4. d")
         await t.js(editor, "v.dispatch({ selection: { anchor: 5, head: 10 } }); v.focus()") // "2. b\n"

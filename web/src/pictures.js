@@ -62,6 +62,8 @@ export function planPictures(state, memory) {
     if (picture && !used.has(picture.name)) {
       used.add(picture.name);
       kept.add(picture.from);
+      // At the very end of a note, typing would go onto the hidden line: it gets a line after it.
+      if (picture.to == doc.length) changes.push({ from: picture.to, insert: "\n" });
       if (known.get(picture.name) != hash) renders.push({ kind, source, hash, name: picture.name });
     } else {
       if (picture) kept.add(picture.from); // a copy of another block's line: it gets its own name below, or stays for now
