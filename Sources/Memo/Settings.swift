@@ -15,6 +15,7 @@ struct Settings: Codable, Equatable {
     var indentGuides = true
     var closePairs = true
     var checkSpelling = true
+    var autoMath = false
     var codeTabSize = 4
     /// Programs that run code blocks, by language id; missing means "find it automatically".
     var programs: [String: String] = [:]
@@ -40,6 +41,7 @@ struct Settings: Codable, Equatable {
         indentGuides = read(.indentGuides, indentGuides)
         closePairs = read(.closePairs, closePairs)
         checkSpelling = read(.checkSpelling, checkSpelling)
+        autoMath = read(.autoMath, autoMath)
         codeTabSize = min(8, max(1, read(.codeTabSize, codeTabSize)))
         programs = read(.programs, programs)
         hotkeys = read(.hotkeys, hotkeys)

@@ -69,6 +69,7 @@ struct SettingsView: View {
                 toggle("Indentation guides", \.indentGuides, "Faint vertical lines that show how far text is indented, outside code blocks.")
                 toggle("Close brackets", \.closePairs, "Typing ( [ { < or a quote adds the closing one, in text, equations and code.")
                 toggle("Check spelling", \.checkSpelling, "Underlines misspelled words as you write, except in code and equations.")
+                toggle("Turn typed math into equations", \.autoMath, "3^5 becomes $3^5$ when you type a space or Return after it. It needs a number and a sign like ^ + * or =, so I/O, 1/2 and 12/19 stay as typed. Undo brings back what you typed.")
             }
         case .code:
             form {

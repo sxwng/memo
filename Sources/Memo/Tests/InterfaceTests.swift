@@ -8,23 +8,23 @@ import SwiftUI
         let s = Settings()
         t.expect(s.appearance == .system && s.clock == .system, "follow the Mac")
         t.equal(Settings.accents[0].name, "Lavender"); t.equal(s.accent, Settings.accents[0].hex)
-        t.expect(s.showWords && s.showCharacters && s.indentGuides && s.closePairs && s.checkSpelling && s.codeTabSize == 4 && s.hotkeys.isEmpty, "\(s)")
+        t.expect(s.showWords && s.showCharacters && s.indentGuides && s.closePairs && s.checkSpelling && !s.autoMath && s.codeTabSize == 4 && s.hotkeys.isEmpty, "\(s)")
     },
     test("Settings", "are kept in Memos, through a relaunch") { t in
         t.w.settings.value.fontSize = 21; t.w.settings.value.accent = "#EE7560"; t.w.settings.value.clock = .twelve
-        t.w.settings.value.closePairs = false; t.w.settings.value.checkSpelling = false
+        t.w.settings.value.closePairs = false; t.w.settings.value.checkSpelling = false; t.w.settings.value.autoMath = true
         t.w.settings.setHotkey(Hotkey("j"), for: .bold)
         t.expect(t.has(".memo/settings.json"), "saved in Memos")
         await t.quit(); t.launch()
         let s = t.w.settings.value
-        t.expect(s.fontSize == 21 && s.accent == "#EE7560" && s.clock == .twelve && !s.closePairs && !s.checkSpelling && t.w.settings.hotkey(.bold) == Hotkey("j"), "\(s)")
+        t.expect(s.fontSize == 21 && s.accent == "#EE7560" && s.clock == .twelve && !s.closePairs && !s.checkSpelling && s.autoMath && t.w.settings.hotkey(.bold) == Hotkey("j"), "\(s)")
     },
     test("Settings", "damaged, partial and out-of-range files are handled") { t in
         @MainActor func read(_ json: String) throws -> Settings { try Data(json.utf8).write(to: t.file(".memo/s.json")); return SettingsStore(file: t.file(".memo/s.json")).value }
         t.equal(try read("not json"), Settings())
         t.equal(try read(""), Settings())
         let s = try read(#"{"fontSize": 900, "codeTabSize": 0, "appearance": "purple", "showWords": false, "future": 1}"#)
-        t.expect(s.closePairs && s.checkSpelling, "settings from before these existed keep them on")
+        t.expect(s.closePairs && s.checkSpelling && !s.autoMath, "settings from before these existed keep them on")
         t.expect(s.fontSize == 32 && s.codeTabSize == 1 && s.appearance == .system && !s.showWords, "\(s)")
     },
     test("Settings", "dark is dark grey, light is white, and Match follows the Mac") { t in
@@ -70,6 +70,51 @@ import SwiftUI
         await t.pause(120)
         await t.type("(")
         t.equal(await t.text(editor), "()")
+    },
+    test("Settings", "typed math becomes equations only when that is turned on") { t in
+        let editor = try await t.open("N", "")
+        await t.type("3^5 is ")
+        t.equal(await t.text(editor), "3^5 is ", "off to begin with")
+        t.w.settings.value.autoMath = true
+        await t.pause(120)
+        t.equal(await t.text(editor), "3^5 is ", "turning it on doesn't change what is already written")
+        await t.type("10^12 + 1, I/O 24/7\nx = 5 - 3\n- 2^(n+1)\nb")
+        let want = "3^5 is $10^{12} + 1$, I/O 24/7\n$x = 5 - 3$\n- $2^{n + 1}$\n- b"
+        t.equal(await t.text(editor), want)
+        t.equal(await t.count(editor, ".katex"), 3, "they show as equations")
+        t.equal(await t.count(editor, ".katex-error"), 0)
+        try await t.wait("saving") { t.saved("N.md") == want }
+        t.w.settings.value.autoMath = false
+        await t.pause(120)
+        await t.type(" 4^2 ")
+        t.equal(await t.text(editor), want + " 4^2 ", "and off again")
+    },
+    test("Settings", "undo takes back an equation made from typed math") { t in
+        let editor = try await t.open("N", "")
+        t.w.settings.value.autoMath = true
+        await t.pause(120)
+        await t.type("so 3^5 ")
+        t.equal(await t.text(editor), "so $3^5$ ")
+        await t.key("z", 6, .command)
+        t.equal(await t.text(editor), "so 3^5 ")
+        await t.type("is 2^3 ")
+        t.equal(await t.text(editor), "so 3^5 is $2^3$ ", "the first stays as typed, and typing goes on in the right place")
+    },
+    test("Settings", "typed math is left alone in code and equations, and tables keep working") { t in
+        t.w.settings.value.autoMath = true
+        for (start, at) in [("```python\n\n```", 10), ("$$\n\n$$", 3), ("``", 1), ("$$\n\n$$\n\nend", 3)] {
+            let editor = try await t.open("N\(start.count)\(at)", start)
+            await t.cursor(editor, at)
+            await t.type("x = 3^5 ")
+            let text = await t.text(editor)
+            t.expect(text.contains("x = 3^5 ") && !text.contains("$3") && !text.contains("$x"), text)
+        }
+        let editor = try await t.open("T", "| a | b |\n| --- | --- |\n| 1 | 2 |\n\nend")
+        await t.blur(editor)
+        await t.click(editor, "document.querySelectorAll('.md-table td')[0]")
+        await t.type("3^5 ")
+        await t.press(TestApp.escape); await t.pause(120)
+        t.expect((await t.text(editor)).hasSuffix("end"), "tables keep working")
     },
     test("Settings", "spelling is checked in text, not in code or equations, and can be turned off") { t in
         let editor = try await t.open("N", "")
@@ -204,6 +249,19 @@ import SwiftUI
 
 /// Spec 4 (Layout).
 @MainActor let layoutTests: [TestCase] = [
+    test("Layout", "the app's icon has a light and a dark version in every size") { t in
+        let tool = Process(), pipe = Pipe()
+        tool.executableURL = URL(fileURLWithPath: "/usr/bin/assetutil")
+        tool.arguments = ["--info", Bundle.main.path(forResource: "Assets", ofType: "car") ?? "missing"]
+        tool.standardOutput = pipe; tool.standardError = FileHandle.nullDevice
+        try tool.run()
+        let entries = try JSONSerialization.jsonObject(with: pipe.fileHandleForReading.readDataToEndOfFile()) as? [[String: Any]] ?? []
+        let icons = entries.filter { $0["AssetType"] as? String == "Icon Image" && $0["Name"] as? String == Bundle.main.infoDictionary?["CFBundleIconName"] as? String }
+        for dark in [false, true] {
+            let sizes = icons.filter { ($0["Appearance"] as? String == "NSAppearanceNameDarkAqua") == dark }.compactMap { $0["PixelWidth"] as? Int }.sorted()
+            t.equal(sizes, [16, 32, 32, 64, 128, 256, 256, 512, 512, 1024], dark ? "dark" : "light")
+        }
+    },
     test("Layout", "notes open as tabs, once each") { t in
         for n in ["A", "B", "C"] { try t.put(n + ".md", n) }
         try await t.open("A"); try await t.open("B"); try await t.open("C"); try await t.open("A")

@@ -48,6 +48,11 @@ Brackets and quotes close as you type them, and misspelled words are underlined;
 Editor. While you edit an equation it is monospace, with mistakes in red. ⌥⌘[ collapses or expands the section the cursor
 is in and ⌥⌘] all of them. Collapsing only changes how the open note looks, not its file or its PDF.
 
+With “Turn typed math into equations” on (Settings → Editor; off at first), `3^5` becomes `$3^5$` and `10^12` becomes
+`$10^{12}$` when you type a space or Return after it. It takes a number and a sign of math: `^`, `+`, `*`, `=`, `<`, `>`, a
+subscript, or a function such as `sqrt(16)`. So `I/O`, `1/2`, `24/7`, `12/19`, `3-5` and `C++` stay as they are, and so do
+code, links, and everything you wrote before. ⌘Z right after it brings back what you typed and keeps it that way.
+
 A bracketed link is found beside the current note first, then from the top of Memos, then anywhere if only one note has
 that name. Links are updated when notes are moved or renamed. Brackets that lead nowhere stay plain text.
 

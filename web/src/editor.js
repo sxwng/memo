@@ -3,7 +3,7 @@ import { EditorState, Compartment, Prec, Annotation, Transaction, EditorSelectio
 import { EditorView, Decoration, keymap, placeholder, dropCursor } from "@codemirror/view";
 import { syntaxHighlighting, indentUnit, bracketMatching, syntaxTree, ensureSyntaxTree } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
-import { history, defaultKeymap, historyKeymap, undo, redo, selectAll } from "@codemirror/commands";
+import { history, defaultKeymap, historyKeymap, undo, redo, selectAll, insertNewlineAndIndent } from "@codemirror/commands";
 import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 import { memoMarkdown, readFence, dedent, runnable, counts } from "./syntax.js";
@@ -13,6 +13,7 @@ import { context, setNotes, redraw } from "./context.js";
 import { renderNote } from "./render.js";
 import { unfinishedMath } from "./math.js";
 import { closers, typePair, deletePair, wrapSelection } from "./pairs.js";
+import { autoMath, mathBefore } from "./automath.js";
 import { folds, foldHere, foldAll } from "./folds.js";
 import { send } from "./bridge.js";
 import * as command from "./commands.js";
@@ -36,8 +37,8 @@ function languageAt(state, pos) {
   return node ? runnable(readFence(node, (a, b) => state.sliceDoc(a, b)).info)?.id ?? "" : null;
 }
 
-/** Settings → Editor: whether brackets close themselves, and whether spelling is checked. */
-let pairing = true, spelling = true;
+/** Settings → Editor: whether brackets close themselves, spelling is checked, and typed math becomes equations. */
+let pairing = true, spelling = true, findingMath = false;
 const spellcheck = new Compartment();
 const spellAttributes = () => EditorView.contentAttributes.of({ spellcheck: String(spelling), autocorrect: "off", autocapitalize: "off" });
 
@@ -56,10 +57,25 @@ const textInput = Prec.highest(EditorView.inputHandler.of((v, from, to, text) =>
   if (v.composing || text.length != 1) return false;
   const language = languageAt(v.state, from);
   const spec = wrapSelection(v.state, from, to, text, language, pairing) || (pairing && typePair(v.state, from, to, text, language));
-  if (!spec) return false;
-  v.dispatch({ ...spec, scrollIntoView: true });
+  if (spec) { v.dispatch({ ...spec, scrollIntoView: true }); return true; }
+  if (text != " " || from != to || !findingMath || !mathBefore(v.state, from)) return false;
+  v.dispatch({ changes: { from, insert: " " }, selection: { anchor: from + 1 }, scrollIntoView: true, userEvent: "input.type" });
+  convertBefore(v, from);
   return true;
 }));
+/** A step of its own, so that one ⌘Z brings back what was typed. */
+function convertBefore(v, end) {
+  const spec = findingMath && mathBefore(v.state, end);
+  if (spec) v.dispatch(spec);
+}
+const enter = command.smartEnter(() => tab);
+function enterWithMath(v) {
+  const { main } = v.state.selection, line = v.state.doc.lineAt(main.from).text;
+  if (!findingMath || !main.empty || v.state.selection.ranges.length > 1) return enter(v);
+  if (!enter(v)) insertNewlineAndIndent(v);
+  if (v.state.doc.lineAt(main.from).text == line.slice(0, main.from - v.state.doc.lineAt(main.from).from)) convertBefore(v, main.from);
+  return true;
+}
 const backspacePair = (v) => {
   const spec = pairing && deletePair(v.state);
   if (!spec) return false;
@@ -185,7 +201,7 @@ const watch = EditorView.updateListener.of((update) => {
 });
 
 const keys = [
-  { key: "Enter", run: command.smartEnter(() => tab) },
+  { key: "Enter", run: enterWithMath },
   { key: "Shift-Enter", run: () => runHere(true) },
   { key: "Mod-Enter", run: () => runHere(false) },
   { key: "Tab", run: command.smartTab(() => tab, false), shift: command.smartTab(() => tab, true) },
@@ -204,6 +220,7 @@ function makeState(text) {
       history(),
       textInput,
       closers,
+      autoMath,
       autocompletion({ override: [noteLinks], icons: false }),
       keymap.of([...completionKeymap, ...keys, ...searchKeymap, ...historyKeymap, ...standard]),
       memoMarkdown,
@@ -333,7 +350,7 @@ window.memo = {
   },
   setNotes(notes) { if (setNotes(notes)) view.dispatch({ effects: redraw.of(null) }); },
   setText(text) { replaceText(text); },
-  setSettings({ dark, accent, accentText, fontSize, guides, tabSize: size, closePairs, checkSpelling }) {
+  setSettings({ dark, accent, accentText, fontSize, guides, tabSize: size, closePairs, checkSpelling, autoMath: math }) {
     const root = document.documentElement;
     root.dataset.theme = dark ? "dark" : "light";
     root.style.setProperty("--accent", accent);
@@ -342,6 +359,7 @@ window.memo = {
     root.classList.toggle("no-guides", !guides);
     setFrameTheme({ dark });
     pairing = closePairs;
+    findingMath = math;
     if (checkSpelling != spelling) {
       spelling = checkSpelling;
       view.dispatch({ effects: spellcheck.reconfigure(spellAttributes()) });

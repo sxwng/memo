@@ -32,7 +32,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$(swift build --scratch-path .build/tests -Xswiftc -DMEMO_TESTS --show-bin-path)/Memo" "$APP/Contents/MacOS/Memo"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier io.github.sxwng.memo.tests" "$APP/Contents/Info.plist"
-cp -R Resources/web Resources/kernels "$APP/Contents/Resources/"
+cp -R Resources/web Resources/kernels Resources/AppIcon.icns Resources/Assets.car "$APP/Contents/Resources/"
 codesign --force --sign - "$APP" 2>/dev/null
 
 OUT=$(mktemp -d)

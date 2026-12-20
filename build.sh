@@ -34,7 +34,14 @@ if [[ ! -f Resources/AppIcon.icns ]]; then
   done
   iconutil -c icns "$ICONSET" -o Resources/AppIcon.icns
 fi
-cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# The same icon with its dark version, which macOS shows when icons are set to Dark (System Settings → Appearance).
+if [[ ! -f Resources/Assets.car ]]; then
+  swift tools/make_icon.swift build/icon_light.png
+  swift tools/make_icon.swift build/icon_dark.png dark
+  clang -fobjc-arc -framework AppKit tools/make_catalog.m -o build/make_catalog
+  build/make_catalog Resources/Assets.car build/icon_light.png build/icon_dark.png
+fi
+cp Resources/AppIcon.icns Resources/Assets.car "$APP/Contents/Resources/"
 
 # To keep macOS's permission to use Documents across rebuilds, put the name of a code signing certificate from your
 # keychain in a file called .signing-identity (it isn't committed). Without one, Memo is signed ad hoc.
