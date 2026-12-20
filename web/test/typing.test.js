@@ -1,6 +1,7 @@
 // What happens while typing: Return, Tab, Delete, and the formatting commands.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { EditorState } from "@codemirror/state";
 import { after, enter, command, editor as editorAt } from "./helpers.js";
 
 const table = (run, rows) => { for (const [from, to, times] of rows) assert.equal(after(run, from, times), to, JSON.stringify(from)); };
@@ -32,6 +33,45 @@ test("Return on an empty item steps out, then ends the list", () => table(enter,
   ["> ¦", "¦"],
   ["[-] ¦", "¦"],
 ]));
+
+test("Return on an empty item ends it from anywhere on its line, without a new line", () => table(enter, [
+  ["- a\n¦- ", "- a\n¦"],
+  ["- a\n-¦ ", "- a\n¦"],
+  ["1. a\n¦2. ", "1. a\n¦"],
+  ["- a\n    ¦- ", "- a\n¦- "],
+  ["- [ ] a\n¦- [ ] ", "- [ ] a\n¦"],
+  ["¦> ", "¦"],
+  // Before an item with text, Return is an ordinary one, which pushes the item down.
+  ["- a\n¦- b", "not handled"],
+]));
+
+/** Deletes the text between the two ¦ as Delete would, in an editor that renumbers lists. */
+function remove(text, userEvent = "delete.selection") {
+  const [a, , c] = text.split("¦"), from = a.length, to = from + text.split("¦")[1].length;
+  const state = EditorState.create({ doc: text.replaceAll("¦", ""), extensions: [command.renumberLists] });
+  return state.update({ changes: { from, to }, userEvent }).state.doc.toString();
+}
+
+test("deleting numbered items moves the later ones up", () => {
+  for (const [from, to] of [
+    ["1. a\n¦2. b\n¦3. c\n4. d", "1. a\n2. c\n3. d"],
+    ["¦1. a\n¦2. b\n3. c", "1. b\n2. c"],
+    ["1. a¦\n2. b¦\n3. c", "1. a\n2. c"],
+    ["1. a\n¦2. b\n3. c\n¦4. d", "1. a\n2. d"],
+    ["5) a\n¦6) b\n¦7) c", "5) a\n6) c"],
+    ["(1) a\n¦(2) b\n¦(3) c", "(1) a\n(2) c"],
+    ["1. a\n    1. x\n¦    2. y\n¦    3. z\n2. b", "1. a\n    1. x\n    2. z\n2. b"],
+    ["1. a\n¦2. b\n¦    1. in\n3. c", "1. a\n    1. in\n2. c"],
+    ["1. a\n¦2. b\n¦3. c\n\n1. other", "1. a\n2. c\n\n1. other"],
+  ]) assert.equal(remove(from), to, JSON.stringify(from));
+});
+
+test("numbers someone chose, and edits that remove no line, are left alone", () => {
+  assert.equal(remove("1. a\n¦2. b\n¦5. own"), "1. a\n5. own");
+  assert.equal(remove("1. a\n2. ¦b¦\n3. c"), "1. a\n2. \n3. c");
+  assert.equal(remove("1. a\n¦2¦. b\n3. c"), "1. a\n. b\n3. c");
+  assert.equal(remove("1. a\n¦2. b\n¦3. c", "undo"), "1. a\n3. c", "undo puts back exactly what was");
+});
 
 test("later numbers shift only within their own list", () => {
   table(enter, [

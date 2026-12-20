@@ -41,6 +41,76 @@ import AppKit
         await t.click(editor, "document.querySelectorAll('.md-box')[1]")
         t.equal(await t.text(editor), "[-] a\n- [ ] b\n\nend")
     },
+    test("Writing", "Return on an empty bullet steps back a level, then removes the bullet, without a new line") { t in
+      for math in [false, true] {
+        t.w.settings.value.autoMath = math // Return goes another way with typed math on
+        let editor = try await t.open("N", "")
+        await t.js(editor, "v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: '' } })")
+        await t.type("- a\n")
+        await t.press(TestApp.tab)
+        t.equal(await t.text(editor), "- a\n    - ")
+        await t.type("\n")
+        t.equal(await t.text(editor), "- a\n- ", "back a level")
+        await t.type("\n")
+        t.equal(await t.text(editor), "- a\n", "the bullet is gone and the cursor stays on its line")
+        await t.type("b")
+        t.equal(await t.text(editor), "- a\nb")
+        // With the cursor at the start of an empty item too, as a click there can put it.
+        for (start, want) in [("1. a\n2. ", "1. a\n"), ("- [ ] a\n- [ ] ", "- [ ] a\n")] {
+            await t.js(editor, "v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: s }, selection: { anchor: s.length - (s.endsWith('2. ') ? 3 : 6) } }); v.focus()", ["s": start])
+            await t.type("\n")
+            t.equal(await t.text(editor), want, start)
+        }
+      }
+    },
+    test("Writing", "typing in front of an equation never draws over it") { t in
+        t.w.settings.value.autoMath = true
+        /// How many spots differ between the page as it is and the page drawn afresh: what wasn't redrawn.
+        func stale(_ editor: EditorController) async -> Int {
+            guard let before = await t.pagePicture(editor) else { return -1 }
+            await t.js(editor, "const c = v.contentDOM; c.style.display = 'none'; c.offsetHeight; c.style.display = ''; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            guard let after = await t.pagePicture(editor), after.pixelsWide == before.pixelsWide else { return -1 }
+            var differ = 0
+            for x in stride(from: 0, to: before.pixelsWide, by: 2) {
+                for y in stride(from: 0, to: min(before.pixelsHigh, 400), by: 2) where before.colorAt(x: x, y: y) != after.colorAt(x: x, y: y) { differ += 1 }
+            }
+            return differ
+        }
+        let edge = "({ getBoundingClientRect() { const r = document.querySelector('.md-math').getBoundingClientRect(); return { left: r.left - 3, width: 0, top: r.top, height: r.height }; } })"
+        let left = ("\u{f702}", UInt16(123))
+        var n = 0
+        for (start, how) in [("- a $x = b$", "after a"), ("a $x = b$", "after a"), ("- $x = b$", "click on, left"), ("- $x = b$", "click before"), ("1. $x = b$ and $y$", "after a")] {
+            n += 1
+            let editor = try await t.open("N\(n)", start)
+            await t.blur(editor)
+            await t.pause(150)
+            switch how {
+            case "after a": await t.js(editor, "v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf('$') - (v.state.doc.toString().includes('a $') ? 1 : 0) } }); v.focus()")
+            case "click on": await t.click(editor, "document.querySelector('.md-math')")
+            case "click on, left": await t.click(editor, "document.querySelector('.md-math')"); await t.press(left); await t.press(left); await t.press(left)
+            default: await t.click(editor, edge)
+            }
+            await t.type("where")
+            await t.pause(200)
+            let text = await t.text(editor), wrong = await stale(editor)
+            t.expect(text.contains("where"), "\(start), \(how): typed into the note: \(text)")
+            t.expect(wrong == 0, "\(start), \(how): \(wrong) spots weren't redrawn (\(text))")
+            if let page = await t.pagePicture(editor) { t.save(page, "math-typing-\(n)") }
+        }
+    },
+    test("Writing", "deleting numbered items moves the later ones up, and one undo puts it all back") { t in
+        let editor = try await t.open("N", "1. a\n2. b\n3. c\n4. d")
+        await t.js(editor, "v.dispatch({ selection: { anchor: 5, head: 10 } }); v.focus()") // "2. b\n"
+        await t.press(TestApp.delete)
+        t.equal(await t.text(editor), "1. a\n2. c\n3. d")
+        await t.js(editor, "v.dispatch({ selection: { anchor: 0, head: 5 } }); v.focus()") // the first item
+        await t.press(TestApp.delete)
+        t.equal(await t.text(editor), "1. c\n2. d")
+        await t.key("z", 6, .command)
+        t.equal(await t.text(editor), "1. a\n2. c\n3. d")
+        await t.key("z", 6, .command)
+        t.equal(await t.text(editor), "1. a\n2. b\n3. c\n4. d")
+    },
     test("Writing", "typing with the keyboard") { t in
         let editor = try await t.open("N", "")
         await t.type("- hi\nyou")

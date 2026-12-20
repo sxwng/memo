@@ -1,5 +1,5 @@
 // Formatting commands and typing behavior: lists that continue, code blocks that close themselves, Tab.
-import { EditorSelection } from "@codemirror/state";
+import { EditorSelection, EditorState } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
 import { INDENT, parseLine, numberMarker, readFence } from "./syntax.js";
 
@@ -144,6 +144,65 @@ function renumber(state, line, info, inserted) {
   return changes;
 }
 
+/** The numbered list that the item on line `n` is in: its first line, number, indentation and style, and whether its
+ * numbers go up by one. Items further in belong to lists of their own. null if line `n` isn't a numbered item. */
+export function listAt(doc, n) {
+  const info = parseLine(doc.line(n).text);
+  if (info.kind != "number") return null;
+  const same = (p) => p.kind == "number" && p.style == info.style;
+  let start = n;
+  for (let m = n - 1; m >= 1; m--) {
+    const text = doc.line(m).text, p = parseLine(text);
+    if (!text.trim() || p.columns < info.columns) break;
+    if (p.columns > info.columns) continue;
+    if (!same(p)) break;
+    start = m;
+  }
+  const first = parseLine(doc.line(start).text);
+  let expected = first.number, sequential = true;
+  for (let m = start; m <= doc.lines; m++) {
+    const text = doc.line(m).text, p = parseLine(text);
+    if (!text.trim() || p.columns < info.columns) break;
+    if (p.columns > info.columns) continue;
+    if (!same(p)) break;
+    if (p.number != expected++) sequential = false;
+  }
+  return { start, number: first.number, columns: info.columns, style: info.style, sequential };
+}
+
+/** Changes that number the list starting on line `n` from `number` on, one by one. */
+function numberFrom(doc, n, number, columns, style) {
+  const changes = [];
+  for (let m = n; m <= doc.lines; m++) {
+    const line = doc.line(m), p = parseLine(line.text);
+    if (!line.text.trim() || p.columns < columns) break;
+    if (p.columns > columns) continue;
+    if (p.kind != "number" || p.style != style) break;
+    if (p.number != number) changes.push({ from: line.from + p.markFrom, to: line.from + p.markFrom + numberMarker(p.number, style).length, insert: numberMarker(number, style) });
+    number++;
+  }
+  return changes;
+}
+
+/** When items are deleted from a numbered list, the ones after them move up: 1, 3, 4 becomes 1, 2, 3. Only lists
+ * that counted up by one are changed, so numbers someone chose stay; and only when lines go, not while typing. */
+export const renumberLists = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || tr.newDoc.lines >= tr.startState.doc.lines || !["delete", "input", "move"].some((e) => tr.isUserEvent(e))) return tr;
+  const old = tr.startState.doc, doc = tr.newDoc, seen = new Set(), changes = [];
+  tr.changes.iterChangedRanges((fromA, toA) => {
+    for (const pos of [fromA, toA]) {
+      const list = listAt(old, old.lineAt(pos).number);
+      if (!list || !list.sequential || seen.has(list.start)) continue;
+      seen.add(list.start);
+      // Where the list starts now: its first item, or the item after it if that one was deleted.
+      const at = doc.lineAt(tr.changes.mapPos(old.line(list.start).from, 1)), p = parseLine(at.text);
+      if (p.kind != "number" || p.style != list.style || p.columns != list.columns) continue;
+      for (const c of numberFrom(doc, at.number, list.number, list.columns, list.style)) if (!changes.some((d) => d.from == c.from)) changes.push(c);
+    }
+  });
+  return changes.length ? [tr, { changes, sequential: true }] : tr;
+});
+
 export function smartEnter(tab) {
   return (view) => {
     const { state } = view, { main } = state.selection;
@@ -179,15 +238,16 @@ export function smartEnter(tab) {
       if (!inside) return put("\n\n$$", 1);
     }
 
-    const info = parseLine(line.text);
-    if (main.from - line.from < info.markTo && info.kind) return false;
+    const info = parseLine(line.text), empty = info.kind && info.kind != "heading" && !line.text.slice(info.markTo).trim() && main.empty;
+    // Before an item's symbols, Return pushes the item down, unless it is empty: then it is ended as below.
+    if (main.from - line.from < info.markTo && info.kind && !empty) return false;
     if (info.kind == "heading") return put("\n");
     if (info.kind == "quote") {
-      if (line.text.length == info.markTo && main.empty) { view.dispatch({ changes: { from: line.from, to: line.to }, userEvent: "input" }); return true; }
+      if (empty) { view.dispatch({ changes: { from: line.from, to: line.to }, userEvent: "input" }); return true; }
       return put("\n" + line.text.slice(0, info.markTo));
     }
     if (info.kind) {
-      if (!line.text.slice(info.markTo).trim() && main.empty) {
+      if (empty) {
         // Return on an empty item steps out one level, then ends the list.
         if (info.level) return indentLines(-1)(view);
         view.dispatch({ changes: { from: line.from, to: line.to }, userEvent: "input" });

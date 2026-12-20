@@ -91,7 +91,10 @@ function enterWithMath(v) {
   const { main } = v.state.selection, line = v.state.doc.lineAt(main.from).text;
   const one = main.empty && v.state.selection.ranges.length == 1, replacement = one && replacementBefore(v.state, main.from, "\n");
   if (!one || !(findingMath || replacement)) return enter(v);
+  const lines = v.state.doc.lines;
   if (!enter(v)) insertNewlineAndIndent(v);
+  // Only when Return made a new line after what was typed: not when it ended an empty list item, which takes text away.
+  if (v.state.doc.lines <= lines || main.from > v.state.doc.length) return true;
   if (v.state.doc.lineAt(main.from).text == line.slice(0, main.from - v.state.doc.lineAt(main.from).from)) convertBefore(v, main.from + replace(v, replacement));
   return true;
 }
@@ -241,6 +244,7 @@ function makeState(text) {
       history(),
       textInput,
       closers,
+      command.renumberLists,
       autoMath,
       replaced,
       autocompletion({ override: [noteLinks], icons: false }),

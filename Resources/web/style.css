@@ -85,7 +85,7 @@ body { font: var(--font-size)/1.6 -apple-system, BlinkMacSystemFont, "Helvetica 
 .md-folded:hover { color: var(--accent); }
 
 /* Math, images */
-.md-math { cursor: pointer; }
+.md-math { cursor: pointer; display: inline-block; text-indent: 0; } /* its own box, so WebKit repaints it when typing moves it along a list line */
 .md-math-block { padding: 0.5em 0; overflow-x: auto; overflow-y: hidden; cursor: pointer; text-align: center; }
 .md-math-block .katex-display { margin: 0; }
 .katex { font-size: 1.12em; }
