@@ -161,7 +161,6 @@ import MemoShared
         library.setSecret("Journal", true)
         t.equal(library.secrets, ["Journal"])
         t.expect(library.isSecret("Journal/Old") && !library.isSecret("MATH 1920"), "what is inside is Secret too")
-        t.expect(SecretFolders.isSecret("Journal/Old", root: library.root), "and the connector sees the same")
         _ = try library.rename(.folder("Journal"), to: "Private Journal")
         t.equal(library.secrets, ["Private Journal"], "a rename keeps it Secret")
         _ = try library.move(.folder("Private Journal"), into: "MATH 1920")

@@ -25,7 +25,7 @@ export function sectionOf(state, line) {
   return end && { from: line.to, to: end.to };
 }
 
-export const setFolds = StateEffect.define();
+const setFolds = StateEffect.define();
 class FoldedWidget extends WidgetType {
   eq() { return true; }
   toDOM(view) {
@@ -89,7 +89,7 @@ function apply(view, lines) {
   return true;
 }
 
-export function toggleFold(view, pos) {
+function toggleFold(view, pos) {
   const { lines } = view.state.field(folds);
   return apply(view, (lines.includes(pos) ? lines.filter((p) => p != pos) : [...lines, pos]).sort((a, b) => a - b));
 }

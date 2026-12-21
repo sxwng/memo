@@ -1,3 +1,4 @@
+import MemoShared
 import SwiftUI
 
 struct SettingsView: View {
@@ -49,23 +50,11 @@ struct SettingsView: View {
         case .appearance:
             form {
                 row("Mode") { picker(\.appearance, [(.system, "Match this Mac"), (.light, "Light"), (.dark, "Dark")]) }
-                row("Accent color") {
-                    HStack(spacing: 9) {
-                        ForEach(Settings.accents, id: \.hex) { choice in
-                            Button { settings.value.accent = choice.hex } label: {
-                                Circle().fill(Color(hex: choice.hex)).frame(width: 21, height: 21)
-                                    .overlay(Circle().strokeBorder(theme.text.opacity(settings.value.accent == choice.hex ? 0.85 : 0), lineWidth: 2))
-                            }.buttonStyle(.plain).help(choice.name).accessibilityLabel(choice.name)
-                        }
-                        ColorPicker("", selection: Binding(get: { Color(hex: settings.value.accent) }, set: { settings.value.accent = NSColor($0).hex }), supportsOpacity: false).labelsHidden().help("Another color")
-                    }
-                }
+                row("Accent color") { AccentSlider(label: "Accent color", theme: theme, hex: $settings.value.accent).frame(width: 260) }
             }
         case .editor:
             form {
-                row("Text size") {
-                    HStack { Slider(value: $settings.value.fontSize, in: 11...32, step: 1).frame(width: 190); Text("\(Int(settings.value.fontSize))").monospacedDigit().frame(width: 24, alignment: .trailing) }
-                }
+                row("Text size") { TextSizeSlider(size: $settings.value.fontSize) }
                 toggle("Word count", \.showWords)
                 toggle("Character count", \.showCharacters)
                 toggle("Indentation guides", \.indentGuides, "Faint vertical lines that show how far text is indented, outside code blocks.")
@@ -76,25 +65,25 @@ struct SettingsView: View {
         case .replace: ReplacementSettings(theme: theme)
         case .code:
             form {
-                row("Tab size") { Stepper("\(settings.value.codeTabSize) space\(settings.value.codeTabSize == 1 ? "" : "s")", value: $settings.value.codeTabSize, in: 1...8) }
+                row("Tab size") { Stepper(counted(settings.value.codeTabSize, "space"), value: $settings.value.codeTabSize, in: 1...8) }
                 Divider()
                 Text("Programs that run code blocks").font(.system(size: 13, weight: .semibold))
-                Text("Memo finds these by itself. Type a location only to use a different one. Changes apply the next time a note's code session starts.").font(.system(size: 12)).foregroundStyle(theme.muted)
-                ForEach(Toolchain.languages.filter { $0.id != "terminal" }, id: \.id) { ProgramRow(language: $0, theme: theme) }
+                Text("Memo finds these by itself. Type a location only to use a different one. Changes apply the next time a note's code session starts.").note(theme)
+                ForEach(Toolchain.installable, id: \.id) { ProgramRow(language: $0, theme: theme) }
                 Divider()
                 Text("Terminal blocks").font(.system(size: 13, weight: .semibold))
-                Text("Packages they install with pip, npm or install.packages are kept apart from this Mac's own, in \(Packages.shared.root.path(percentEncoded: false)). All notes share them.").font(.system(size: 12)).foregroundStyle(theme.muted).textSelection(.enabled)
+                Text("Packages they install with pip, npm or install.packages are kept apart from this Mac's own, in \(Packages.shared.root.path(percentEncoded: false)). All notes share them.").note(theme).textSelection(.enabled)
                 toggle("Let terminal blocks change this Mac", \.terminalChangesMac, "Needed for commands like brew install. While this is off, terminal blocks can't change Homebrew, Anaconda, apps or your shell's settings. Applies the next time a note's code session starts.")
             }
         case .time:
             form {
                 row("Clock") { picker(\.clock, [(.system, "Match this Mac"), (.twelve, "12-hour"), (.twentyFour, "24-hour")]) }
-                Text("Example: \(settings.value.dayAndTime(Date()))").font(.system(size: 12)).foregroundStyle(theme.muted)
+                Text("Example: \(settings.value.dayAndTime(Date()))").note(theme)
             }
         case .shortcuts:
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Text("Click a shortcut, then press the new keys. Press Delete to remove it.").font(.system(size: 12)).foregroundStyle(theme.muted)
+                    Text("Click a shortcut, then press the new keys. Press Delete to remove it.").note(theme)
                     Spacer()
                     Button("Restore All") { settings.value.hotkeys = [:] }.disabled(settings.value.hotkeys.isEmpty)
                 }
@@ -127,14 +116,14 @@ struct SettingsView: View {
         HStack { Text(label).font(.system(size: 13)).frame(width: 130, alignment: .leading); content(); Spacer(minLength: 0) }
     }
     private func picker<T: Hashable>(_ path: WritableKeyPath<Settings, T>, _ choices: [(T, String)]) -> some View {
-        Picker("", selection: Binding(get: { settings.value[keyPath: path] }, set: { settings.value[keyPath: path] = $0 })) {
+        Picker("", selection: $settings.value[dynamicMember: path]) {
             ForEach(choices, id: \.0) { Text($0.1).tag($0.0) }
         }.pickerStyle(.segmented).labelsHidden().fixedSize()
     }
     private func toggle(_ label: String, _ path: WritableKeyPath<Settings, Bool>, _ note: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            row(label) { Toggle("", isOn: Binding(get: { settings.value[keyPath: path] }, set: { settings.value[keyPath: path] = $0 })).toggleStyle(.switch).controlSize(.small).labelsHidden() }
-            if let note { Text(note).font(.system(size: 12)).foregroundStyle(settings.theme.muted) }
+            row(label) { Toggle("", isOn: $settings.value[dynamicMember: path]).toggleStyle(.switch).controlSize(.small).labelsHidden() }
+            if let note { Text(note).note(settings.theme) }
         }
     }
 }
@@ -182,7 +171,7 @@ private struct HotkeyRow: View {
                 Button { settings.setHotkey(nil, for: command); clash = nil } label: { Image(systemName: "arrow.uturn.backward").font(.system(size: 10)) }.buttonStyle(.plain).help("Back to \(command.standard.label)")
             }
             Button { recording ? stop() : start() } label: {
-                Text(recording ? "Press keys…" : key.label).font(.system(size: 12.5)).foregroundStyle(recording ? theme.accent : theme.text)
+                Text(recording ? "Press keys…" : key.label).font(.system(size: 12.5)).foregroundStyle(recording ? theme.accentWords : theme.text)
                     .frame(minWidth: 74).padding(.horizontal, 8).padding(.vertical, 3)
                     .background(theme.hover, in: RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(recording ? theme.accent : theme.line))
             }.buttonStyle(.plain)
@@ -231,8 +220,8 @@ private struct FolderSettings: View {
                 if !NotesFolder.same(root, Library.standardRoot) { Button("Move to This Mac…") { asking = Library.standardRoot } }
                 Button("Choose Folder…") { if let url = NotesFolder.choose(starting: root.deletingLastPathComponent()) { asking = url } }
             }
-            Text("Notes are ordinary .md files. Images are in imgs; settings and earlier versions are in a hidden folder called .memo. In iCloud Drive, they are on your other devices too.").font(.system(size: 12)).foregroundStyle(theme.muted)
-            if let problem { Text(problem).font(.system(size: 12)).foregroundStyle(Color(hex: "#C2353B")) }
+            Text("Notes are ordinary .md files. Images are in imgs; settings and earlier versions are in a hidden folder called .memo. In iCloud Drive, they are on your other devices too.").note(theme)
+            if let problem { Text(problem).font(.system(size: 12)).foregroundStyle(theme.error) }
         }
         .confirmationDialog(asking.map { NotesFolder.plan(from: root, to: $0) == .move ? "Move your notes to \(NotesFolder.describe($0))?" : "Use \(NotesFolder.describe($0))?" } ?? "",
                             isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { target in
@@ -269,13 +258,13 @@ private struct VersionSettings: View {
                     ForEach(Settings.versionLimitChoices, id: \.self) { Text($0 == 0 ? "All versions" : "\($0) versions").tag($0) }
                 }.labelsHidden().fixedSize()
             }
-            Text("Past that number, Memo deletes versions that are close together, older ones first. The first version stays, and so do those you save or name yourself, which aren't counted.\(size)").font(.system(size: 12)).foregroundStyle(theme.muted)
+            Text("Past that number, Memo deletes versions that are close together, older ones first. The first version stays, and so do those you save or name yourself, which aren't counted.\(size)").note(theme)
         }
         .onAppear(perform: measure)
         .confirmationDialog("Keep fewer versions?", isPresented: Binding(get: { fewer != nil }, set: { if !$0 { fewer = nil } }), presenting: fewer) { choice in
-            Button("Delete \(choice.versions) Version\(choice.versions == 1 ? "" : "s")", role: .destructive) { workspace.keepVersions(choice.limit); measure() }
+            Button("Delete \(counted(choice.versions, "Version"))", role: .destructive) { workspace.keepVersions(choice.limit); measure() }
         } message: { choice in
-            Text("This deletes \(choice.versions) older version\(choice.versions == 1 ? "" : "s") from \(choice.notes) note\(choice.notes == 1 ? "" : "s"). They can't be brought back. The notes themselves don't change.")
+            Text("This deletes \(counted(choice.versions, "older version")) from \(counted(choice.notes, "note")). They can't be brought back. The notes themselves don't change.")
         }
     }
     private func choose(_ limit: Int) {

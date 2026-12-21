@@ -1,39 +1,20 @@
 // Text replacement: what is replaced, what isn't, and how it behaves while typing.
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { EditorState, EditorSelection } from "@codemirror/state";
-import { history, undo, redo } from "@codemirror/commands";
-import { ensureSyntaxTree } from "@codemirror/language";
-import { memoMarkdown } from "../src/syntax.js";
-import { closers, typePair } from "../src/pairs.js";
-import { unfinishedMath } from "../src/math.js";
+import { typePair } from "../src/pairs.js";
+import { typeKeys } from "./helpers.js";
 import { findReplacement, replacementBefore, replaced, setReplacements } from "../src/replace.js";
 
 const LIST = [["-->", "→"], ["->", "→"], ["<--", "←"], ["<-->", "↔"], ["<->", "↔"], ["==>", "⇒"], ["=>", "⇒"], ["<==", "⇐"], ["<==>", "⇔"], ["<=>", "⇔"], ["!=", "≠"], ["<=", "≤"], [">=", "≥"], ["~=", "≈"], ["+/-", "±"],
   ["--", "—"], ["...", "…"], ["(c)", "©"], ["(C)", "©"], ["(r)", "®"], ["(tm)", "™"], ["1/2", "½"], ["omw", "on my way"], [":joy:", "😂"], [":)", "🙂"], ["brb", "be right back"]];
 beforeEach(() => setReplacements(LIST));
 
-/** Types into an editor the way editor.js does. "↶" is undo, "↷" redo, "⌫" delete. */
-function write(keys, start = "¦") {
-  const at = start.indexOf("¦");
-  const view = {
-    state: EditorState.create({ doc: start.replace("¦", ""), selection: EditorSelection.cursor(at), extensions: [history(), closers, replaced, memoMarkdown] }),
-    dispatch(spec) { this.state = (spec.state ? spec : this.state.update(spec)).state; ensureSyntaxTree(this.state, this.state.doc.length, 1000); },
-  };
-  view.dispatch = view.dispatch.bind(view);
-  ensureSyntaxTree(view.state, view.state.doc.length, 1000);
-  for (const key of keys) {
-    const { from } = view.state.selection.main, line = view.state.doc.lineAt(from);
-    if (key == "↶") { undo(view); continue; }
-    if (key == "↷") { redo(view); continue; }
-    if (key == "⌫") { view.dispatch({ changes: { from: from - 1, to: from }, userEvent: "delete.backward" }); continue; }
-    const found = replacementBefore(view.state, from, key);
-    const pair = typePair(view.state, from, from, key, unfinishedMath(line.text.slice(0, from - line.from)) >= 0 ? "math" : null);
-    view.dispatch(pair || { changes: { from, insert: key }, selection: { anchor: from + key.length }, userEvent: "input.type" });
-    if (found) { const { typed, ...spec } = found; view.dispatch(spec); }
-  }
-  return view.state.doc.toString();
-}
+/** Types into an editor the way editor.js does (see typeKeys). */
+const write = (keys, start = "¦") => typeKeys(keys, start, replaced, (view, key, from, language) => {
+  const found = replacementBefore(view.state, from, key);
+  view.dispatch(typePair(view.state, from, from, key, language) || { changes: { from, insert: key }, selection: { anchor: from + key.length }, userEvent: "input.type" });
+  if (found) { const { typed, ...spec } = found; view.dispatch(spec); }
+});
 const becomes = (list) => { for (const [typed, want] of list) assert.equal(write(typed), want, typed); };
 const stays = (list) => { for (const typed of list) assert.equal(write(typed).replace(/(?<=\S)[)\]`$]+$/, ""), typed.replace(/(?<=\S)[)\]`$]+$/, ""), typed); };
 

@@ -23,7 +23,7 @@ const no = () => { throw new NotMath(); };
  * The LaTeX for `text` if all of it is an expression that should become an equation, or null.
  * `made` lists equations in it that were converted earlier, as {from, to}, so that $2 + 3$ = 5 can become one.
  */
-export function toMath(text, made = []) {
+function toMath(text, made = []) {
   let i = 0, number = false, sign = false, equation = false, depth = 0;
   const lonely = []; // two letters side by side, as in mx + 5; only math in the right company
   const space = () => { const from = i; while (text[i] == " ") i++; return i > from; };

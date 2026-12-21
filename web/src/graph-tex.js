@@ -1,5 +1,6 @@
 // Graph lines are kept in the note as plain text, like "y = (x + 1)/2". While they are shown or typed they are math:
 // toTex turns a line into LaTeX to show it, and fromTex turns what was typed back into text for the note.
+import { SIGNS } from "./graph-math.js";
 
 const GREEK = {
   alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", varepsilon: "ε", zeta: "ζ", eta: "η", theta: "θ", vartheta: "ϑ",
@@ -44,7 +45,7 @@ function tokens(text, names) {
       continue;
     }
     if ((m = /^(<=|>=|\*\*|[-+*/^()|,=<>!{}[\]≤≥×·÷−])/.exec(rest))) {
-      out.push({ type: "op", value: { "≤": "<=", "≥": ">=", "×": "*", "·": "*", "÷": "/", "−": "-", "**": "^" }[m[0]] || m[0] });
+      out.push({ type: "op", value: SIGNS[m[0]] || m[0] });
       i += m[0].length;
       continue;
     }

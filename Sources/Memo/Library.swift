@@ -26,7 +26,7 @@ final class Library: ObservableObject {
     var changed: (() -> Void)?
 
     private let files = FileManager.default
-    /// How things are thrown away. The self-test swaps this out, to stay away from the real Trash.
+    /// How things are thrown away. The tests swap this out, to stay away from the real Trash.
     var discard: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
     private(set) lazy var history = History(library: self)
     private var stream: FSEventStreamRef?
@@ -41,12 +41,13 @@ final class Library: ObservableObject {
     static var standardRoot: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Memos", isDirectory: true)
     }
+    var imagesFolder: URL { root.appendingPathComponent(Self.imageFolder, isDirectory: true) }
     var dataFolder: URL { root.appendingPathComponent(".memo", isDirectory: true) }
 
     func open() {
         do {
             try files.createDirectory(at: dataFolder, withIntermediateDirectories: true)
-            try files.createDirectory(at: root.appendingPathComponent(Self.imageFolder), withIntermediateDirectories: true)
+            try files.createDirectory(at: imagesFolder, withIntermediateDirectories: true)
             _ = try files.contentsOfDirectory(atPath: root.path)
             problem = nil
         } catch {
@@ -99,14 +100,14 @@ final class Library: ObservableObject {
 
     /// The marker is a file inside the folder, so it goes wherever the folder goes.
     private func findSecrets() -> Set<String> {
-        Set(folders.filter { files.fileExists(atPath: url(.folder($0)).appendingPathComponent(ClaudeFiles.secretMarker).path) })
+        Set(folders.filter { ClaudeFiles.isMarkedSecret(url(.folder($0))) })
     }
     func isSecret(_ path: String) -> Bool {
         secrets.contains { path == $0 || path.hasPrefix($0 + "/") }
     }
     func setSecret(_ folder: String, _ on: Bool) {
         guard !folder.isEmpty else { return }
-        let marker = url(.folder(folder)).appendingPathComponent(ClaudeFiles.secretMarker)
+        let marker = ClaudeFiles.marker(in: url(.folder(folder)))
         if on { try? "This folder is Secret in Memo: the Claude app can't see it or anything in it. Deleting this file makes it Public.\n".write(to: marker, atomically: true, encoding: .utf8) }
         else { try? files.removeItem(at: marker) }
         secrets = findSecrets()
@@ -249,7 +250,7 @@ final class Library: ObservableObject {
     /// already have used this name: a number is taken while its file exists or any note still links to it.
     /// `kind` is img, or graph or diagram for the pictures Memo draws of those.
     private func nextImage(for note: String, type: String, kind: String = "img") throws -> URL {
-        let folder = root.appendingPathComponent(Self.imageFolder, isDirectory: true)
+        let folder = imagesFolder
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         let name = Self.imageName(for: note), prefix = (name + "_" + kind).folded
         func number(_ file: Substring) -> Int? { file.hasPrefix(prefix) ? Int(file.dropFirst(prefix.count).prefix { $0 != "." }) : nil }
@@ -273,8 +274,7 @@ final class Library: ObservableObject {
     }
     /// Files an image: moved there when it was dragged in, copied when it was pasted. One already in imgs is only linked.
     func addImage(_ source: URL, note: String, move: Bool) throws -> String {
-        let folder = root.appendingPathComponent(Self.imageFolder, isDirectory: true).standardizedFileURL
-        if source.standardizedFileURL.deletingLastPathComponent().path == folder.path { return link(source) }
+        if source.standardizedFileURL.deletingLastPathComponent().path == imagesFolder.standardizedFileURL.path { return link(source) }
         let url = try nextImage(for: note, type: source.pathExtension)
         if move { try files.moveItem(at: source, to: url) } else { try files.copyItem(at: source, to: url) }
         return link(url)
@@ -289,14 +289,13 @@ final class Library: ObservableObject {
     static func isPictureName(_ name: String) -> Bool {
         name.wholeMatch(of: /[^\/()\s]+_(graph|diagram)[0-9]+\.png/) != nil
     }
+    private var allPictures: [String: String] { (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: picturesFile))) ?? [:] }
     /// What each picture on file shows, {file name: fingerprint}, leaving out any whose file is gone.
     var pictures: [String: String] {
-        let all = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: picturesFile))) ?? [:]
-        let folder = root.appendingPathComponent(Self.imageFolder, isDirectory: true)
-        return all.filter { files.fileExists(atPath: folder.appendingPathComponent($0.key).path) }
+        allPictures.filter { files.fileExists(atPath: imagesFolder.appendingPathComponent($0.key).path) }
     }
     private func setPicture(_ name: String, _ hash: String?) {
-        var all = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: picturesFile))) ?? [:]
+        var all = allPictures
         all[name] = hash
         try? JSONEncoder().encode(all).write(to: picturesFile, options: .atomic)
     }
@@ -304,11 +303,10 @@ final class Library: ObservableObject {
     @discardableResult
     func savePicture(_ data: Data, kind: String, name: String?, hash: String, note: String) throws -> String {
         guard Self.pictureKinds.contains(kind), let image = NSBitmapImageRep(data: data), image.pixelsWide > 0 else { throw MemoError("That isn't a picture.") }
-        let folder = root.appendingPathComponent(Self.imageFolder, isDirectory: true)
         let url: URL
         if let name, Self.isPictureName(name) {
-            try files.createDirectory(at: folder, withIntermediateDirectories: true)
-            url = folder.appendingPathComponent(name)
+            try files.createDirectory(at: imagesFolder, withIntermediateDirectories: true)
+            url = imagesFolder.appendingPathComponent(name)
             // The same picture again changes nothing, so nothing is synced again either.
             if (try? Data(contentsOf: url)) == data { setPicture(name, hash); return name }
             try data.write(to: url, options: .atomic)
@@ -323,7 +321,7 @@ final class Library: ObservableObject {
     /// when no other note links to them.
     func dropPicture(_ name: String, from note: String) {
         guard Self.isPictureName(name) else { return }
-        let url = root.appendingPathComponent(Self.imageFolder, isDirectory: true).appendingPathComponent(name)
+        let url = imagesFolder.appendingPathComponent(name)
         let link = "\(Self.imageFolder)/\(name)".folded
         if notes.contains(where: { $0 != note && (try? read($0).folded.contains(link)) == true }) { return }
         try? files.removeItem(at: url)

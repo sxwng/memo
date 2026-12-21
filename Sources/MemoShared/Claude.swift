@@ -1,5 +1,8 @@
 import Foundation
 
+/// "1 note", "2 notes".
+public func counted(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
+
 /// Where Memo and its connector for the Claude app keep what they tell each other: ~/Library/Memo/claude.
 /// Memo writes connector.json (where the notes are, whether Claude may read them); the connector writes activity.json
 /// (when Claude started it and which notes it read). Neither is in the notes folder, so nothing here syncs to other Macs.
@@ -7,6 +10,9 @@ public enum ClaudeFiles {
     /// A folder with this file in it is Secret: the connector acts as if it and everything in it didn't exist.
     /// Being inside the folder, it stays with it through renames and moves, in Memo, Finder or iCloud.
     public static let secretMarker = ".memo-secret"
+    public static func marker(in folder: URL) -> URL { folder.appendingPathComponent(secretMarker) }
+    /// Whether `folder` itself is marked Secret. What is inside a Secret folder isn't marked, but is Secret too.
+    public static func isMarkedSecret(_ folder: URL) -> Bool { FileManager.default.fileExists(atPath: marker(in: folder).path) }
     public static let serverName = "memo"
     public static var standardHome: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Memo/claude", isDirectory: true)
@@ -116,19 +122,6 @@ public struct ClaudeActivity: Codable, Equatable {
     /// "a", "a and b", "a, b and c".
     public static func list(_ items: [String]) -> String {
         items.count < 2 ? items.joined() : items.dropLast().joined(separator: ", ") + " and " + items.last!
-    }
-}
-
-/// Which folders Claude can't see.
-public enum SecretFolders {
-    /// Whether the folder at `path` (relative to `root`; "" is the notes folder itself), or one it is in, is Secret.
-    public static func isSecret(_ path: String, root: URL) -> Bool {
-        var folder = root
-        for part in path.split(separator: "/") {
-            folder.appendPathComponent(String(part), isDirectory: true)
-            if FileManager.default.fileExists(atPath: folder.appendingPathComponent(ClaudeFiles.secretMarker).path) { return true }
-        }
-        return false
     }
 }
 

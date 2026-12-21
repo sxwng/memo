@@ -43,6 +43,7 @@ import SwiftUI
     test("Settings", "accent color, text size and guides change the page") { t in
         let editor = try await t.open("N", "- a\n    - b\n[x] c\n\nend")
         await t.blur(editor)
+        t.w.settings.value.appearance = .dark // where the eight colors are used just as they are
         t.w.settings.value.accent = "#4CA866"; t.w.settings.value.fontSize = 22
         await t.pause(120)
         t.equal(await t.css(editor, ".md-box.on", "background-color"), "rgb(76, 168, 102)")
@@ -135,7 +136,7 @@ import SwiftUI
         t.w.showSettings = true // the sheet; this copy of its content can be typed in
         defer { t.w.showSettings = false; holder.orderOut(nil) }
         await t.pause(300)
-        func fields(_ v: NSView) -> [NSTextField] { (v as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? v.subviews.flatMap(fields) }
+        @MainActor func fields(_ v: NSView) -> [NSTextField] { (v as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? v.subviews.flatMap(fields) }
         let found = fields(view)
         guard found.count == 2 else { throw TestFailure(message: "\(found.count) fields") }
         for (field, text) in zip(found, ["brb", "be right back"]) {

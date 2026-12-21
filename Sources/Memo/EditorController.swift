@@ -2,77 +2,6 @@ import AppKit
 import WebKit
 import UniformTypeIdentifiers
 
-/// Serves the editor page (memo://app/…) and the files in Memos (memo://files/…), so nothing needs a web server.
-final class PageFiles: NSObject, WKURLSchemeHandler {
-    private let pages: URL, notes: URL, printing: Bool
-    private var waiting: Set<ObjectIdentifier> = []
-    private let shrinking = OperationQueue()
-    /// When printing, pictures come no larger than a page needs.
-    init(pages: URL, notes: URL, printing: Bool = false) {
-        self.pages = pages.standardizedFileURL; self.notes = notes.standardizedFileURL; self.printing = printing
-        shrinking.maxConcurrentOperationCount = 4 // each holds a whole photo in memory
-        shrinking.qualityOfService = .userInitiated
-    }
-
-    func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
-        guard let url = task.request.url, let host = url.host() else { return fail(task) }
-        let base = host == "app" ? pages : notes
-        let file = base.appendingPathComponent(url.path(percentEncoded: false)).standardizedFileURL.resolvingSymlinksInPath()
-        // Only what is inside the two folders, and never Memo's own hidden data.
-        guard file.path.hasPrefix(base.resolvingSymlinksInPath().path + "/"), !file.pathComponents.contains(".memo") else { return fail(task) }
-        if host == "app" { return answer(task, url, file, try? Data(contentsOf: file)) }
-        // Read in the background: shrinking takes a moment for each photo, and in iCloud Drive a file may still have to download.
-        let id = ObjectIdentifier(task), shrink = printing && Library.isImage(file)
-        waiting.insert(id)
-        shrinking.addOperation {
-            let data = try? Data(contentsOf: file), small = shrink ? data.flatMap(PrintPicture.smaller) : nil
-            DispatchQueue.main.async { [self] in
-                guard waiting.remove(id) != nil else { return } // the page no longer wants it
-                answer(task, url, file, small?.data ?? data, type: small?.type)
-            }
-        }
-    }
-    private func answer(_ task: WKURLSchemeTask, _ url: URL, _ file: URL, _ data: Data?, type: String? = nil) {
-        guard let data else { return fail(task) }
-        let type = type ?? UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-        let headers = ["Content-Type": type.hasPrefix("text/") ? type + "; charset=utf-8" : type, "Content-Length": "\(data.count)", "Cache-Control": "no-cache"]
-        task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!)
-        task.didReceive(data)
-        task.didFinish()
-    }
-    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) { waiting.remove(ObjectIdentifier(task)) }
-    private func fail(_ task: WKURLSchemeTask) { task.didFailWithError(URLError(.fileDoesNotExist)) }
-}
-
-/// The editor's web view: lets Memo's menu shortcuts through first, and files images that are dropped on it.
-final class EditorWebView: WKWebView {
-    var dropped: ((NSPasteboard, NSPoint) -> Bool)?
-    var accepts: ((NSPasteboard) -> Bool)?
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return true }
-        return super.performKeyEquivalent(with: event)
-    }
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        accepts?(sender.draggingPasteboard) == true ? operation(sender) : super.draggingEntered(sender)
-    }
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        accepts?(sender.draggingPasteboard) == true ? operation(sender) : super.draggingUpdated(sender)
-    }
-    private func operation(_ sender: NSDraggingInfo) -> NSDragOperation {
-        let allowed = sender.draggingSourceOperationMask
-        return allowed.contains(.move) ? .move : allowed.contains(.copy) ? .copy : allowed.contains(.generic) ? .generic : .link
-    }
-    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        accepts?(sender.draggingPasteboard) == true ? true : super.prepareForDragOperation(sender)
-    }
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard accepts?(sender.draggingPasteboard) == true else { return super.performDragOperation(sender) }
-        let point = convert(sender.draggingLocation, from: nil)
-        return dropped?(sender.draggingPasteboard, isFlipped ? point : NSPoint(x: point.x, y: bounds.height - point.y)) ?? false
-    }
-}
-
 struct NoteStats: Equatable { var words = 0, characters = 0; var selectedWords: Int?, selectedCharacters: Int? }
 
 /// One open note: its page, its saving, and its code session.
@@ -88,9 +17,8 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     private unowned let workspace: Workspace
     private var library: Library { workspace.library }
     private var pageReady = false
-    private var saved = ""
     /// The note's text as it was last saved.
-    var savedText: String { saved }
+    private(set) var savedText = ""
     /// When the first edit was made that no version has yet.
     private var changedSince: Date?
     private var versionTimer: DispatchWorkItem?
@@ -173,7 +101,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
             session.run(.init(cell: cell, language: language, code: code))
         case "stop": session.stop(body["cell"] as? String)
         case "stdin": session.input(text)
-        case "copy": NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
+        case "copy": NSPasteboard.put(text)
         case "rename": workspace.rename(.note(path), to: body["title"] as? String ?? "") { [weak self] in self?.sendInfo() }
         case "open": open(kind: body["kind"] as? String ?? "", target: body["target"] as? String ?? "")
         case "pasteImage": paste(fallback: text)
@@ -190,10 +118,10 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     }
 
     private func load() {
-        do { saved = try library.read(path) } catch { workspace.show(error); saved = "" }
+        do { savedText = try library.read(path) } catch { workspace.show(error); savedText = "" }
         sendSettings()
         let info = info()
-        call("memo.load(note)", ["note": ["text": saved, "title": title, "path": path, "folder": folder, "notes": library.notes,
+        call("memo.load(note)", ["note": ["text": savedText, "title": title, "path": path, "folder": folder, "notes": library.notes,
                                           "created": info["created"]!, "modified": info["modified"]!, "focus": focus ?? "", "pictures": library.pictures]]) { [weak self] _ in
             guard let self else { return }
             isReady = true
@@ -212,7 +140,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     func sendSettings() {
         let s = workspace.settings.value, theme = workspace.settings.theme
         web.underPageBackgroundColor = NSColor(theme.page)
-        call("memo.setSettings(settings)", ["settings": ["dark": theme.dark, "accent": s.accent, "accentText": NSColor(hex: s.accent).readableText,
+        call("memo.setSettings(settings)", ["settings": ["dark": theme.dark, "accent": theme.accentShown, "accentInk": theme.accentInk, "accentText": theme.accentTextHex,
                                                          "fontSize": s.fontSize, "guides": s.indentGuides, "tabSize": s.codeTabSize,
                                                          "closePairs": s.closePairs, "checkSpelling": s.checkSpelling, "autoMath": s.autoMath,
                                                          "replacements": Replacements.active(s).map { [$0.key, $0.value] }, "pictures": s.savePictures]])
@@ -231,16 +159,16 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     // MARK: saving
 
     private func save(_ text: String) {
-        guard text != saved else { return }
+        guard text != savedText else { return }
         do {
             // If another app changed the file since it was last read, keep that version beside this one.
-            if library.exists(.note(path)), let disk = try? library.read(path), disk != saved, disk != text {
+            if library.exists(.note(path)), let disk = try? library.read(path), disk != savedText, disk != text {
                 let copy = try library.createNote(in: folder, name: "\(title) (other version)", text: disk)
                 workspace.notify("“\(title)” was also changed outside Memo. That version is saved as “\(copy.name)”.")
             }
-            let before = saved, modified = library.dates(path)?.modified ?? Date()
+            let before = savedText, modified = library.dates(path)?.modified ?? Date()
             try library.write(text, to: path)
-            saved = text
+            savedText = text
             sendInfo()
             if changedSince == nil {
                 // The text from before the first edit is worth keeping too, such as what another app wrote.
@@ -270,7 +198,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         versionTimer?.cancel()
         guard changedSince != nil, library.exists(.note(path)) else { return }
         changedSince = nil
-        saveVersion(saved)
+        saveVersion(savedText)
         workspace.historyChanged(self)
     }
 
@@ -285,8 +213,8 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
 
     /// Called when files changed on disk: shows another app's edits, unless there is unsaved typing here.
     func reloadIfChanged() {
-        guard isReady, !dirty, let disk = try? library.read(path), disk != saved else { return }
-        saved = disk
+        guard isReady, !dirty, let disk = try? library.read(path), disk != savedText else { return }
+        savedText = disk
         call("memo.setText(text)", ["text": disk])
         sendInfo()
     }
@@ -311,7 +239,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     private func open(kind: String, target: String) {
         switch kind {
         case "note": workspace.open(target, newTab: true)
-        case "web": if let url = URL(string: target), ["http", "https", "mailto"].contains(url.scheme?.lowercased()) { workspace.openInBrowser(url) }
+        case "web": if let url = URL(string: target), url.isWebLink { workspace.openInBrowser(url) }
         case "file":
             let url = URL(fileURLWithPath: (target as NSString).expandingTildeInPath)
             if FileManager.default.fileExists(atPath: url.path) { workspace.selectInFinder(url) }
@@ -327,7 +255,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     }
     /// Links inside an HTML block's page open in the browser, only when clicked.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if action.navigationType == .linkActivated, let url = action.request.url, ["http", "https", "mailto"].contains(url.scheme?.lowercased()) { workspace.openInBrowser(url) }
+        if action.navigationType == .linkActivated, let url = action.request.url, url.isWebLink { workspace.openInBrowser(url) }
         return nil
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

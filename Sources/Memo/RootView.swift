@@ -69,24 +69,6 @@ struct RootView: View {
     }
 }
 
-/// The other choice beside an AccentButton: the same size, without the color.
-struct OutlineButton: ButtonStyle {
-    var theme: Theme
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 13, weight: .medium)).foregroundStyle(theme.text).padding(.horizontal, 14).padding(.vertical, 6)
-            .background(configuration.isPressed ? theme.selected : theme.hover, in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(theme.line))
-    }
-}
-
-struct AccentButton: ButtonStyle {
-    var theme: Theme
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 13, weight: .medium)).foregroundStyle(theme.accentText).padding(.horizontal, 14).padding(.vertical, 6)
-            .background(theme.accent.opacity(configuration.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: 7))
-    }
-}
-
 struct TabBar: View {
     @EnvironmentObject var workspace: Workspace
     var theme: Theme
@@ -107,7 +89,7 @@ struct TabBar: View {
         }
         .padding(.leading, workspace.sidebarVisible ? 8 : 82).padding(.trailing, 8).frame(height: 38)
         .background(theme.side)
-        .overlay(alignment: .bottom) { Rectangle().fill(theme.line).frame(height: 1) }
+        .ruled(.bottom, theme)
     }
 }
 
@@ -177,7 +159,7 @@ struct FormatBar: View {
             button(.exportPDF, "arrow.down.doc")
         }
         .padding(.horizontal, 10).frame(height: 34)
-        .overlay(alignment: .bottom) { Rectangle().fill(theme.line).frame(height: 1) }
+        .ruled(.bottom, theme)
         .tipLabels(tips, theme)
         .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in tips.dismiss() }
     }
@@ -208,7 +190,7 @@ struct StatusBar: View {
             if s.showCharacters { Text(count(stats.characters, stats.selectedCharacters, "character")) }
         }
         .font(.system(size: 11)).monospacedDigit().foregroundStyle(theme.muted).padding(.horizontal, 14).frame(height: 26)
-        .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
+        .ruled(.top, theme)
     }
     private func count(_ all: Int, _ selected: Int?, _ noun: String) -> String {
         let total = "\(all.formatted()) \(noun)\(all == 1 ? "" : "s")"
@@ -223,7 +205,7 @@ struct NoticeView: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(notice.text).font(.system(size: 12.5)).lineLimit(3)
-            if let action = notice.action { Button(action.label) { action.run(); workspace.notice = nil }.buttonStyle(.plain).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.accent) }
+            if let action = notice.action { Button(action.label) { action.run(); workspace.notice = nil }.buttonStyle(.plain).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.accentWords) }
             Button { workspace.notice = nil } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(theme.muted) }.buttonStyle(.plain).accessibilityLabel("Dismiss")
         }
         .padding(.horizontal, 14).padding(.vertical, 9).frame(maxWidth: 560)

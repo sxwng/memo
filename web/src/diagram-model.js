@@ -4,11 +4,10 @@
 //   start: Open the app @ 40,40 {round, green}
 //   check: Signed in? @ 240,40 160x90 {diamond}
 //   start -> check: first {dashed}
-import { escapeHTML } from "./html.js";
+import { escapeHTML } from "./text.js";
 
 export const SHAPES = [["box", "Box"], ["round", "Rounded"], ["oval", "Oval"], ["diamond", "Diamond"], ["note", "Note"], ["text", "Text only"]];
 export const COLORS = ["gray", "blue", "green", "yellow", "red", "purple"];
-const ARROWS = ["->", "<->", "--"];
 const ID = "[\\p{L}\\p{N}_]+", TRAITS = "(?:\\s*\\{([^{}]*)\\})?\\s*$";
 const EDGE = new RegExp(`^\\s*(${ID})\\s*(<->|-->|->|--|<-)\\s*(${ID})\\s*(?::\\s*(.*?))?${TRAITS}`, "u");
 const NODE = new RegExp(`^\\s*(${ID})\\s*(?::\\s*(.*?))?(?:\\s*@\\s*(-?\\d+(?:\\.\\d+)?)\\s*,\\s*(-?\\d+(?:\\.\\d+)?)(?:\\s+(\\d+)x(\\d+))?)?${TRAITS}`, "u");
@@ -68,7 +67,7 @@ export function newID(model) {
 
 let canvas = null;
 /** How wide text is, in the diagram's font. Guessed where there is no page (in the tests). */
-export function measure(text) {
+function measure(text) {
   if (typeof document == "undefined" || !document.createElement("canvas").getContext) return text.length * 7.4;
   canvas ||= document.createElement("canvas").getContext("2d");
   if (!canvas) return text.length * 7.4;
@@ -226,7 +225,7 @@ const PICTURE_STYLE = `.dg { --ink: #7c7c88; --fill: #f7f7f9; font: 14px -apple-
 .dg-head { fill: var(--ink); stroke: none; } .dg-back { fill: #ffffff; }`;
 
 /** The diagram as an SVG file of its own, on white, and its size: {svg, width, height}, or null if it is empty. */
-export function diagramSVG(source) {
+function diagramSVG(source) {
   const model = parseDiagram(source);
   placeNodes(model);
   const b = bounds(model);

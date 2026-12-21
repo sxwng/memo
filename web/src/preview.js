@@ -13,6 +13,7 @@ import { EmbedWidget, readEmbed, leaveBlock } from "./embed.js";
 import { pictureAfter } from "./pictures.js";
 import { context, redraw } from "./context.js";
 import { send } from "./bridge.js";
+import { make, tool } from "./dom.js";
 
 // MARK: where the cursor is, for showing symbols
 
@@ -32,7 +33,7 @@ export const reveal = StateField.define({
   },
 });
 
-export const freezeWhileDragging = [
+const freezeWhileDragging = [
   EditorView.domEventHandlers({
     mousedown(event, view) {
       if (event.button) return;
@@ -122,7 +123,7 @@ class CheckWidget extends WidgetType {
 }
 
 /** [-] and [x] swap; a standard "- [ ]" box goes back to [ ]. */
-export function toggleCheck(view, line) {
+function toggleCheck(view, line) {
   const info = parseLine(line.text);
   if (info.kind != "check") return false;
   const at = line.from + info.box + 1;
@@ -211,22 +212,14 @@ class FenceWidget extends WidgetType {
         view.dispatch({ changes: { from: line.from + ticks.length, to: line.to, insert: select.value } });
       });
     }
-    dom.appendChild(document.createElement("span")).className = "grow";
+    make(dom, "span", "grow");
     if (embed) {
-      const b = dom.appendChild(document.createElement("button"));
-      b.type = "button"; b.className = "run"; b.textContent = "Done"; b.title = `Show the ${embed.label.toLowerCase()} (Shift-Return)`;
-      b.addEventListener("mousedown", (e) => e.preventDefault());
-      b.addEventListener("click", () => leaveBlock(view, syntaxTree(view.state).resolveInner(at(), 1)));
+      tool(dom, "Done", `Show the ${embed.label.toLowerCase()} (Shift-Return)`, () => leaveBlock(view, syntaxTree(view.state).resolveInner(at(), 1)), "run");
     }
     if (language) {
       const busy = this.status == "running" || this.status == "queued";
-      const b = dom.appendChild(document.createElement("button"));
-      b.type = "button";
-      b.className = busy ? "stop" : "run";
-      b.textContent = busy ? "Stop" : "Run";
-      b.title = busy ? "Stop this block" : `Run this ${language.label} block (Shift-Return)`;
-      b.addEventListener("mousedown", (e) => e.preventDefault());
-      b.addEventListener("click", () => dom.dispatchEvent(new CustomEvent(busy ? "memo-stop" : "memo-run", { bubbles: true, detail: at() })));
+      tool(dom, busy ? "Stop" : "Run", busy ? "Stop this block" : `Run this ${language.label} block (Shift-Return)`,
+        () => dom.dispatchEvent(new CustomEvent(busy ? "memo-stop" : "memo-run", { bubbles: true, detail: at() })), busy ? "stop" : "run");
     }
     return dom;
   }
@@ -286,12 +279,7 @@ class TableWidget extends WidgetType {
     let active = null; // {row, column}
     const bar = document.createElement("div");
     bar.className = "md-table-bar";
-    const tool = (label, title, action) => {
-      const b = bar.appendChild(document.createElement("button"));
-      b.type = "button"; b.textContent = label; b.title = title;
-      b.addEventListener("mousedown", (e) => e.preventDefault());
-      b.addEventListener("click", () => { const at = active; commitCell(); action(at); });
-    };
+    const button = (label, title, action) => tool(bar, label, title, () => { const at = active; commitCell(); action(at); });
     const alive = () => view.contentDOM.querySelectorAll(".md-table-wrap");
     // Committing a cell redraws the table, so tools act on the widget that is on the page afterwards.
     const onCurrent = (run) => (at) => {
@@ -299,11 +287,11 @@ class TableWidget extends WidgetType {
       for (const other of alive()) if (view.posAtDOM(other) == start && other.memoRewrite) return run(other.memoRewrite, at);
       run(rewrite, at);
     };
-    tool("+ Row", "Add a row below", onCurrent((rw, at) => rw((rows) => rows.splice(at.row + 1, 0, Array(rows[0].length).fill("")), { row: at.row + 1, column: at.column })));
-    tool("+ Column", "Add a column to the right", onCurrent((rw, at) => rw((rows, align) => { rows.forEach((r) => r.splice(at.column + 1, 0, "")); align.splice(at.column + 1, 0, ""); }, { row: at.row, column: at.column + 1 })));
-    tool("− Row", "Delete this row", onCurrent((rw, at) => rw((rows) => rows.splice(at.row, 1), null)));
-    tool("− Column", "Delete this column", onCurrent((rw, at) => rw((rows, align) => { rows.forEach((r) => r.splice(at.column, 1)); align.splice(at.column, 1); }, null)));
-    tool("Edit as text", "Show this table's Markdown", () => { view.dispatch({ selection: { anchor: from() } }); view.focus(); });
+    button("+ Row", "Add a row below", onCurrent((rw, at) => rw((rows) => rows.splice(at.row + 1, 0, Array(rows[0].length).fill("")), { row: at.row + 1, column: at.column })));
+    button("+ Column", "Add a column to the right", onCurrent((rw, at) => rw((rows, align) => { rows.forEach((r) => r.splice(at.column + 1, 0, "")); align.splice(at.column + 1, 0, ""); }, { row: at.row, column: at.column + 1 })));
+    button("− Row", "Delete this row", onCurrent((rw, at) => rw((rows) => rows.splice(at.row, 1), null)));
+    button("− Column", "Delete this column", onCurrent((rw, at) => rw((rows, align) => { rows.forEach((r) => r.splice(at.column, 1)); align.splice(at.column, 1); }, null)));
+    button("Edit as text", "Show this table's Markdown", () => { view.dispatch({ selection: { anchor: from() } }); view.focus(); });
     wrap.append(bar, dom);
     wrap.memoRewrite = rewrite;
 
@@ -374,8 +362,8 @@ class TableWidget extends WidgetType {
           } else if (e.key == "Enter") {
             e.preventDefault();
             if (row < last) go(row + 1, column);
-            else { commit(); leave(1); }
-          } else if (e.key == "Escape") { e.preventDefault(); commit(); leave(1); }
+            else { commit(); leave(); }
+          } else if (e.key == "Escape") { e.preventDefault(); commit(); leave(); }
           else if (e.key == "ArrowDown" && row < last) { e.preventDefault(); go(row + 1, column); }
           else if (e.key == "ArrowUp" && row > 0) { e.preventDefault(); go(row - 1, column); }
           e.stopPropagation();
@@ -388,13 +376,7 @@ class TableWidget extends WidgetType {
       }
     });
     /** Puts the cursor on the line after the table, adding one if the note ends here. */
-    const leave = () => {
-      const doc = view.state.doc, end = doc.lineAt(Math.min(doc.length, tableEnd(view, start0())));
-      if (end.number == doc.lines) view.dispatch({ changes: { from: doc.length, insert: "\n" }, selection: { anchor: doc.length + 1 } });
-      else view.dispatch({ selection: { anchor: end.to + 1 } });
-      view.focus();
-    };
-    const start0 = () => (wrap.isConnected ? from() : lastStart);
+    const leave = () => leaveBlock(view, { to: Math.min(view.state.doc.length, tableEnd(view, wrap.isConnected ? from() : lastStart)) });
     let lastStart = 0;
     queueMicrotask(() => {
       if (!wrap.isConnected) return;
@@ -419,7 +401,7 @@ function tableEnd(view, pos) {
 
 // MARK: links
 
-export function openLink(text) {
+function openLink(text) {
   const link = resolveLink(text, context.folder, context.index);
   if (link) send("open", link);
 }

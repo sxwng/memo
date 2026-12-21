@@ -1,26 +1,5 @@
 import SwiftUI
 
-/// A small borderless button with an icon.
-struct IconButton: View {
-    var symbol: String
-    var help: String
-    var theme: Theme
-    var size: CGFloat = 13
-    var on = false
-    /// Off for buttons that have a label of Memo's own (see Tips).
-    var systemTip = true
-    var action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: size)).foregroundStyle(on ? theme.accent : theme.muted)
-                .frame(width: size + 13, height: size + 12)
-                .background(hovering ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(systemTip ? help : "").accessibilityLabel(help).onHover { hovering = $0 }
-    }
-}
-
 struct Sidebar: View {
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var settings: SettingsStore
@@ -46,7 +25,9 @@ struct Sidebar: View {
 
             HStack(spacing: 5) {
                 Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(theme.muted)
-                TextField("Search", text: $search.query).textFieldStyle(.plain).font(.system(size: 13)).focused($searching)
+                TextField("Search", text: $search.query, prompt: Text("")).textFieldStyle(.plain).font(.system(size: 13)).focused($searching)
+                    // Not the field's own placeholder: macOS draws that too pale to read.
+                    .overlay(alignment: .leading) { if search.query.isEmpty { Text("Search").font(.system(size: 13)).foregroundStyle(theme.muted).allowsHitTesting(false).accessibilityHidden(true) } }
                     .onExitCommand { search.clear(); searching = false }
                 if search.isActive {
                     Button { search.clear() } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 11)).foregroundStyle(theme.muted) }.buttonStyle(.plain).help("Clear search")
@@ -77,7 +58,7 @@ struct Sidebar: View {
                 VStack(alignment: .leading, spacing: 1) {
                     ForEach(rows) { SidebarRow(item: $0.item, depth: $0.depth, theme: theme, color: library.colors[$0.item.ref.path]) }
                     if rows.isEmpty {
-                        Text("No notes yet.\nPress ⌘N to write one.").font(.system(size: 12)).foregroundStyle(theme.muted).padding(12)
+                        Text("No notes yet.\nPress ⌘N to write one.").note(theme).padding(12)
                     }
                     // The empty space below the list is the top level: drop here to take something out of its folder.
                     Color.clear.frame(minHeight: max(40, space.size.height - CGFloat(rows.count) * 27 - 16)).contentShape(Rectangle())
@@ -88,17 +69,12 @@ struct Sidebar: View {
                             Divider()
                             Button("Show Memos in Finder") { workspace.showInFinder(.folder("")) }
                         }
-                        .dropDestination(for: String.self) { tokens, _ in drop(tokens) } isTargeted: { rootTargeted = $0 }
+                        .dropDestination(for: String.self) { tokens, _ in workspace.drop(tokens, into: "") } isTargeted: { rootTargeted = $0 }
                 }
                 .padding(8)
             }
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(theme.accent, lineWidth: rootTargeted ? 2 : 0).padding(4).allowsHitTesting(false))
         }
-    }
-    private func drop(_ tokens: [String]) -> Bool {
-        let refs = tokens.compactMap(Ref.init(token:))
-        refs.forEach { workspace.move($0, into: "") }
-        return !refs.isEmpty
     }
 }
 
@@ -117,7 +93,7 @@ struct SidebarRow: View {
             Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(theme.muted)
                 .rotationEffect(.degrees(open ? 90 : 0)).frame(width: 11).opacity(ref.isFolder ? 1 : 0)
             Image(systemName: ref.isFolder ? "folder.fill" : "doc.text").font(.system(size: 12))
-                .foregroundStyle(ref.isFolder ? color.map { Color(hex: $0) } ?? theme.accent : theme.muted).frame(width: 17)
+                .foregroundStyle(ref.isFolder ? color.map(theme.visible) ?? theme.accent : theme.muted).frame(width: 17)
             Text(item.name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).foregroundStyle(theme.text)
             Spacer(minLength: 0)
             if ref.isFolder, workspace.library.secrets.contains(ref.path) {
@@ -134,10 +110,9 @@ struct SidebarRow: View {
         .draggable(ref.token) { Label(item.name, systemImage: ref.isFolder ? "folder.fill" : "doc.text").padding(6) }
         // Dropping on a folder puts things in it; dropping on a note puts them beside it.
         .dropDestination(for: String.self) { tokens, _ in
-            let refs = tokens.compactMap(Ref.init(token:))
-            refs.forEach { workspace.move($0, into: ref.isFolder ? ref.path : ref.parent) }
-            if ref.isFolder, !refs.isEmpty { workspace.expanded.insert(ref.path) }
-            return !refs.isEmpty
+            let dropped = workspace.drop(tokens, into: ref.isFolder ? ref.path : ref.parent)
+            if ref.isFolder, dropped { workspace.expanded.insert(ref.path) }
+            return dropped
         } isTargeted: { targeted = $0 && ref.isFolder }
         .popover(isPresented: Binding(get: { workspace.options == ref }, set: { if !$0, workspace.options == ref { workspace.options = nil } }), arrowEdge: .trailing) {
             ItemOptions(item: item, color: color, theme: theme)
@@ -154,10 +129,7 @@ struct SidebarRow: View {
                 Divider()
                 let library = workspace.library, own = library.secrets.contains(ref.path)
                 Button(own ? "Make Public" : "Make Secret") { library.setSecret(ref.path, !own) }.disabled(!own && library.isSecret(ref.path))
-                Button("Copy Instructions for a Claude Project") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(ClaudeLink.projectInstructions(for: ref.path), forType: .string)
-                }.disabled(library.isSecret(ref.path))
+                Button("Copy Instructions for a Claude Project") { NSPasteboard.put(ClaudeLink.projectInstructions(for: ref.path)) }.disabled(library.isSecret(ref.path))
             }
             Divider()
             Button("Move to Trash") { workspace.trash(ref) }
@@ -188,17 +160,7 @@ struct ItemOptions: View {
         VStack(alignment: .leading, spacing: 10) {
             TextField("Name", text: $name).textFieldStyle(.roundedBorder).focused($naming).onSubmit(rename)
             if ref.isFolder {
-                HStack(spacing: 7) {
-                    ForEach(Settings.accents, id: \.hex) { choice in
-                        let on = (color ?? settings.value.accent) == choice.hex
-                        Button { workspace.library.setColor(choice.hex, for: ref.path) } label: {
-                            Circle().fill(Color(hex: choice.hex)).frame(width: 17, height: 17)
-                                .overlay(Circle().strokeBorder(theme.text.opacity(on ? 0.85 : 0), lineWidth: 2))
-                        }.buttonStyle(.plain).help(choice.name).accessibilityLabel(choice.name)
-                    }
-                    ColorPicker("", selection: Binding(get: { Color(hex: color ?? settings.value.accent) }, set: { workspace.library.setColor(NSColor($0).hex, for: ref.path) }), supportsOpacity: false)
-                        .labelsHidden().controlSize(.mini).help("Another color")
-                }
+                AccentSlider(label: "Folder color", theme: theme, hex: Binding(get: { color ?? settings.value.accent }, set: { workspace.library.setColor($0, for: ref.path) }))
             }
             Divider()
             if !ref.isFolder { action("Open in New Tab", "plus.square.on.square") { workspace.open(ref.path, newTab: true) } }
@@ -208,7 +170,7 @@ struct ItemOptions: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Created \(settings.value.dayAndTime(item.created))")
                 Text("Last modified \(settings.value.dayAndTime(item.modified))")
-            }.font(.system(size: 11)).foregroundStyle(.secondary)
+            }.font(.system(size: 11)).foregroundStyle(theme.muted)
         }
         .padding(14).frame(width: 260)
         .onAppear { name = item.name; DispatchQueue.main.async { naming = true } }

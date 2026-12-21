@@ -35,6 +35,16 @@ extension String {
     var folded: String { precomposedStringWithCanonicalMapping.lowercased() }
 }
 
+extension URL {
+    /// Whether it may be opened in the browser: a web page or a mail address, not a file or another app's link.
+    var isWebLink: Bool { ["http", "https", "mailto"].contains(scheme?.lowercased()) }
+}
+
+extension NSPasteboard {
+    /// Copies text, as ⌘C does.
+    static func put(_ text: String) { general.clearContents(); general.setString(text, forType: .string) }
+}
+
 extension NSColor {
     convenience init(hex: String) {
         let value = UInt32(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? 0x9B87F5
@@ -46,23 +56,50 @@ extension NSColor {
     }
     /// White or near-black, whichever reads better on this color.
     var readableText: String {
-        let c = usingColorSpace(.sRGB) ?? self
-        return 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent > 0.68 ? "#1F1F23" : "#FFFFFF"
+        let own = RGB(hex: hex)
+        return own.contrast(RGB(hex: "#1F1F23")) >= own.contrast(RGB(hex: "#FFFFFF")) ? "#1F1F23" : "#FFFFFF"
     }
 }
 extension Color { init(hex: String) { self.init(nsColor: NSColor(hex: hex)) } }
 
-/// The interface's colors: dark grey or white, plus the chosen accent.
+/// The interface's colors: dark grey or white, plus the chosen accent. Everything written in them can be read on every
+/// surface here (a contrast of 4.5), and icons and buttons stand out (3); the tests check each pair. The editor's page
+/// has the same greys in style.css.
 struct Theme {
     var dark: Bool
+    /// The accent as it was picked. What is drawn is accentShown and accentInk, which this mode's background may darken or lighten.
     var accentHex: String
-    var accent: Color { Color(hex: accentHex) }
-    var accentText: Color { Color(hex: NSColor(hex: accentHex).readableText) }
-    var page: Color { Color(hex: dark ? "#242426" : "#FFFFFF") }
-    var side: Color { Color(hex: dark ? "#1C1C1E" : "#F7F7F9") }
-    var text: Color { Color(hex: dark ? "#DEDEDF" : "#1F1F23") }
-    var muted: Color { Color(hex: dark ? "#95959D" : "#7C7C85") }
+
+    var pageHex: String { dark ? "#242426" : "#FFFFFF" }
+    var sideHex: String { dark ? "#1C1C1E" : "#F7F7F9" }
+    var textHex: String { dark ? "#DEDEDF" : "#1F1F23" }
+    var mutedHex: String { dark ? "#AFAFB7" : "#5C5C65" }
+    var hoverHex: String { dark ? "#2E2E31" : "#ECECF0" }
+    var errorHex: String { dark ? "#FF8A8A" : "#B3282F" }
+    var goodHex: String { dark ? "#5DBB78" : "#2F8548" }
+    /// What things are drawn on, here and in the editor (whose hover and code header are a little lighter when dark).
+    var surfaces: [RGB] { [pageHex, sideHex, hoverHex, dark ? "#303033" : "#EFEFF3"].map(RGB.init(hex:)) }
+
+    /// For icons, buttons and marks.
+    var accentShown: String { visibleHex(accentHex) }
+    /// For words, such as links.
+    var accentInk: String { RGB(hex: accentHex).standingOut(from: surfaces, by: 4.5, dark: dark).hex }
+    /// For words on the accent.
+    var accentTextHex: String { NSColor(hex: accentShown).readableText }
+    func visibleHex(_ hex: String) -> String { RGB(hex: hex).standingOut(from: surfaces, by: 3, dark: dark).hex }
+
+    var accent: Color { Color(hex: accentShown) }
+    var accentWords: Color { Color(hex: accentInk) }
+    var accentText: Color { Color(hex: accentTextHex) }
+    func visible(_ hex: String) -> Color { Color(hex: visibleHex(hex)) }
+    var page: Color { Color(hex: pageHex) }
+    var side: Color { Color(hex: sideHex) }
+    var text: Color { Color(hex: textHex) }
+    var muted: Color { Color(hex: mutedHex) }
     var line: Color { Color(hex: dark ? "#38383C" : "#E6E6EA") }
-    var hover: Color { Color(hex: dark ? "#2E2E31" : "#ECECF0") }
-    var selected: Color { accent.opacity(dark ? 0.26 : 0.2) }
+    var hover: Color { Color(hex: hoverHex) }
+    var error: Color { Color(hex: errorHex) }
+    var good: Color { Color(hex: goodHex) }
+    var selectedOpacity: Double { dark ? 0.22 : 0.2 }
+    var selected: Color { accent.opacity(selectedOpacity) }
 }

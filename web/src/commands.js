@@ -128,57 +128,50 @@ export const insertMath = (view) => (view.state.selection.main.empty ? insertBlo
 
 // MARK: Return
 
+/** The items of the numbered list `of` belongs to, from line `n` on (or back, with step -1), as [line, info]. Items
+ * further in belong to lists of their own; an empty line, or anything else as far out, ends the list. */
+function* listItems(doc, n, of, step = 1) {
+  for (let m = n; m >= 1 && m <= doc.lines; m += step) {
+    const line = doc.line(m), info = parseLine(line.text);
+    if (!line.text.trim() || info.columns < of.columns) return;
+    if (info.columns > of.columns) continue;
+    if (info.kind != "number" || info.style != of.style) return;
+    yield [line, info];
+  }
+}
+/** The change that gives an item another number. */
+function numbered(line, info, number) {
+  const from = line.from + info.markFrom;
+  return { from, to: from + numberMarker(info.number, info.style).length, insert: numberMarker(number, info.style) };
+}
+
+/** After an item numbered `inserted` was put under `line`: the later items that counted on from there move up by one. */
 function renumber(state, line, info, inserted) {
-  // Later items of the same list move up by one.
   const changes = [];
-  let expected = inserted + 1;
-  for (let n = line.number + 1; n <= state.doc.lines; n++) {
-    const next = state.doc.line(n), other = parseLine(next.text);
-    if (!next.text.trim() || (other.columns ?? 0) < info.columns) break;
-    if (other.columns > info.columns) continue;
-    if (other.kind != "number" || other.style != info.style || other.number != expected - 1) break;
-    const mark = numberMarker(other.number, info.style).length;
-    changes.push({ from: next.from + other.markFrom, to: next.from + other.markFrom + mark, insert: numberMarker(expected, info.style) });
-    expected++;
+  for (const [next, other] of listItems(state.doc, line.number + 1, info)) {
+    if (other.number != inserted++) break;
+    changes.push(numbered(next, other, inserted));
   }
   return changes;
 }
 
 /** The numbered list that the item on line `n` is in: its first line, number, indentation and style, and whether its
- * numbers go up by one. Items further in belong to lists of their own. null if line `n` isn't a numbered item. */
-export function listAt(doc, n) {
+ * numbers go up by one. null if line `n` isn't a numbered item. */
+function listAt(doc, n) {
   const info = parseLine(doc.line(n).text);
   if (info.kind != "number") return null;
-  const same = (p) => p.kind == "number" && p.style == info.style;
   let start = n;
-  for (let m = n - 1; m >= 1; m--) {
-    const text = doc.line(m).text, p = parseLine(text);
-    if (!text.trim() || p.columns < info.columns) break;
-    if (p.columns > info.columns) continue;
-    if (!same(p)) break;
-    start = m;
-  }
-  const first = parseLine(doc.line(start).text);
-  let expected = first.number, sequential = true;
-  for (let m = start; m <= doc.lines; m++) {
-    const text = doc.line(m).text, p = parseLine(text);
-    if (!text.trim() || p.columns < info.columns) break;
-    if (p.columns > info.columns) continue;
-    if (!same(p)) break;
-    if (p.number != expected++) sequential = false;
-  }
-  return { start, number: first.number, columns: info.columns, style: info.style, sequential };
+  for (const [line] of listItems(doc, n - 1, info, -1)) start = line.number;
+  const numbers = [...listItems(doc, start, info)].map(([, item]) => item.number);
+  return { start, number: numbers[0], columns: info.columns, style: info.style, sequential: numbers.every((x, i) => x == numbers[0] + i) };
 }
 
-/** Changes that number the list starting on line `n` from `number` on, one by one. */
-function numberFrom(doc, n, number, columns, style) {
+/** Changes that number the list starting on line `n` from `list.number` on, one by one. */
+function numberFrom(doc, n, list) {
+  let { number } = list;
   const changes = [];
-  for (let m = n; m <= doc.lines; m++) {
-    const line = doc.line(m), p = parseLine(line.text);
-    if (!line.text.trim() || p.columns < columns) break;
-    if (p.columns > columns) continue;
-    if (p.kind != "number" || p.style != style) break;
-    if (p.number != number) changes.push({ from: line.from + p.markFrom, to: line.from + p.markFrom + numberMarker(p.number, style).length, insert: numberMarker(number, style) });
+  for (const [line, info] of listItems(doc, n, list)) {
+    if (info.number != number) changes.push(numbered(line, info, number));
     number++;
   }
   return changes;
@@ -197,7 +190,7 @@ export const renumberLists = EditorState.transactionFilter.of((tr) => {
       // Where the list starts now: its first item, or the item after it if that one was deleted.
       const at = doc.lineAt(tr.changes.mapPos(old.line(list.start).from, 1)), p = parseLine(at.text);
       if (p.kind != "number" || p.style != list.style || p.columns != list.columns) continue;
-      for (const c of numberFrom(doc, at.number, list.number, list.columns, list.style)) if (!changes.some((d) => d.from == c.from)) changes.push(c);
+      for (const c of numberFrom(doc, at.number, list)) if (!changes.some((d) => d.from == c.from)) changes.push(c);
     }
   });
   return changes.length ? [tr, { changes, sequential: true }] : tr;
@@ -266,7 +259,7 @@ export function smartEnter(tab) {
 
 // MARK: Tab and Delete
 
-export const indentLines = (by) => (view) => {
+const indentLines = (by) => (view) => {
   const { state } = view, changes = [];
   for (const line of selectedLines(state)) {
     if (by > 0) { if (line.length || state.selection.main.empty) changes.push({ from: line.from, insert: " ".repeat(INDENT) }); }

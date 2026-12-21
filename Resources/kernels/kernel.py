@@ -92,7 +92,7 @@ builtins.input = ask
 loop = None
 
 
-def execute(code, flags):
+def execute(code):
     global loop
     value = eval(code, main.__dict__)
     if code.co_flags & inspect.CO_COROUTINE:
@@ -118,9 +118,9 @@ def run(source, name):
     if tree.body and isinstance(tree.body[-1], ast.Expr) and not source.rstrip().endswith(";"):
         last = ast.Expression(tree.body.pop().value)
     if tree.body:
-        execute(compile(tree, name, "exec", flags), flags)
+        execute(compile(tree, name, "exec", flags))
     if last is not None:
-        value = execute(compile(last, name, "eval", flags), flags)
+        value = execute(compile(last, name, "eval", flags))
         if value is not None:
             main.__dict__["_"] = value
             display(value)

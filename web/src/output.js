@@ -1,5 +1,6 @@
 // Code block results: what each run printed, drew or returned, and how that is shown under the block.
 import { send } from "./bridge.js";
+import { make, tool } from "./dom.js";
 
 /** cell id → {id, lang, status, items, version, ...}. Positions live in the editor state, not here. */
 export const cells = new Map();
@@ -72,6 +73,12 @@ export function setFrameTheme(theme) { frameTheme = { ...frameTheme, ...theme };
 
 /** CSS blocks that were run in this note; every HTML block gets them. */
 export const sessionCSS = new Map();
+/** Those styles changed: every HTML block is drawn again. Returns how many there are. */
+export function restylePages() {
+  let pages = 0;
+  for (const cell of cells.values()) for (const item of cell.items) if (item.live) { item.rev++; cell.version++; pages++; }
+  return pages;
+}
 
 function frameDocument(html, styled) {
   // A page the user wrote keeps a browser's defaults (white page, black text); tables from Python follow the theme.
@@ -146,10 +153,8 @@ export function drawOutput(dom, cell) {
   if (!body) {
     dom.className = "memo-output";
     dom.contentEditable = "false";
-    body = dom.appendChild(document.createElement("div"));
-    body.className = "memo-output-body";
-    const foot = dom.appendChild(document.createElement("div"));
-    foot.className = "memo-output-foot";
+    body = make(dom, "div", "memo-output-body");
+    make(dom, "div", "memo-output-foot");
   }
   cell.items.forEach((item, i) => {
     const old = body.children[i];
@@ -192,22 +197,11 @@ export function drawOutput(dom, cell) {
   const took = cell.seconds == null ? "" : cell.seconds < 10 ? `${cell.seconds.toFixed(2)} s` : `${Math.round(cell.seconds)} s`;
   const note = STATUS[cell.status] || cell.skipped || (cell.status == "error" ? "Stopped with an error" : cell.items.length ? "" : "Done, nothing to show");
   foot.replaceChildren();
-  const label = foot.appendChild(document.createElement("span"));
-  label.textContent = [note, took].filter(Boolean).join(" · ");
-  const space = foot.appendChild(document.createElement("span"));
-  space.className = "grow";
+  make(foot, "span", "", [note, took].filter(Boolean).join(" · "));
+  make(foot, "span", "grow");
   const text = cell.items.filter((i) => i.type == "text").map((i) => i.text).join("");
-  if (text) foot.appendChild(button("Copy", () => send("copy", { text })));
-  if (!busy) foot.appendChild(button("Clear", () => dom.dispatchEvent(new CustomEvent("memo-clear", { bubbles: true, detail: cell.id }))));
-}
-
-function button(label, action) {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.textContent = label;
-  b.addEventListener("mousedown", (e) => e.preventDefault());
-  b.addEventListener("click", action);
-  return b;
+  if (text) tool(foot, "Copy", "", () => send("copy", { text }));
+  if (!busy) tool(foot, "Clear", "", () => dom.dispatchEvent(new CustomEvent("memo-clear", { bubbles: true, detail: cell.id })));
 }
 
 /** The output as HTML for the PDF, without its buttons. */

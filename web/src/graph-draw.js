@@ -28,7 +28,7 @@ export function frame(view, width, height) {
 const visible = (graph) => graph.items.filter((i) => i.draws && !i.error && !i.hidden && !i.elsewhere);
 
 /** The lines of everything in a 2D graph, in its own units: [{item, lines}]. */
-export function trace2D(graph, f) {
+function trace2D(graph, f) {
   const out = [], { xs, ys, width, height } = f, tall = ys[1] - ys[0], wide = xs[1] - xs[0];
   for (const item of visible(graph)) {
     const { test } = item, keep = (p) => !test || test({ x: p[0], y: p[1] });
@@ -199,7 +199,7 @@ export function fitHeights(graph, view, width, height) {
 // MARK: 3D
 
 /** Turns a place in the cube into a place on screen (from -1 to 1, up is positive) and how far away it is. */
-export function camera(view) {
+function camera(view) {
   const a = (view.turn * Math.PI) / 180, b = (view.tilt * Math.PI) / 180, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), away = 4.8, zoom = 2;
   const right = [ca, -sa, 0], back = [sa * cb, ca * cb, -sb], up = [sa * sb, ca * sb, cb];
   const dot = (m, p) => m[0] * p[0] + m[1] * p[1] + m[2] * p[2];

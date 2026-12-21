@@ -7,8 +7,8 @@ import { history, isolateHistory, defaultKeymap, historyKeymap, undo, redo, sele
 import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 import { memoMarkdown, readFence, dedent, runnable, embedded, counts } from "./syntax.js";
-import { preview, blocksIn, placeCell, dropCell, cellPlaces, commitCell, reveal, syncReveal } from "./preview.js";
-import { cells, newCellId, resetCell, applyEvent, sessionCSS, outputHTML, setFrameTheme } from "./output.js";
+import { preview, blocksIn, placeCell, dropCell, cellPlaces, commitCell } from "./preview.js";
+import { cells, newCellId, resetCell, applyEvent, sessionCSS, restylePages, outputHTML, setFrameTheme } from "./output.js";
 import { context, setNotes, redraw } from "./context.js";
 import { renderNote } from "./render.js";
 import { compareNotes } from "./compare.js";
@@ -22,6 +22,7 @@ import { pictures, setDrawers, resetPictures, setPicturesOn, pictureSaved } from
 import { graphPicture, setGraphTyping } from "./graph.js";
 import { diagramPicture } from "./diagram-model.js";
 import { send } from "./bridge.js";
+import { smallestChange } from "./text.js";
 import * as command from "./commands.js";
 
 const $ = (id) => document.getElementById(id);
@@ -40,7 +41,7 @@ function languageAt(state, pos) {
     for (let n = syntaxTree(state).resolveInner(pos, -1); n; n = n.parent) if (n.name == "BlockMath" && line.from > n.from) return "math";
     return unfinishedMath(line.text.slice(0, pos - line.from)) >= 0 ? "math" : null;
   }
-  return node ? runnable(readFence(node, (a, b) => state.sliceDoc(a, b)).info)?.id ?? "" : null;
+  return runnable(readFence(node, (a, b) => state.sliceDoc(a, b)).info)?.id ?? "";
 }
 
 /** Settings → Editor: whether brackets close themselves, spelling is checked, and typed math becomes equations. */
@@ -157,9 +158,7 @@ function run(node) {
     send("activity");
   } else if (language.id == "css") {
     sessionCSS.set(id, code);
-    let pages = 0;
-    for (const other of cells.values()) for (const item of other.items) if (item.live) { item.rev++; other.version++; pages++; }
-    cell.items = [{ type: "text", stream: "result", rev: 0, text: pages ? "Styles added to this note's HTML blocks." : "Styles saved. HTML blocks you run in this note will use them." }];
+    cell.items = [{ type: "text", stream: "result", rev: 0, text: restylePages() ? "Styles added to this note's HTML blocks." : "Styles saved. HTML blocks you run in this note will use them." }];
     cell.status = "done";
     send("activity");
   } else send("run", { cell: id, lang: language.id, code });
@@ -177,10 +176,8 @@ function runHere(advance) {
   run(node);
   if (advance) {
     const next = runnableBlocks().find((n) => n.from > node.from);
-    const doc = view.state.doc, last = doc.lineAt(node.to);
-    if (next) view.dispatch({ selection: { anchor: doc.lineAt(next.from).to + 1 }, scrollIntoView: true });
-    else if (last.number < doc.lines) view.dispatch({ selection: { anchor: last.to + 1 }, scrollIntoView: true });
-    else view.dispatch({ changes: { from: doc.length, insert: "\n" }, selection: { anchor: doc.length + 1 }, scrollIntoView: true });
+    if (next) view.dispatch({ selection: { anchor: view.state.doc.lineAt(next.from).to + 1 }, scrollIntoView: true });
+    else leaveBlock(view, node);
   }
   return true;
 }
@@ -301,7 +298,7 @@ function setupPage() {
   });
   editor.addEventListener("memo-clear", (e) => {
     cells.delete(e.detail);
-    if (sessionCSS.delete(e.detail)) for (const c of cells.values()) for (const i of c.items) if (i.live) { i.rev++; c.version++; }
+    if (sessionCSS.delete(e.detail)) restylePages();
     view.dispatch({ effects: [dropCell.of(e.detail), redraw.of(null)] });
   });
   editor.addEventListener("memo-output", () => view.dispatch({ effects: redraw.of(null) }));
@@ -358,12 +355,7 @@ const figure = (fence, code) => { const kind = embedded(fence.info); return kind
 /** Replaces the text with the smallest change, so the cursor and results stay where they are. */
 function replaceText(text, annotations = [external.of(true), Transaction.addToHistory.of(true)]) {
   const now = view.state.doc.toString();
-  if (now == text) return;
-  let a = 0, b = 0;
-  const max = Math.min(now.length, text.length);
-  while (a < max && now[a] == text[a]) a++;
-  while (b < max - a && now[now.length - 1 - b] == text[text.length - 1 - b]) b++;
-  view.dispatch({ changes: { from: a, to: now.length - b, insert: text.slice(a, text.length - b) }, annotations });
+  if (now != text) view.dispatch({ changes: smallestChange(now, text), annotations });
 }
 
 window.memo = {
@@ -396,10 +388,11 @@ window.memo = {
   versionHTML(text, other) { return compareNotes(text, other, context, figure); },
   /** The app filed the picture of a graph or diagram whose text has this fingerprint. */
   pictureSaved(hash, name) { pictureSaved(hash, name); },
-  setSettings({ dark, accent, accentText, fontSize, guides, tabSize: size, closePairs, checkSpelling, autoMath: math, replacements, pictures: drawPictures }) {
+  setSettings({ dark, accent, accentInk, accentText, fontSize, guides, tabSize: size, closePairs, checkSpelling, autoMath: math, replacements, pictures: drawPictures }) {
     const root = document.documentElement;
     root.dataset.theme = dark ? "dark" : "light";
     root.style.setProperty("--accent", accent);
+    root.style.setProperty("--accent-ink", accentInk);
     root.style.setProperty("--accent-text", accentText);
     root.style.setProperty("--font-size", fontSize + "px");
     root.classList.toggle("no-guides", !guides);
@@ -465,7 +458,6 @@ window.memo = {
     view.dispatch({ selection: EditorSelection.single(at, at + query.length), effects: EditorView.scrollIntoView(at, { y: "center" }) });
     view.focus();
   },
-  focus() { view.focus(); },
   /** The note as static HTML, with its results, for the PDF. */
   exportHTML() {
     commitCell();
@@ -474,8 +466,8 @@ window.memo = {
     for (const place of view.state.field(cellPlaces)) { const cell = cells.get(place.id); if (cell) outputs.set(place.pos, outputHTML(cell)); }
     return renderNote(view.state.doc.toString(), context, outputs, figure);
   },
-  // For the app's self-test.
-  test: { get view() { return view; }, cells, run, runAll, blocksIn, syntaxTree, reveal, syncReveal, cellPlaces, command, folds },
+  // For the app's tests.
+  test: { get view() { return view; }, cells, run, runAll, blocksIn, cellPlaces, folds },
 };
 
 setupPage();

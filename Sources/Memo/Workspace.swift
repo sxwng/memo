@@ -165,6 +165,10 @@ final class Workspace: ObservableObject {
         history = nil
         if let tab = activeTab { selection = .note(tab.path) }
         remember()
+        focusEditor()
+    }
+
+    private func focusEditor() {
         DispatchQueue.main.async { [weak self] in if let web = self?.active?.web { web.window?.makeFirstResponder(web) } }
     }
 
@@ -217,7 +221,8 @@ final class Workspace: ObservableObject {
         guard let selection, library.exists(selection) else { return "" }
         return selection.isFolder ? selection.path : selection.parent
     }
-    private func reveal(_ ref: Ref) {
+    /// Expands the folders something is in, so its row shows.
+    func reveal(_ ref: Ref) {
         var parent = ref.parent
         while !parent.isEmpty { expanded.insert(parent); parent = Ref.folder(parent).parent }
     }
@@ -245,6 +250,12 @@ final class Workspace: ObservableObject {
     func move(_ ref: Ref, into folder: String) {
         guard ref.parent != folder, ref.path != folder || !ref.isFolder else { return }
         relocate(ref) { try self.library.move(ref, into: folder) }
+    }
+    /// Moves what was dragged onto a folder ("" is the top level). false if it was something else.
+    func drop(_ tokens: [String], into folder: String) -> Bool {
+        let refs = tokens.compactMap(Ref.init(token:))
+        refs.forEach { move($0, into: folder) }
+        return !refs.isEmpty
     }
     private func relocate(_ old: Ref, done: @escaping () -> Void = {}, _ work: @escaping () throws -> Ref) {
         flushAll { [self] in
@@ -296,7 +307,7 @@ final class Workspace: ObservableObject {
     }
     func closeHistory() {
         history = nil
-        DispatchQueue.main.async { [weak self] in if let web = self?.active?.web { web.window?.makeFirstResponder(web) } }
+        focusEditor()
     }
     func historyChanged(_ editor: EditorController) { if history?.editor === editor { history?.reload() } }
 

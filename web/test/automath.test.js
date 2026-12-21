@@ -2,42 +2,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { EditorState, EditorSelection } from "@codemirror/state";
-import { history, undo, redo } from "@codemirror/commands";
-import { ensureSyntaxTree } from "@codemirror/language";
-import { memoMarkdown } from "../src/syntax.js";
 import { findMath, autoMath, mathBefore } from "../src/automath.js";
-import { closers, typePair } from "../src/pairs.js";
-import { mathProblem, unfinishedMath } from "../src/math.js";
+import { typePair } from "../src/pairs.js";
+import { mathProblem } from "../src/math.js";
+import { typeKeys } from "./helpers.js";
 
 /** `text` with what would be converted at its end. */
 const shown = (text) => { const r = findMath(text); return r ? `${text.slice(0, r.from)}$${r.latex}$${text.slice(r.to)}` : text; };
 const becomes = (list) => { for (const [typed, want] of list) assert.equal(shown(typed), want, typed); };
 const stays = (list) => { for (const typed of list) assert.equal(shown(typed), typed); };
 
-/** Types into an editor with the setting on, the way editor.js does. "\n" is Return, "↶" undo, "↷" redo, "⌫" delete. */
-function write(keys, start = "¦", pairing = true) {
-  const at = start.indexOf("¦");
-  const view = {
-    state: EditorState.create({ doc: start.replace("¦", ""), selection: EditorSelection.cursor(at), extensions: [history(), closers, autoMath, memoMarkdown] }),
-    dispatch(spec) { this.state = (spec.state ? spec : this.state.update(spec)).state; ensureSyntaxTree(this.state, this.state.doc.length, 1000); },
-  };
-  view.dispatch = view.dispatch.bind(view);
-  ensureSyntaxTree(view.state, view.state.doc.length, 1000);
-  for (const key of keys) {
-    const { from } = view.state.selection.main, line = view.state.doc.lineAt(from);
-    if (key == "↶") { undo(view); continue; }
-    if (key == "↷") { redo(view); continue; }
-    if (key == "⌫") { view.dispatch({ changes: { from: from - 1, to: from }, userEvent: "delete.backward" }); continue; }
-    const language = unfinishedMath(line.text.slice(0, from - line.from)) >= 0 ? "math" : null;
-    const pair = pairing && typePair(view.state, from, from, key, language);
-    if (pair) { view.dispatch(pair); continue; }
-    const math = " \n".includes(key) && mathBefore(view.state, from);
-    view.dispatch({ changes: { from, insert: key }, selection: { anchor: from + 1 }, userEvent: "input.type" });
-    if (math) view.dispatch(mathBefore(view.state, from));
-  }
-  return view.state.doc.toString();
-}
+/** Types into an editor with the setting on, the way editor.js does (see typeKeys). "\n" is Return. */
+const write = (keys, start = "¦", pairing = true) => typeKeys(keys, start, autoMath, (view, key, from, language) => {
+  const pair = pairing && typePair(view.state, from, from, key, language);
+  if (pair) { view.dispatch(pair); return; }
+  const math = " \n".includes(key) && mathBefore(view.state, from);
+  view.dispatch({ changes: { from, insert: key }, selection: { anchor: from + 1 }, userEvent: "input.type" });
+  if (math) view.dispatch(mathBefore(view.state, from));
+});
 const writes = (list) => { for (const [keys, want, start] of list) assert.equal(write(keys, start), want, JSON.stringify(keys)); };
 
 // MARK: what is math

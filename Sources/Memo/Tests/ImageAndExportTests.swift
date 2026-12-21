@@ -125,7 +125,7 @@ import PDFKit
         let editor = try await t.open("My Note", "# Top\nSome **bold** $x^2$\n\n| a | b |\n| --- | --- |\n| one | two |\n\n```python\nprint('computed', 6 * 7)\n```\n")
         _ = try await t.runAll(editor)
         await t.js(editor, "v.dispatch({changes: {from: v.state.doc.length, insert: 'unsaved words'}})")
-        let url: URL? = await withCheckedContinuation { go in t.w.exportPDF { go.resume(returning: $0) } }
+        let url = await t.exportPDF()
         t.equal(url?.lastPathComponent, "My Note.pdf")
         guard let pdf = url.flatMap(PDFDocument.init(url:)), let text = pdf.string else { throw TestFailure(message: "no PDF") }
         for part in ["My Note", "Created", "Last modified", "Top", "bold", "one", "computed 42", "unsaved words"] { t.expect(text.contains(part), "the PDF should contain “\(part)”") }
@@ -152,7 +152,7 @@ import PDFKit
     test("Export", "pictures are in the PDF") { t in
         try TestApp.imageData(width: 300).write(to: t.file("imgs/a.png"))
         try await t.open("N", "![](imgs/a.png)")
-        let url: URL? = await withCheckedContinuation { go in t.w.exportPDF { go.resume(returning: $0) } }
+        let url = await t.exportPDF()
         let page = NSBitmapImageRep(data: PDFDocument(url: url!)!.page(at: 0)!.thumbnail(of: NSSize(width: 300, height: 390), for: .mediaBox).tiffRepresentation!)!
         var red = 0
         for x in 0..<page.pixelsWide { for y in 0..<page.pixelsHigh { if let c = page.colorAt(x: x, y: y), c.redComponent > 0.8, c.greenComponent < 0.5 { red += 1 } } }
@@ -165,7 +165,7 @@ import PDFKit
             return (file, try Data(contentsOf: file))
         }
         try await t.open("N", (1...12).map { "![](imgs/p\($0).jpg)\n" }.joined(separator: "\n") + "\n![|150](imgs/p1.jpg)\n\n![](imgs/gone.png)\n\nlast words")
-        let url: URL? = await withCheckedContinuation { go in t.w.exportPDF { go.resume(returning: $0) } }
+        let url = await t.exportPDF()
         let pdf = PDFDocument(url: url!)!, size = try Data(contentsOf: url!).count, original = photos.map(\.1.count).reduce(0, +)
         t.expect(size < original, "the PDF has \(size) bytes, the photos \(original)")
         t.expect(pdf.string!.contains("last words"), "what follows the photos")

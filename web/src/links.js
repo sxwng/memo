@@ -26,7 +26,7 @@ export function makeIndex(notes) {
 }
 
 /** Looks for a note: next to the current one first, then from the top of Memos, then by a unique path ending. */
-export function findNote(target, folder, index) {
+function findNote(target, folder, index) {
   let t = target.trim().replace(/\.md$/i, "").replace(/^\/?Memos\//, "");
   if (!t) return null;
   const fromTop = t.startsWith("/");

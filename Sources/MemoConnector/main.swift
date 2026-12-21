@@ -36,8 +36,7 @@ func notesRoot() throws -> URL {
     let settings = ConnectorSettings.load(home)
     if settings?.access == false { throw Unavailable(message: "Reading notes is turned off in Memo's Settings → Claude. The person can turn it on there.") }
     let root = (folderOverride ?? settings.map { URL(fileURLWithPath: $0.notesFolder, isDirectory: true) } ?? ClaudeFiles.standardNotes).standardizedFileURL
-    var isFolder: ObjCBool = false
-    guard files.fileExists(atPath: root.path, isDirectory: &isFolder), isFolder.boolValue else { throw Unavailable(message: "Memo's notes folder isn't there (\(root.path)). Open Memo once so it can tell the connector where the notes are.") }
+    guard isFolder(root) else { throw Unavailable(message: "Memo's notes folder isn't there (\(root.path)). Open Memo once so it can tell the connector where the notes are.") }
     return root
 }
 
@@ -55,14 +54,14 @@ private let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .isPa
 func walk(_ root: URL, _ folder: String) -> (notes: [Note], folders: [String]) {
     var notes: [Note] = [], folders: [String] = []
     func visit(_ url: URL, _ path: String) {
-        guard !files.fileExists(atPath: url.appendingPathComponent(ClaudeFiles.secretMarker).path),
+        guard !ClaudeFiles.isMarkedSecret(url),
               let found = try? files.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: .skipsHiddenFiles) else { return }
         for item in found.sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }) {
             guard let v = try? item.resourceValues(forKeys: Set(keys)), v.isSymbolicLink != true else { continue }
             let name = item.lastPathComponent, sub = path.isEmpty ? name : "\(path)/\(name)"
             if v.isDirectory == true, v.isPackage != true {
                 if path.isEmpty, name.lowercased() == "imgs" { continue }
-                if files.fileExists(atPath: item.appendingPathComponent(ClaudeFiles.secretMarker).path) { continue }
+                if ClaudeFiles.isMarkedSecret(item) { continue }
                 folders.append(sub)
                 visit(item, sub)
             } else if item.pathExtension.lowercased() == "md" {
@@ -89,6 +88,10 @@ func inside(_ url: URL, _ root: URL) -> Bool {
     let r = root.resolvingSymlinksInPath().path, u = url.resolvingSymlinksInPath().path
     return u == r || u.hasPrefix(r + "/")
 }
+func isFolder(_ url: URL) -> Bool {
+    var folder: ObjCBool = false
+    return files.fileExists(atPath: url.path, isDirectory: &folder) && folder.boolValue
+}
 func isLink(_ url: URL) -> Bool { (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true }
 
 /// A folder Claude may see, or nil.
@@ -97,10 +100,9 @@ func resolveFolder(_ root: URL, _ path: String) -> URL? {
     var url = root
     for part in parts {
         url.appendPathComponent(part, isDirectory: true)
-        if isLink(url) || files.fileExists(atPath: url.appendingPathComponent(ClaudeFiles.secretMarker).path) { return nil }
+        if isLink(url) || ClaudeFiles.isMarkedSecret(url) { return nil }
     }
-    var isFolder: ObjCBool = false
-    guard files.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue, inside(url, root) else { return nil }
+    guard isFolder(url), inside(url, root) else { return nil }
     return url
 }
 
@@ -159,7 +161,7 @@ func findFolders(_ args: [String: Any]) throws -> [[String: Any]] {
     let lines = found.map { folder -> String in
         let inside = all.notes.filter { $0.path.hasPrefix(folder + "/") }.count
         let subs = all.folders.filter { $0.hasPrefix(folder + "/") && !$0.dropFirst(folder.count + 1).contains("/") }.map { String($0.dropFirst(folder.count + 1)) }
-        return "- \(folder): \(inside) note\(inside == 1 ? "" : "s")" + (subs.isEmpty ? "" : "; folders in it: \(subs.joined(separator: ", "))")
+        return "- \(folder): \(counted(inside, "note"))" + (subs.isEmpty ? "" : "; folders in it: \(subs.joined(separator: ", "))")
     }
     return [text("Folders in Memo that match “\(name)”, best first:\n" + lines.joined(separator: "\n") + "\n\nlist_notes shows what is in one.")]
 }
@@ -172,10 +174,10 @@ func listNotes(_ args: [String: Any]) throws -> [[String: Any]] {
     var lines: [String] = []
     for note in found.notes.sorted(by: { ($0.folder, $0.title.lowercased()) < ($1.folder, $1.title.lowercased()) }).prefix(limit) {
         let body = read(note), h = headings(body)
-        lines.append("- \(note.path) (changed \(dateFormat.string(from: note.modified)); \(words(body)) word\(words(body) == 1 ? "" : "s"))" + (h.isEmpty ? "" : ": \(h.joined(separator: " · "))"))
+        lines.append("- \(note.path) (changed \(dateFormat.string(from: note.modified)); \(counted(words(body), "word")))" + (h.isEmpty ? "" : ": \(h.joined(separator: " · "))"))
     }
     let more = found.notes.count > limit ? "\n…and \(found.notes.count - limit) more. List a folder inside it to see those." : ""
-    return [text("\(found.notes.count) note\(found.notes.count == 1 ? "" : "s") in \(folder.isEmpty ? "Memo" : "“\(folder)”"), with their headings:\n" + lines.joined(separator: "\n") + more + "\n\nread_note reads one; give its path as shown.")]
+    return [text("\(counted(found.notes.count, "note")) in \(folder.isEmpty ? "Memo" : "“\(folder)”"), with their headings:\n" + lines.joined(separator: "\n") + more + "\n\nread_note reads one; give its path as shown.")]
 }
 
 let maxText = 120_000, maxPictures = 8, maxPixels = 1400
@@ -240,7 +242,7 @@ func searchNotes(_ args: [String: Any]) throws -> [[String: Any]] {
     }
     if found.isEmpty { return [text("No note\(folder.isEmpty ? "" : " in “\(folder)”") mentions “\(query)”.")] }
     found.sort { $0.inTitle != $1.inTitle ? $0.inTitle : $0.count > $1.count }
-    let lines = found.prefix(20).map { f in "- \(f.note.path) (\(f.count) time\(f.count == 1 ? "" : "s"))" + f.excerpts.map { "\n    \($0)" }.joined() }
+    let lines = found.prefix(20).map { f in "- \(f.note.path) (\(counted(f.count, "time")))" + f.excerpts.map { "\n    \($0)" }.joined() }
     return [text("Notes that mention “\(query)”\(found.count > 20 ? ", the 20 with the most" : ""):\n" + lines.joined(separator: "\n"))]
 }
 

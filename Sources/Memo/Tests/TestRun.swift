@@ -12,10 +12,13 @@ import WebKit
 
 struct TestFailure: Error { var message: String }
 
-/// `Memo --tests <folder> [--only text] [--from n]`, in builds made by test.sh. Each test gets its own empty Memos
+/// `Memo --tests <folder> [--only text] [--from n] [--part 1/4]`, in builds made by test.sh. Parts run at the same time. Each test gets its own empty Memos
 /// folder and window inside <folder>. The window is off screen and never takes the keyboard.
 @MainActor enum TestRun {
-    static let all = organizationTests + writingTests + codeTests + imageTests + exportTests + settingsTests + layoutTests + searchTests + safetyTests + terminalTests + graphTests + diagramTests + historyTests + pictureTests + setupTests + claudeTests
+    static let all = organizationTests + writingTests + codeTests + imageTests + exportTests + settingsTests + layoutTests + searchTests + safetyTests + terminalTests + graphTests + diagramTests + historyTests + pictureTests + setupTests + claudeTests + colorTests
+
+    /// What this process calls things that all of them can see: the clipboard for tests and the stored choices.
+    private(set) static var shared = "memo-tests"
 
     static func start(_ app: AppDelegate) {
         func argument(_ name: String) -> String? {
@@ -25,14 +28,17 @@ struct TestFailure: Error { var message: String }
         guard let folder = argument("--tests") else { print("usage: Memo --tests <folder>"); exit(2) }
         let out = URL(fileURLWithPath: folder, isDirectory: true).resolvingSymlinksInPath()
         let only = argument("--only")?.lowercased(), from = Int(argument("--from") ?? "") ?? 0
+        let part = (argument("--part") ?? "1/1").split(separator: "/").compactMap { Int($0) }
+        guard part.count == 2, part[1] > 0, (1...part[1]).contains(part[0]) else { print("--part is written like 1/4"); exit(2) }
+        shared = "memo-tests-\(part[0])"
         Packages.shared.root = out.appendingPathComponent("packages", isDirectory: true) // never the real ones
         ClaudeLink.shared = ClaudeLink.testing(out.appendingPathComponent("claude", isDirectory: true)) // nor the Claude app's
         Replacements.mac = { [:] }
-        NotesFolder.defaults = UserDefaults(suiteName: "memo-tests")! // never the choices of a Memo in use
-        NotesFolder.defaults.removePersistentDomain(forName: "memo-tests")
+        NotesFolder.defaults = UserDefaults(suiteName: shared)! // never the choices of a Memo in use
+        NotesFolder.defaults.removePersistentDomain(forName: shared)
         setvbuf(stdout, nil, _IOLBF, 0)
         Task { @MainActor in
-            for (i, test) in all.enumerated() where i >= from && (only.map { "\(test.area) \(test.name)".lowercased().contains($0) } ?? true) {
+            for (i, test) in all.enumerated() where i >= from && i % part[1] == part[0] - 1 && (only.map { "\(test.area) \(test.name)".lowercased().contains($0) } ?? true) {
                 print("start\t\(i)\t\(test.area)\t\(test.name)") // if Memo crashes, test.sh reports the test it was on
                 let fixture = TestApp(app, out.appendingPathComponent("\(i)", isDirectory: true), pictures: out), began = Date()
                 do { try await test.run(fixture) } catch let failure as TestFailure { fixture.failures.append(failure.message) } catch { fixture.failures.append(error.localizedDescription) }
@@ -144,7 +150,7 @@ final class TestWindow: NSWindow {
         return NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(using: type, properties: [:])!
     }
     func board(_ fill: (NSPasteboard) -> Void) -> NSPasteboard {
-        let board = NSPasteboard(name: .init("memo-tests"))
+        let board = NSPasteboard(name: .init(TestRun.shared))
         board.clearContents()
         fill(board)
         return board
@@ -184,6 +190,9 @@ final class TestWindow: NSWindow {
     func count(_ editor: EditorController, _ selector: String) async -> Int { await js(editor, "return document.querySelectorAll(s).length", ["s": selector]) as? Int ?? -1 }
     /// The note as it looks: the visible text of the editor.
     func visible(_ editor: EditorController) async -> String { await js(editor, "return v.contentDOM.innerText") as? String ?? "" }
+
+    /// Exports the open note, and returns the PDF.
+    func exportPDF() async -> URL? { await withCheckedContinuation { go in w.exportPDF { go.resume(returning: $0) } } }
 
     // MARK: keys, clicks and drops, sent as macOS would send them
 

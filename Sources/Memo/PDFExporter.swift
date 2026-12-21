@@ -31,7 +31,8 @@ final class PDFExporter: NSObject, WKNavigationDelegate {
         finished = done
         loaded = { [weak self] in
             guard let self else { return }
-            web.callAsyncJavaScript("return await show(title, dates, html, accent)", arguments: ["title": title, "dates": dates, "html": html, "accent": accent], in: nil, in: .page) { [weak self] result in
+            let paper = Theme(dark: false, accentHex: accent) // PDFs are always light
+            web.callAsyncJavaScript("return await show(title, dates, html, colors)", arguments: ["title": title, "dates": dates, "html": html, "colors": ["accent": paper.accentShown, "accent-ink": paper.accentInk, "accent-text": paper.accentTextHex]], in: nil, in: .page) { [weak self] result in
                 if case .failure(let error) = result { self?.finish(error) } else { self?.printPages() }
             }
         }

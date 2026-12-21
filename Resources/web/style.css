@@ -1,13 +1,15 @@
+/* Words are drawn in --fg, --muted, --faint, --accent-ink or --error, which can be read on every background here; --accent is
+   for shapes. The app works out the accents for the chosen color (Theme in Basics.swift), and its tests check them all. */
 :root {
-  --accent: #9b87f5; --accent-text: #fff; --font-size: 16px;
-  --bg: #ffffff; --fg: #1f1f23; --muted: #7c7c85; --faint: #b9b9c1; --line: #e6e6ea; --guide: #dedee4;
-  --code-bg: #f6f6f8; --code-head: #efeff3; --mark: #fff0a3; --hover: #f1f1f4; --error: #c2353b; --error-bg: #fdf1f1;
+  --accent: #8a75e3; --accent-ink: #6c56c4; --accent-text: #1f1f23; --font-size: 16px;
+  --bg: #ffffff; --fg: #1f1f23; --muted: #5c5c65; --faint: #6b6b74; --line: #e6e6ea; --guide: #dedee4;
+  --code-bg: #f6f6f8; --code-head: #efeff3; --mark: #fff0a3; --hover: #f1f1f4; --error: #b3282f; --error-bg: #fdf1f1;
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
   --step: 1.7em;
   color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --bg: #242426; --fg: #dededf; --muted: #95959d; --faint: #5f5f67; --line: #3a3a3e; --guide: #3f3f45;
+  --bg: #242426; --fg: #dededf; --muted: #afafb7; --faint: #9696a0; --line: #3a3a3e; --guide: #3f3f45;
   --code-bg: #1c1c1e; --code-head: #2b2b2e; --mark: #6b5b1c; --hover: #303033; --error: #ff8a8a; --error-bg: #352426;
   color-scheme: dark;
 }
@@ -38,7 +40,7 @@ body { font: var(--font-size)/1.6 -apple-system, BlinkMacSystemFont, "Helvetica 
 .md-strike { text-decoration: line-through; }
 .md-code { font-family: var(--mono); font-size: 0.87em; background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; }
 .md-symbol, .md-symbol * { color: var(--faint) !important; text-decoration: none; font-weight: 400; }
-.md-link { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent); text-underline-offset: 3px; }
+.md-link { color: var(--accent-ink); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent); text-underline-offset: 3px; }
 [data-link], td .md-link, th .md-link { cursor: pointer; }
 [data-link]:hover { text-decoration-color: currentColor; }
 .md-h1, .md-h2, .md-h3, .md-h4, .md-h5, .md-h6 { font-weight: 680; line-height: 1.3; }
@@ -55,7 +57,7 @@ body { font: var(--font-size)/1.6 -apple-system, BlinkMacSystemFont, "Helvetica 
 }
 .md-item > *, .md-indented > * { text-indent: 0; }
 .md-indent { display: inline-block; width: calc(var(--columns) / 4 * var(--step)); white-space: pre; overflow: hidden; height: 1em; vertical-align: baseline; letter-spacing: 0; }
-.md-marker { display: inline-block; width: var(--marker, 1.6em); color: var(--accent); white-space: pre; font-variant-numeric: tabular-nums; }
+.md-marker { display: inline-block; width: var(--marker, 1.6em); color: var(--accent-ink); white-space: pre; font-variant-numeric: tabular-nums; }
 .cm-line.md-guides {
   background-image: repeating-linear-gradient(to right, transparent 0 0.5em, var(--guide) 0.5em calc(0.5em + 1px), transparent calc(0.5em + 1px) var(--step));
   background-size: calc(var(--level) * var(--step)) 100%; background-repeat: no-repeat;
@@ -82,7 +84,7 @@ body { font: var(--font-size)/1.6 -apple-system, BlinkMacSystemFont, "Helvetica 
 .cm-line:hover > .md-arrow, .md-arrow.closed { opacity: 1; }
 .md-arrow:hover::before { border-color: var(--accent); }
 .md-folded { display: inline-block; margin-left: 8px; padding: 0 7px; font-size: 13px; line-height: 1.3; font-weight: 600; color: var(--muted); background: var(--hover); border-radius: 6px; cursor: pointer; vertical-align: middle; }
-.md-folded:hover { color: var(--accent); }
+.md-folded:hover { color: var(--accent-ink); }
 
 /* Math, images */
 .md-math { cursor: pointer; display: inline-block; text-indent: 0; } /* its own box, so WebKit repaints it when typing moves it along a list line */
@@ -143,15 +145,15 @@ body { font: var(--font-size)/1.6 -apple-system, BlinkMacSystemFont, "Helvetica 
 /* Code colors. Only in code: the same names are given to parts of ordinary text, such as a \ before a symbol. */
 :is(.cm-code, .md-fence) :is(.tok-keyword, .tok-modifier, .tok-operatorKeyword) { color: #8a3fc0; }
 :is(.cm-code, .md-fence) :is(.tok-string, .tok-string2, .tok-regexp) { color: #2c7a3f; }
-:is(.cm-code, .md-fence) :is(.tok-number, .tok-bool, .tok-atom) { color: #b3540e; }
-:is(.cm-code, .md-fence) :is(.tok-comment) { color: #8b8b94; font-style: italic; }
+:is(.cm-code, .md-fence) :is(.tok-number, .tok-bool, .tok-atom) { color: #a34a08; }
+:is(.cm-code, .md-fence) :is(.tok-comment) { color: #696972; font-style: italic; }
 :is(.cm-code, .md-fence) :is(.tok-typeName, .tok-className, .tok-namespace) { color: #1d6fa5; }
 :is(.cm-code, .md-fence) :is(.tok-variableName.tok-definition, .tok-function, .tok-propertyName, .tok-labelName) { color: #2456b8; }
 :is(.cm-code, .md-fence) :is(.tok-meta) { color: #7a6a1a; }
 [data-theme="dark"] :is(.cm-code, .md-fence) :is(.tok-keyword, .tok-modifier, .tok-operatorKeyword) { color: #c79bf2; }
 [data-theme="dark"] :is(.cm-code, .md-fence) :is(.tok-string, .tok-string2, .tok-regexp) { color: #9bd19f; }
 [data-theme="dark"] :is(.cm-code, .md-fence) :is(.tok-number, .tok-bool, .tok-atom) { color: #efb07f; }
-[data-theme="dark"] :is(.cm-code, .md-fence) .tok-comment { color: #7f7f88; }
+[data-theme="dark"] :is(.cm-code, .md-fence) .tok-comment { color: #9696a0; }
 [data-theme="dark"] :is(.cm-code, .md-fence) :is(.tok-typeName, .tok-className, .tok-namespace) { color: #86c6ea; }
 [data-theme="dark"] :is(.cm-code, .md-fence) :is(.tok-variableName.tok-definition, .tok-function, .tok-propertyName, .tok-labelName) { color: #93b4f5; }
 [data-theme="dark"] :is(.cm-code, .md-fence) .tok-meta { color: #d3c37d; }
@@ -253,7 +255,7 @@ math-field.graph-field::part(content) { padding: 0 3px 0 0; }
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li { padding: 4px 9px; border-radius: 6px; }
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--accent); color: var(--accent-text); }
 .cm-completionDetail { color: var(--muted); font-style: normal !important; font-size: 12px; }
-li[aria-selected] .cm-completionDetail { color: inherit; opacity: 0.8; }
+li[aria-selected] .cm-completionDetail { color: inherit; }
 .cm-completionMatchedText { text-decoration: none !important; font-weight: 650; }
 
 /* PDF pages */
@@ -293,6 +295,9 @@ li[aria-selected] .cm-completionDetail { color: inherit; opacity: 0.8; }
 .v-added, .v-removed { border-radius: 4px; }
 .v-added { background: var(--added-bg); } .v-removed { background: var(--removed-bg); }
 .v-removed .md-line { text-decoration: line-through; color: var(--removed); }
-.v-removed :is(.md-fence, .md-table, .md-math-block, .memo-embed, .md-image) { opacity: 0.55; }
+/* On green and red, colored words need to be a little stronger to be read. */
+.version :is(.v-added, .v-removed) .md-link { color: color-mix(in srgb, var(--accent-ink) 70%, var(--text)); }
+.version .md-fence .tok-comment { color: var(--muted); }
+.v-removed .md-image { opacity: 0.55; } .v-removed :is(.md-fence, .md-table) { text-decoration: line-through; }
 .md-fence .v-code { display: block; margin: 0 -12px; padding: 0 12px; }
-.md-fence .v-code.add { background: var(--added-bg); } .md-fence .v-code.cut { background: var(--removed-bg); text-decoration: line-through; opacity: 0.75; }
+.md-fence .v-code.add { background: var(--added-bg); } .md-fence .v-code.cut { background: var(--removed-bg); text-decoration: line-through; }

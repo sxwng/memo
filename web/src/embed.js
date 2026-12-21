@@ -4,7 +4,9 @@ import { WidgetType } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { embedded, readFence, dedent } from "./syntax.js";
 import { GraphBlock, graphHTML } from "./graph.js";
-import { DiagramBlock, diagramHTML } from "./diagram.js";
+import { DiagramBlock } from "./diagram.js";
+import { diagramHTML } from "./diagram-model.js";
+import { smallestChange } from "./text.js";
 
 const BLOCKS = { graph: GraphBlock, diagram: DiagramBlock };
 let focusNext = null;
@@ -94,12 +96,8 @@ function replaceCode(view, node, text, name = "block") {
   const end = doc.lineAt(node.to).from; // the closing fence's line
   const old = doc.sliceString(from, end), next = body ? body + "\n" : "";
   if (old == next) return;
-  // Only what differs, so a cursor or a result elsewhere stays put.
-  let a = 0, b = 0;
-  const most = Math.min(old.length, next.length);
-  while (a < most && old[a] == next[a]) a++;
-  while (b < most - a && old[old.length - 1 - b] == next[next.length - 1 - b]) b++;
-  view.dispatch({ changes: { from: from + a, to: end - b, insert: next.slice(a, next.length - b) }, userEvent: "input." + name });
+  const change = smallestChange(old, next);
+  view.dispatch({ changes: { from: from + change.from, to: from + change.to, insert: change.insert }, userEvent: "input." + name });
 }
 
 /** What a fenced block should show as, or null: {kind, source, closed}. */

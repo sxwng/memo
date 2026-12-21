@@ -30,12 +30,15 @@ const CONSTANTS = { pi: Math.PI, "π": Math.PI, e: Math.E, tau: 2 * Math.PI, "τ
 const FREE = new Set(["x", "y", "z", "r", "t", "u", "v", "theta"]);
 export const COLORS = ["blue", "red", "green", "purple", "orange", "teal", "gray"];
 
-export class GraphError extends Error {
+class GraphError extends Error {
   constructor(message, missing = null) { super(message); this.missing = missing; }
 }
 const fail = (message, missing) => { throw new GraphError(message, missing); };
 
 // MARK: reading
+
+/** Other ways to write a sign. */
+export const SIGNS = { "≤": "<=", "≥": ">=", "×": "*", "·": "*", "÷": "/", "−": "-", "**": "^" };
 
 /** Splits text into tokens. Letters that aren't a known name are separate variables: ax is a times x. */
 function tokenize(text, names) {
@@ -61,7 +64,7 @@ function tokenize(text, names) {
       continue;
     }
     if ((m = /^(<=|>=|\*\*|[-+*/^()|,=<>!{}:≤≥×·÷−])/.exec(rest))) {
-      out.push({ type: "op", value: { "≤": "<=", "≥": ">=", "×": "*", "·": "*", "÷": "/", "−": "-", "**": "^" }[m[0]] || m[0] });
+      out.push({ type: "op", value: SIGNS[m[0]] || m[0] });
       i += m[0].length;
       continue;
     }
@@ -289,7 +292,7 @@ function parseView(text) {
   return view;
 }
 const short = (n) => String(Number(n.toPrecision(5)));
-export function formatView(view) {
+function formatView(view) {
   const range = (name) => `${name} ${view[name].map(short).join(" ")}`;
   const parts = [view.mode || "2d", range("x"), range("y")];
   if (view.mode == "3d") parts.push(range("z"), `turn ${short(view.turn)}`, `tilt ${short(view.tilt)}`);
@@ -308,7 +311,7 @@ export function splitTags(line) {
   }
   return { text: text.trimEnd(), color, hidden };
 }
-export const joinTags = ({ text, color, hidden }) => text.trimEnd() + (color ? ` #${color}` : "") + (hidden ? " #hidden" : "");
+const joinTags = ({ text, color, hidden }) => text.trimEnd() + (color ? ` #${color}` : "") + (hidden ? " #hidden" : "");
 
 /** A block's text as the lines a person edits, and the view. */
 export function splitGraph(source) {

@@ -130,7 +130,7 @@ struct ReplacementSettings: View {
     private func toggle(_ label: String, _ on: Binding<Bool>) -> some View {
         HStack { Text(label).font(.system(size: 13)); Spacer(); Toggle(label, isOn: on).toggleStyle(.switch).controlSize(.small).labelsHidden() }
     }
-    private func note(_ text: String) -> some View { Text(text).font(.system(size: 12)).foregroundStyle(theme.muted) }
+    private func note(_ text: String) -> some View { Text(text).note(theme) }
     private func button(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(theme.muted).frame(width: 20, height: 20).contentShape(Rectangle()) }
             .buttonStyle(.plain).help(label).accessibilityLabel(label)

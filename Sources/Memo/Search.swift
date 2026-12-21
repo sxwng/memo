@@ -1,3 +1,4 @@
+import MemoShared
 import SwiftUI
 
 /// The sidebar's search: words, what to look for, which folder, and when it was last modified.
@@ -131,7 +132,7 @@ struct SearchResults: View {
         let theme = settings.theme
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                Text(model.results.isEmpty ? "Nothing found" : "\(model.results.count) result\(model.results.count == 1 ? "" : "s")")
+                Text(model.results.isEmpty ? "Nothing found" : counted(model.results.count, "result"))
                     .font(.system(size: 11)).foregroundStyle(theme.muted).padding(.horizontal, 8).padding(.bottom, 2)
                 ForEach(model.results) { result in SearchRow(result: result, theme: theme, date: settings.value.dayAndTime(result.modified)) { open(result) } }
             }.padding(.horizontal, 8).padding(.vertical, 6)
@@ -141,8 +142,7 @@ struct SearchResults: View {
         if result.ref.isFolder {
             workspace.selection = result.ref
             workspace.expanded.insert(result.ref.path)
-            var parent = result.ref.parent
-            while !parent.isEmpty { workspace.expanded.insert(parent); parent = Ref.folder(parent).parent }
+            workspace.reveal(result.ref)
             model.clear()
         } else {
             let phrase = model.query.trimmingCharacters(in: .whitespaces)
@@ -167,7 +167,7 @@ private struct SearchRow: View {
                 }
                 if let snippet = result.snippet { Text(snippet).font(.system(size: 11.5)).foregroundStyle(theme.muted).lineLimit(2) }
                 Text([result.ref.parent.replacingOccurrences(of: "/", with: " › "), date].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.system(size: 10.5)).foregroundStyle(theme.muted.opacity(0.8)).lineLimit(1)
+                    .font(.system(size: 10.5)).foregroundStyle(theme.muted).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.vertical, 5)
             .background(hovering ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())

@@ -29,7 +29,7 @@ struct CppProgram {
             return out + chunks.map(put).joined()
         }
         // Without main(), statements go into one. Variables written above a function stay global so it can use them.
-        let lastFunction = chunks.lastIndex { $0.kind == .declaration && $0.key.hasPrefix("f:") } ?? -1
+        let lastFunction = Self.lastFunction(chunks)
         var body = ""
         for (i, chunk) in chunks.enumerated() {
             let isGlobal = chunk.kind == .preprocessor || chunk.kind == .declaration || (chunk.kind == .variable && i < lastFunction)
@@ -42,7 +42,7 @@ struct CppProgram {
     mutating func remember(_ code: String, cell: String) {
         let chunks = Self.split(code)
         let hasMain = chunks.contains { $0.kind == .main }
-        let lastFunction = chunks.lastIndex { $0.kind == .declaration && $0.key.hasPrefix("f:") } ?? -1
+        let lastFunction = Self.lastFunction(chunks)
         let kept = chunks.enumerated().filter { i, c in
             c.kind == .preprocessor || c.kind == .declaration || (c.kind == .variable && (hasMain || i < lastFunction))
         }.map(\.element)
@@ -50,6 +50,8 @@ struct CppProgram {
         carried.removeAll { $0.cell == cell || keys.contains($0.chunk.key) }
         carried += kept.map { (cell, $0) }
     }
+
+    private static func lastFunction(_ chunks: [Chunk]) -> Int { chunks.lastIndex { $0.kind == .declaration && $0.key.hasPrefix("f:") } ?? -1 }
 
     // MARK: splitting source into top-level pieces
 
@@ -75,7 +77,7 @@ struct CppProgram {
             var k = from
             while let c = at(k) {
                 if CharacterSet.whitespacesAndNewlines.contains(c) { k += 1 }
-                else if c == "/", at(k + 1) == "/" { while let d = at(k), d != "\n" { _ = d; k += 1 } }
+                else if c == "/", at(k + 1) == "/" { while at(k) != nil, at(k) != "\n" { k += 1 } }
                 else if c == "/", at(k + 1) == "*" { k += 2; while at(k) != nil, !(at(k) == "*" && at(k + 1) == "/") { k += 1 }; k += 2 }
                 else { break }
             }

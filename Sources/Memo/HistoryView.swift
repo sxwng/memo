@@ -1,3 +1,4 @@
+import MemoShared
 import SwiftUI
 import WebKit
 
@@ -50,7 +51,7 @@ final class HistoryModel: NSObject, ObservableObject, WKNavigationDelegate {
             changes = other == nil ? nil : result["changes"] as? Int
             let theme = workspace.settings.theme, s = workspace.settings.value
             web.underPageBackgroundColor = NSColor(theme.page)
-            web.callAsyncJavaScript("show(page)", arguments: ["page": ["title": editor.title, "html": html, "dark": theme.dark, "accent": s.accent, "fontSize": s.fontSize, "jump": jump]], in: nil, in: .page)
+            web.callAsyncJavaScript("show(page)", arguments: ["page": ["title": editor.title, "html": html, "dark": theme.dark, "accent": theme.accentShown, "accentInk": theme.accentInk, "accentText": theme.accentTextHex, "fontSize": s.fontSize, "jump": jump]], in: nil, in: .page)
         }
     }
 
@@ -64,7 +65,7 @@ final class HistoryModel: NSObject, ObservableObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { pageReady = true; render(jump: true) }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if action.request.url?.absoluteString == "memo://app/version.html" { return decisionHandler(.allow) }
-        if action.navigationType == .linkActivated, let url = action.request.url, ["http", "https", "mailto"].contains(url.scheme?.lowercased()) { workspace.openInBrowser(url) }
+        if action.navigationType == .linkActivated, let url = action.request.url, url.isWebLink { workspace.openInBrowser(url) }
         decisionHandler(.cancel)
     }
 }
@@ -99,9 +100,9 @@ struct HistoryView: View {
 
     private var bar: some View {
         HStack(spacing: 10) {
-            Text(status).font(.system(size: 12)).foregroundStyle(theme.muted).lineLimit(1)
+            Text(status).note(theme).lineLimit(1)
             Spacer(minLength: 4)
-            ViewThatFits(in: .horizontal) { Text("Compare with").font(.system(size: 12)).foregroundStyle(theme.muted).fixedSize(); Color.clear.frame(width: 0, height: 0) }
+            ViewThatFits(in: .horizontal) { Text("Compare with").note(theme).fixedSize(); Color.clear.frame(width: 0, height: 0) }
             Picker("Compare with", selection: $model.comparison) { ForEach(HistoryModel.Comparison.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                 .labelsHidden().controlSize(.small).fixedSize().id(theme.dark) // made again for the other mode, or its text keeps the old color
             if let version = model.version {
@@ -112,12 +113,12 @@ struct HistoryView: View {
             Button("Done") { workspace.closeHistory() }.controlSize(.small).fixedSize().keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, 14).frame(height: 34)
-        .overlay(alignment: .bottom) { Rectangle().fill(theme.line).frame(height: 1) }
+        .ruled(.bottom, theme)
     }
     private var status: String {
         guard let changes = model.changes else { return model.version != nil && model.comparison == .before ? "The first version" : "" }
         let other = model.comparison == .now ? "the note now" : "the version before"
-        return changes == 0 ? "The same as \(other)" : "\(changes) change\(changes == 1 ? "" : "s") from \(other)"
+        return changes == 0 ? "The same as \(other)" : "\(counted(changes, "change")) from \(other)"
     }
 
     private var days: [(day: Date, versions: [Version])] {
@@ -136,7 +137,7 @@ struct HistoryView: View {
                     ForEach(versions) { row($0) }
                 }
                 if model.versions.isEmpty {
-                    Text("No earlier versions yet. Memo saves them as you write.").font(.system(size: 12)).foregroundStyle(theme.muted).padding(9)
+                    Text("No earlier versions yet. Memo saves them as you write.").note(theme).padding(9)
                 }
             }.padding(8)
         }

@@ -18,6 +18,10 @@ final class Toolchain {
         Language(id: "terminal", label: "Terminal", help: ""),
     ]
 
+    /// The ones that are programs of their own. The terminal's shell is part of macOS.
+    static let installable = languages.filter { $0.id != "terminal" }
+    static func language(_ id: String) -> Language? { languages.first { $0.id == id } }
+
     /// Where a language can be downloaded, for the setup window. C++ comes with Apple's command line tools instead.
     static let downloadPage: [String: URL] = [
         "python": URL(string: "https://www.python.org/downloads/macos/")!,

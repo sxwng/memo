@@ -122,29 +122,19 @@ const MathSyntax = {
       const first = line.text.slice(line.pos);
       if (!opensMath(first)) return false;
       const from = cx.lineStart + line.pos;
-      const oneLine = /^\$\$(.+?)\$\$\s*$/.exec(first);
-      if (oneLine) {
-        const to = from + first.trimEnd().length;
-        cx.addElement(cx.elt("BlockMath", from, to, [
-          cx.elt("MathMark", from, from + 2), cx.elt("MathMark", to - 2, to),
-        ]));
+      const closedAt = (to) => {
+        cx.addElement(cx.elt("BlockMath", from, to, [cx.elt("MathMark", from, from + 2), cx.elt("MathMark", to - 2, to)]));
         cx.nextLine();
         return true;
-      }
+      };
+      if (/^\$\$.+?\$\$\s*$/.test(first)) return closedAt(from + first.trimEnd().length);
       if (first.slice(2).includes("$$")) return false;
       // Only a block once it is closed, so typing $$ never swallows the rest of the note.
       const rest = cx.input.read(cx.lineStart + line.text.length, Math.min(cx.input.length, cx.lineStart + 20000));
       if (!/\$\$[ \t]*(\n|$)/.test(rest)) return false;
       while (cx.nextLine()) {
         const end = line.text.trimEnd();
-        if (end.endsWith("$$")) {
-          const to = cx.lineStart + end.length;
-          cx.addElement(cx.elt("BlockMath", from, to, [
-            cx.elt("MathMark", from, from + 2), cx.elt("MathMark", to - 2, to),
-          ]));
-          cx.nextLine();
-          return true;
-        }
+        if (end.endsWith("$$")) return closedAt(cx.lineStart + end.length);
       }
       cx.addElement(cx.elt("BlockMath", from, cx.prevLineEnd(), [cx.elt("MathMark", from, from + 2)]));
       return true;
@@ -290,7 +280,7 @@ export function dedent(code, columns) {
 }
 
 /** What the word and character counts count: the note's text without its Markdown symbols. */
-export function plainText(text) {
+function plainText(text) {
   return text
     .replace(/^[ \t]*(```+|~~~+)[ \t]*(?:graph|diagram)\b.*\n(?:[\s\S]*?\n)??[ \t]*\1[ \t]*$/gim, "") // pictures, not writing
     .replace(/^[ \t]*(```|~~~).*$/gm, "")

@@ -318,7 +318,7 @@ let graphEnd = "await new Promise((r) => setTimeout(r, 30)); const f = document.
         try await t.wait("the first line to have the keyboard") { (await t.js(editor, "return document.activeElement.classList.contains('block-input')") as? Bool) == true }
         await t.type("z = x")
         t.equal(await t.text(editor), "```graph\nz = x\n```\n")
-        let url: URL? = await withCheckedContinuation { go in t.w.exportPDF { go.resume(returning: $0) } }
+        let url = await t.exportPDF()
         let pdf = PDFDocument(url: url!)!
         t.expect(pdf.string!.contains("z = x") && !pdf.string!.contains("```"), pdf.string!)
         t.expect(t.colored(pdf) > 800, "\(t.colored(pdf)) colored points")
@@ -390,7 +390,7 @@ let graphEnd = "await new Promise((r) => setTimeout(r, 30)); const f = document.
         await t.click(editor, "document.querySelector('[data-node=Egg]')")
         await t.drag(editor, "document.querySelector('.dg-size')", by: (50, 30))
         await t.wrote(editor, /Egg: Egg @ \d+,\d+ \d+x\d+/)
-        let url: URL? = await withCheckedContinuation { go in t.w.exportPDF { go.resume(returning: $0) } }
+        let url = await t.exportPDF()
         let pdf = PDFDocument(url: url!)!
         for word in ["Egg", "Chicken", "hatches", "lays"] { t.expect(pdf.string!.contains(word), "the PDF should have “\(word)”") }
         t.expect(!pdf.string!.contains("->"), pdf.string!)

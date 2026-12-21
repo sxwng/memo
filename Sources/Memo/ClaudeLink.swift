@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 import MemoShared
 
 /// Memo's side of its connector for the Claude Mac app: telling the connector where the notes are, adding it to the
@@ -68,8 +67,7 @@ final class ClaudeLink: ObservableObject {
             if let data = try? Data(contentsOf: manifest), let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                json["name"] as? String == Self.extensionName { return .app }
         }
-        if let servers = readConfig()?["mcpServers"] as? [String: Any], servers[ClaudeFiles.serverName] != nil { return .config }
-        return .none
+        return isInConfig ? .config : .none
     }
 
     /// Tells the connector where the notes are. Done whenever Memo opens a notes folder.
@@ -84,9 +82,14 @@ final class ClaudeLink: ObservableObject {
 
     // MARK: adding it to the Claude app
 
+    private func connectorFile() throws -> URL {
+        guard let connector else { throw MemoError("Memo's connector is missing from the app. Reinstalling Memo should bring it back.") }
+        return connector
+    }
+
     /// Memo.mcpb: the connector, packed as the Claude app installs extensions (a zip with manifest.json at the top).
     func makeExtension() throws -> URL {
-        guard let connector else { throw MemoError("Memo's connector is missing from the app. Reinstalling Memo should bring it back.") }
+        let connector = try connectorFile()
         let files = FileManager.default, folder = home.appendingPathComponent("extension", isDirectory: true)
         try? files.removeItem(at: folder)
         try files.createDirectory(at: folder.appendingPathComponent("server", isDirectory: true), withIntermediateDirectories: true)
@@ -133,7 +136,7 @@ final class ClaudeLink: ObservableObject {
     /// The other way: adds the connector to the list in the Claude app's settings file. A copy of the file is kept
     /// beside it first, as claude_desktop_config.json.memo-backup. Claude reads the list when it starts.
     func connectInSettings() throws {
-        guard let connector else { throw MemoError("Memo's connector is missing from the app. Reinstalling Memo should bring it back.") }
+        let connector = try connectorFile()
         try changeConfig { $0[ClaudeFiles.serverName] = ["command": connector.path, "args": [] as [String]] }
         refresh()
     }
@@ -141,9 +144,7 @@ final class ClaudeLink: ObservableObject {
     /// Takes Memo out of the Claude app's settings file. An extension can only be removed in the Claude app, so then
     /// reading is turned off here instead.
     func disconnect(root: URL) throws {
-        if let servers = readConfig()?["mcpServers"] as? [String: Any], servers[ClaudeFiles.serverName] != nil {
-            try changeConfig { $0[ClaudeFiles.serverName] = nil }
-        }
+        if isInConfig { try changeConfig { $0[ClaudeFiles.serverName] = nil } }
         refresh()
         if install == .app { setAccess(false, root: root) }
     }
@@ -151,6 +152,7 @@ final class ClaudeLink: ObservableObject {
     private func readConfig() -> [String: Any]? {
         (try? Data(contentsOf: configFile)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
     }
+    private var isInConfig: Bool { (readConfig()?["mcpServers"] as? [String: Any])?[ClaudeFiles.serverName] != nil }
     private func changeConfig(_ change: (inout [String: Any]) -> Void) throws {
         let files = FileManager.default
         var json: [String: Any] = [:], permissions: Any?
@@ -194,137 +196,5 @@ final class ClaudeLink: ObservableObject {
     /// What a Claude project's instructions can say so that Claude always looks at a folder.
     static func projectInstructions(for folder: String) -> String {
         "My notes for this are in Memo, in the folder “\(folder)”. Before answering, use the Memo connector to look at that folder and read the notes that bear on my question."
-    }
-}
-
-/// Settings → Claude, and the same on the setup window's last page.
-struct ClaudeSettings: View {
-    @EnvironmentObject var workspace: Workspace
-    @ObservedObject var link = ClaudeLink.shared
-    @ObservedObject var library: Library
-    var theme: Theme
-    /// On the setup window: shorter, and the folders in a smaller box.
-    var compact = false
-    @State private var problem: String?
-    @State private var restart = false
-    private static let buttonWidth: CGFloat = 145
-    private let tick = Timer.publish(every: 1.5, on: .main, in: .common).autoconnect()
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if !compact {
-                Text("Let the Claude Mac app read your notes when you ask it about a course or project. It can't change them.").font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
-            }
-            connection
-            if let problem { Text(problem).font(.system(size: 12)).foregroundStyle(Color(hex: "#C2353B")) }
-            Divider()
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Folders").font(.system(size: 13, weight: .semibold))
-                Text("Double-click a folder to make it Secret or Public. Claude can't see Secret folders or anything in them. New folders are Public.")
-                    .font(.system(size: 12)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
-                SecretFolderList(library: library, theme: theme).frame(height: compact ? 120 : nil)
-            }
-            if !compact {
-                Divider()
-                Text("To have Claude look at a folder in every chat of a Claude project, right-click the folder in the sidebar, choose Copy Instructions for a Claude Project, and paste them into the project's instructions.")
-                    .font(.system(size: 12)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .onAppear { link.refresh() }
-        .onReceive(tick) { _ in link.refresh() }
-    }
-
-    @ViewBuilder private var connection: some View {
-        let root = library.root
-        if link.claudeApp == nil && link.install == .none {
-            VStack(alignment: .leading, spacing: 8) {
-                Label("The Claude app isn't on this Mac.", systemImage: "xmark.circle").font(.system(size: 13))
-                HStack {
-                    Button("Get the Claude App") { NSWorkspace.shared.open(URL(string: "https://claude.ai/download")!) }
-                    Button("Check Again") { link.refresh() }
-                }
-            }
-        } else if link.install == .none {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Button { act { try link.connect() } } label: { Text("Connect to Claude").frame(width: Self.buttonWidth) }.buttonStyle(AccentButton(theme: theme))
-                    Button { act { try link.connectInSettings(); restart = true } } label: { Text("Connect Another Way").frame(width: Self.buttonWidth) }.buttonStyle(OutlineButton(theme: theme))
-                        .help("Adds Memo to the list of connectors in the Claude app's settings file, for when the Install window doesn't appear")
-                }
-                Text(link.waiting ? "Finish in Claude: click Install in the window it opened. If no window appeared, try Connect Another Way."
-                     : "The Claude app will ask you to install Memo's connector. Nothing is downloaded: it comes with Memo.")
-                    .font(.system(size: 12)).foregroundStyle(link.waiting ? theme.text : theme.muted).fixedSize(horizontal: false, vertical: true)
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(hex: "#4CA866"))
-                    Text(link.install == .app ? "Connected to Claude" : "Connected to Claude through its settings file").font(.system(size: 13, weight: .medium))
-                    Spacer()
-                    Toggle("Claude can read my notes", isOn: Binding(get: { link.access }, set: { link.setAccess($0, root: root) })).toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
-                }
-                Text(lastRead).font(.system(size: 12)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("claude-last-read")
-                if restart || (link.install == .config && link.activity.started == nil) {
-                    HStack {
-                        Text("Quit and reopen Claude so it finds Memo.").font(.system(size: 12))
-                        Button("Restart Claude") { link.restartClaude(); restart = false }.controlSize(.small)
-                    }
-                }
-                if !compact {
-                    if link.install == .config {
-                        Button("Disconnect") { act { try link.disconnect(root: root) } }
-                    } else {
-                        Text("To remove Memo from Claude, open Claude → Settings → Extensions. Turning off the switch above stops it right away.").font(.system(size: 12)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-        }
-    }
-
-    private var lastRead: String {
-        if !link.access { return "Reading is off: Claude gets no notes until you turn it on again." }
-        if let summary = link.activity.summary(time: { workspace.settings.value.time($0) }) { return summary }
-        if link.activity.started != nil { return "Claude has started Memo's connector but hasn't read any notes yet. Ask it about one of your folders." }
-        return "Claude hasn't used Memo's connector yet. Ask it about one of your folders, such as a course."
-    }
-
-    private func act(_ work: () throws -> Void) {
-        problem = nil
-        do { try work() } catch { problem = error.localizedDescription }
-    }
-}
-
-/// Every folder, with whether Claude can see it. Double-clicking switches between Secret and Public.
-struct SecretFolderList: View {
-    @ObservedObject var library: Library
-    var theme: Theme
-
-    var body: some View {
-        let folders = library.folders
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                if folders.isEmpty { Text("No folders yet.").font(.system(size: 12)).foregroundStyle(theme.muted).padding(8) }
-                ForEach(folders, id: \.self) { path in
-                    let own = library.secrets.contains(path), inherited = !own && library.isSecret(path)
-                    HStack(spacing: 6) {
-                        Image(systemName: "folder.fill").font(.system(size: 11)).foregroundStyle(library.colors[path].map { Color(hex: $0) } ?? theme.accent)
-                        Text(Ref.folder(path).name).font(.system(size: 13)).lineLimit(1)
-                        Spacer()
-                        if own || inherited { Image(systemName: "lock.fill").font(.system(size: 10)) }
-                        Text(own ? "Secret" : inherited ? "Secret, inside \(Ref.folder(path).parent)" : "Public").font(.system(size: 12))
-                    }
-                    .foregroundStyle(inherited ? theme.muted : theme.text)
-                    .padding(.leading, CGFloat(path.split(separator: "/").count - 1) * 16 + 8).padding(.trailing, 8).frame(height: 26)
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) { if !inherited { library.setSecret(path, !own) } }
-                    .help(inherited ? "Secret because a folder it is in is Secret" : own ? "Double-click to make it Public" : "Double-click to make it Secret")
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { if !inherited { library.setSecret(path, !own) } }
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .background(theme.side, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(theme.line))
     }
 }

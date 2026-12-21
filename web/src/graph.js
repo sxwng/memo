@@ -1,31 +1,19 @@
 // A graph block: a list of expressions beside their graph. graph-math.js reads them, graph-draw.js draws them.
 import { readGraph, splitGraph, joinGraph, splitTags, tickStep, defaultView, COLORS } from "./graph-math.js";
 import { frame, draw2D, draw3D, buildScene, freeScene, nearest, mark, fitHeights, colorOf, ink } from "./graph-draw.js";
-import { escapeHTML } from "./html.js";
+import { make, tool, dragHeight, pinchToZoom } from "./dom.js";
+import { escapeHTML } from "./text.js";
 import { toTex, fromTex } from "./graph-tex.js";
 import { renderMath } from "./math.js";
 
 const isDark = () => document.documentElement.dataset.theme == "dark";
-const make = (parent, tag, className, text) => {
-  const el = parent.appendChild(document.createElement(tag));
-  if (className) el.className = className;
-  if (text != null) el.textContent = text;
-  return el;
-};
-export function tool(parent, label, title, action, className = "") {
-  const b = make(parent, "button", className, label);
-  b.type = "button"; b.title = title;
-  b.addEventListener("mousedown", (e) => e.preventDefault());
-  b.addEventListener("click", action);
-  return b;
-}
 const tidy = (n) => Number(n.toPrecision(6));
 
 // Lines are typed in math fields (graph-tex.js turns them into the note's text and back). The fields come from
 // mathlive.js, which is loaded once a note shows a graph. Only the line being typed in is a field; the others are
 // drawn with KaTeX, which is much quicker for a note with many graphs.
 let mathLoad = null, closePairs = true;
-export function loadMath() {
+function loadMath() {
   if (globalThis.memoMath) return Promise.resolve(globalThis.memoMath);
   return (mathLoad ||= new Promise((done, failed) => {
     const script = document.createElement("script");
@@ -445,21 +433,7 @@ export class GraphBlock {
     canvas.addEventListener("pointerup", end);
     canvas.addEventListener("pointercancel", end);
     canvas.addEventListener("pointerleave", () => { if (this.hit) { this.hit = null; this.draw(); } });
-    // Pinching zooms, and so does ⌘ with scrolling. Plain scrolling moves the note.
-    canvas.addEventListener("wheel", (e) => {
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-      const box = canvas.getBoundingClientRect();
-      this.zoom(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.006), e.clientX - box.left, e.clientY - box.top, true);
-    }, { passive: false });
-    let scale = 1;
-    canvas.addEventListener("gesturestart", (e) => { e.preventDefault(); scale = 1; });
-    canvas.addEventListener("gesturechange", (e) => {
-      e.preventDefault();
-      const box = canvas.getBoundingClientRect();
-      this.zoom(scale / e.scale, e.clientX - box.left, e.clientY - box.top, true);
-      scale = e.scale;
-    });
+    pinchToZoom(canvas, (larger, x, y) => this.zoom(1 / larger, x, y, true));
     dragHeight(grip, () => this.now.height, (height, done) => { this.setView({ ...this.now, height }, !done, false); this.api.resized(); });
   }
 
@@ -489,47 +463,34 @@ export class GraphBlock {
   command(name) { return name == "undo" || name == "redo" ? "note" : null; }
 }
 
-/** Lets a block's bottom edge be dragged. */
-export function dragHeight(grip, read, change) {
-  grip.addEventListener("pointerdown", (e) => {
-    e.preventDefault();
-    grip.setPointerCapture(e.pointerId);
-    const start = e.clientY, height = read();
-    const at = (m) => Math.round(Math.max(160, Math.min(900, height + m.clientY - start)));
-    const move = (m) => change(at(m), false);
-    const up = (m) => { grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", up); if (at(m) != height) change(at(m), true); };
-    grip.addEventListener("pointermove", move);
-    grip.addEventListener("pointerup", up);
-  });
+/** A graph in light colors on a canvas of its own, and what it shows: [{text, color}]. `below` gives the room to leave under it. */
+function still(source, scale, below = () => 0) {
+  const { lines, view } = splitGraph(source), graph = readGraph(lines, view), now = view || defaultView(graph.mode);
+  const width = 640, height = Math.min(now.height, 560), canvas = document.createElement("canvas");
+  const shown = graph.items.filter((i) => i.text.trim() && !i.hidden)
+    .map((i) => ({ text: i.text.replace(/^\s*\/\/\s*/, ""), color: i.draws && !i.error && !i.elsewhere ? ink(false)[colorOf(i)] : null }));
+  canvas.width = width * scale; canvas.height = (height + below(shown)) * scale;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(scale, scale);
+  if (graph.mode == "3d") { const scene = buildScene(graph, now); draw3D(ctx, scene, now, width, height, false, scale); freeScene(scene); } else draw2D(ctx, graph, now, width, height, false);
+  return { canvas, ctx, width, height, shown };
 }
 
-/** For the PDF: the graph as a picture in light colors, with its expressions. */
+/** For the PDF: the graph as a picture, with its expressions. */
 export function graphHTML(source) {
-  const { lines, view } = splitGraph(source), graph = readGraph(lines, view), now = view || defaultView(graph.mode);
-  const width = 640, height = Math.min(now.height, 560), canvas = document.createElement("canvas"), scale = 2;
-  canvas.width = width * scale; canvas.height = height * scale;
-  const ctx = canvas.getContext("2d");
-  ctx.scale(scale, scale);
-  if (graph.mode == "3d") { const scene = buildScene(graph, now); draw3D(ctx, scene, now, width, height, false, scale); freeScene(scene); } else draw2D(ctx, graph, now, width, height, false);
-  const shown = graph.items.filter((i) => i.text.trim() && !i.hidden).map((i) => `<span class="graph-key"><i style="background:${i.draws && !i.error && !i.elsewhere ? ink(false)[colorOf(i)] : "transparent"}"></i>${escapeHTML(i.text.replace(/^\s*\/\/\s*/, ""))}</span>`);
-  return `<div class="memo-embed memo-graph"><img class="graph-picture" decoding="sync" src="${canvas.toDataURL("image/png")}">${shown.length ? `<div class="graph-keys">${shown.join("")}</div>` : ""}</div>`;
+  const { canvas, shown } = still(source, 2);
+  const keys = shown.map(({ text, color }) => `<span class="graph-key"><i style="background:${color || "transparent"}"></i>${escapeHTML(text)}</span>`).join("");
+  return `<div class="memo-embed memo-graph"><img class="graph-picture" decoding="sync" src="${canvas.toDataURL("image/png")}">${keys && `<div class="graph-keys">${keys}</div>`}</div>`;
 }
 
-/** The graph and the list of what it shows, on one canvas, for a picture that stands alone. Always light. */
+/** The graph and the list of what it shows, on one canvas, for a picture that stands alone. */
 export function graphPicture(source, scale = 2) {
-  const { lines, view } = splitGraph(source), graph = readGraph(lines, view), now = view || defaultView(graph.mode);
-  const width = 640, height = Math.min(now.height, 560), c = ink(false);
-  const keys = graph.items.filter((i) => i.text.trim() && !i.hidden).slice(0, 40)
-    .map((i) => ({ text: i.text.replace(/^\s*\/\/\s*/, ""), color: i.draws && !i.error && !i.elsewhere ? c[colorOf(i)] : null }));
-  const ROW = 22, PAD = 12, below = keys.length ? PAD * 2 + keys.length * ROW - 6 : 0;
-  const canvas = document.createElement("canvas");
-  canvas.width = width * scale; canvas.height = (height + below) * scale;
-  const ctx = canvas.getContext("2d");
-  ctx.scale(scale, scale);
-  if (graph.mode == "3d") { const scene = buildScene(graph, now); draw3D(ctx, scene, now, width, height, false, scale); freeScene(scene); } else draw2D(ctx, graph, now, width, height, false);
+  const ROW = 22, PAD = 12, MOST = 40, c = ink(false);
+  const room = (shown) => (shown.length ? PAD * 2 + Math.min(MOST, shown.length) * ROW - 6 : 0);
+  const { canvas, ctx, width, height, shown } = still(source, scale, room), keys = shown.slice(0, MOST);
   if (keys.length) {
     ctx.fillStyle = c.page;
-    ctx.fillRect(0, height, width, below);
+    ctx.fillRect(0, height, width, room(shown));
     ctx.fillStyle = c.line;
     ctx.fillRect(0, height, width, 1);
     ctx.font = "13px -apple-system, BlinkMacSystemFont, sans-serif";

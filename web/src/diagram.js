@@ -1,11 +1,9 @@
 // A diagram block: boxes and the lines between them, moved, joined and written on with the mouse and the keyboard.
-import { parseDiagram, writeDiagram, placeNodes, drawDiagram, edgeLines, boxOf, bounds, newID, SHAPES, COLORS, diagramHTML } from "./diagram-model.js";
-import { tool, dragHeight } from "./graph.js";
-export { diagramHTML };
+import { parseDiagram, writeDiagram, placeNodes, drawDiagram, edgeLines, boxOf, bounds, newID, SHAPES, COLORS } from "./diagram-model.js";
+import { make, tool, dragHeight, pinchToZoom } from "./dom.js";
 
 const GRID = 10, HEIGHT = 360;
 const snap = (v) => Math.round(v / GRID) * GRID;
-const make = (parent, tag, className, text) => { const el = parent.appendChild(document.createElement(tag)); if (className) el.className = className; if (text != null) el.textContent = text; return el; };
 
 export class DiagramBlock {
   constructor(dom, source, api) {
@@ -300,15 +298,7 @@ export class DiagramBlock {
     stage.addEventListener("pointerup", up);
     stage.addEventListener("pointercancel", () => { this.drag = null; this.source = null; this.update(writeDiagram(this.model)); });
     stage.addEventListener("pointerleave", () => { if (this.over && !this.drag) { this.over = null; this.draw(); } });
-    stage.addEventListener("wheel", (e) => {
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-      const box = stage.getBoundingClientRect();
-      this.zoom(Math.exp(Math.max(-60, Math.min(60, -e.deltaY)) * 0.006), e.clientX - box.left, e.clientY - box.top);
-    }, { passive: false });
-    let last = 1;
-    stage.addEventListener("gesturestart", (e) => { e.preventDefault(); last = 1; });
-    stage.addEventListener("gesturechange", (e) => { e.preventDefault(); const box = stage.getBoundingClientRect(); this.zoom(e.scale / last, e.clientX - box.left, e.clientY - box.top); last = e.scale; });
+    pinchToZoom(stage, (larger, x, y) => this.zoom(larger, x, y));
   }
   /** A double-click: writes on what is there, or adds a box where there is nothing. */
   open(on, at) {

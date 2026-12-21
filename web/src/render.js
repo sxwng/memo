@@ -3,9 +3,7 @@ import { classHighlighter, highlightCode } from "@lezer/highlight";
 import { parser, parseLine, parseTable, readFence, dedent, codeLanguage, runnable, PICTURE } from "./syntax.js";
 import { resolveLink } from "./links.js";
 import { renderMath } from "./math.js";
-import { escapeHTML } from "./html.js";
-
-export { escapeHTML };
+import { escapeHTML } from "./text.js";
 
 const TAGS = {
   Emphasis: ["em", ""], StrongEmphasis: ["strong", ""], Underline: ["span", "md-underline"],
@@ -90,14 +88,14 @@ export function renderInline(text, context) {
   return inline(parser.parse(source), (a, b) => source.slice(a, b), 1, source.length, context);
 }
 
-export function renderTable(source, context) {
+function renderTable(source, context) {
   const { rows, align, columns } = parseTable(source);
   const cell = (tag, c, i) => `<${tag}${align[i] ? ` style="text-align:${align[i]}"` : ""}>${c ? renderInline(c.text, context) : ""}</${tag}>`;
   const row = (tag, cells) => "<tr>" + Array.from({ length: columns }, (_, i) => cell(tag, cells[i], i)).join("") + "</tr>";
   return `<table class="md-table"><thead>${row("th", rows[0])}</thead><tbody>${rows.slice(1).map((r) => row("td", r)).join("")}</tbody></table>`;
 }
 
-export function renderCode(code, info) {
+function renderCode(code, info) {
   const language = codeLanguage(info);
   if (!language) return escapeHTML(code);
   let out = "";

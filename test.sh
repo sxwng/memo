@@ -40,28 +40,35 @@ codesign --force --sign - "$APP" 2>/dev/null
 
 OUT=$(mktemp -d)
 ONLY=(); [[ -n $WANT ]] && ONLY=(--only "$WANT")
-RESULTS="$OUT/results.txt"
-FROM=0
-while true; do
-  "$APP/Contents/MacOS/Memo" --tests "$OUT" --from $FROM $ONLY 2>>"$OUT/errors.txt" | while IFS= read -r line; do
-    echo "$line" >>"$RESULTS"
-    parts=("${(@s:	:)line}")
-    case $parts[1] in
-      pass) printf '  ok    %s: %s (%s s)\n' "$parts[3]" "$parts[4]" "$parts[5]" ;;
-      fail) printf '  FAIL  %s: %s\n        %s\n' "$parts[3]" "$parts[4]" "$parts[5]" ;;
-    esac
-  done
-  LAST=$(tail -1 "$RESULTS" 2>/dev/null)
-  [[ $LAST == end ]] && break
-  # It stopped in the middle: blame the test it was on, and go on with the next.
-  parts=("${(@s:	:)LAST}")
-  if [[ -z $LAST ]]; then echo "  FAIL  the app didn't start"; echo "fail	0	App	start" >>"$RESULTS"; break; fi
-  printf '  FAIL  %s: %s\n        Memo crashed during this test.\n' "$parts[3]" "$parts[4]"
-  printf 'fail\t%s\t%s\t%s\tcrashed\n' "$parts[2]" "$parts[3]" "$parts[4]" >>"$RESULTS"
-  FROM=$(( parts[2] + 1 ))
-done
+PARTS=4 # run at the same time, each with its own folders, clipboard and stored choices
 
-RAN=$(grep -c '^start' "$RESULTS"); FAILED=$(awk -F'\t' '/^fail/ {print $2}' "$RESULTS" | sort -u | wc -l | tr -d ' ')
+run_part() {
+  local dir="$OUT/$1" results="$OUT/$1/results.txt" from=0 line last parts
+  mkdir -p "$dir"; : >"$results"
+  while true; do
+    "$APP/Contents/MacOS/Memo" --tests "$dir" --part $1/$PARTS --from $from $ONLY 2>>"$dir/errors.txt" | while IFS= read -r line; do
+      echo "$line" >>"$results"
+      parts=("${(@s:	:)line}")
+      case $parts[1] in
+        pass) printf '  ok    %s: %s (%s s)\n' "$parts[3]" "$parts[4]" "$parts[5]" ;;
+        fail) printf '  FAIL  %s: %s\n        %s\n' "$parts[3]" "$parts[4]" "$parts[5]" ;;
+      esac
+    done
+    last=$(tail -1 "$results")
+    [[ $last == end ]] && break
+    # It stopped in the middle: blame the test it was on, and go on with the next.
+    parts=("${(@s:	:)last}")
+    if [[ -z $last || $parts[1] != (start|pass|fail) ]]; then echo "  FAIL  the app didn't start"; printf 'start\t-%s\tApp\tstart\nfail\t-%s\tApp\tstart\n' $1 $1 >>"$results"; break; fi
+    printf '  FAIL  %s: %s\n        Memo crashed during this test.\n' "$parts[3]" "$parts[4]"
+    printf 'fail\t%s\t%s\t%s\tcrashed\n' "$parts[2]" "$parts[3]" "$parts[4]" >>"$results"
+    from=$(( parts[2] + 1 ))
+  done
+}
+for part in {1..$PARTS}; do run_part $part & done
+wait
+
+RESULTS=("$OUT"/*/results.txt)
+RAN=$(cat $RESULTS | grep -c '^start'); FAILED=$(awk -F'\t' '/^fail/ {print $2}' $RESULTS | sort -u | wc -l | tr -d ' ')
 echo
 if (( RAN == 0 )); then echo "No test matches “$WANT”."; exit 1; fi
 if (( FAILED )); then echo "$FAILED of $RAN app tests failed. Their files are in $OUT"; BAD=1; else echo "All $RAN app tests passed."; rm -rf "$OUT"; fi
