@@ -45,6 +45,11 @@ function readNames(text) {
   return names.length && names.length <= MAX_NAMES && names.every(fine) ? names : null;
 }
 
+/** Settings → Editor → Definitions. Off, :: is only text and nothing has a meaning. */
+export const defining = { on: true };
+/** The definition a line of the note being shown starts, or null. */
+export const definitionAt = (line) => (defining.on ? splitDefinition(line) : null);
+
 const columnsOf = (line) => parseLine(line).columns ?? 0;
 
 /**

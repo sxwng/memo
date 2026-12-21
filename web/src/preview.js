@@ -13,7 +13,7 @@ import { EmbedWidget, readEmbed, leaveBlock } from "./embed.js";
 import { pictureAfter } from "./pictures.js";
 import { context, redraw } from "./context.js";
 import { termsOf, usesOf } from "./uses.js";
-import { splitDefinition } from "./terms.js";
+import { definitionAt } from "./terms.js";
 import { escapeHTML } from "./text.js";
 import { send } from "./bridge.js";
 import { make, tool } from "./dom.js";
@@ -218,6 +218,7 @@ class FenceWidget extends WidgetType {
       if (!language && !embed) known.unshift([this.info, this.info || "Plain text"]);
       for (const [value, label] of known) select.add(new Option(label, value, false, value == ((language || embed)?.names[0] ?? this.info)));
       select.addEventListener("change", () => {
+        dom.dispatchEvent(new CustomEvent("memo-language", { bubbles: true, detail: select.value }));
         const line = view.state.doc.lineAt(at());
         const ticks = /^\s*(`{3,}|~{3,})/.exec(line.text)?.[0] || "```";
         view.dispatch({ changes: { from: line.from + ticks.length, to: line.to, insert: select.value } });
@@ -696,7 +697,7 @@ function buildInline(view) {
         if (start >= 0 && !seen.has("InlineMath" + (l.from + start))) add(mathSource, l.from + start, head);
       }
       for (const u of uses.get(n)?.words || []) add(Decoration.mark({ class: "md-term", attributes: { "data-term": String(u.id), ...(u.first ? { "data-first": "" } : {}) } }), l.from + u.from, l.from + u.to);
-      const head = splitDefinition(l.text);
+      const head = definitionAt(l.text);
       if (head) {
         // Eigenvalue:: shows as a bold name and one colon, until the cursor is there.
         add(Decoration.mark({ class: "md-defined" }), l.from + head.from, l.from + head.to);

@@ -3,13 +3,14 @@ import SwiftUI
 
 struct SettingsView: View {
     enum Page: String, CaseIterable {
-        case appearance = "Appearance", editor = "Editor", replace = "Replacements", code = "Code", time = "Date & Time", shortcuts = "Shortcuts", storage = "Storage", claude = "Claude"
+        case appearance = "Appearance", editor = "Editor", replace = "Replacements", code = "Code", pdf = "PDF", time = "Date & Time", shortcuts = "Shortcuts", storage = "Storage", claude = "Claude"
         var symbol: String {
             switch self {
             case .appearance: "paintpalette"
             case .editor: "text.cursor"
             case .replace: "arrow.left.arrow.right"
             case .code: "curlybraces"
+            case .pdf: "arrow.down.doc"
             case .time: "clock"
             case .shortcuts: "keyboard"
             case .storage: "internaldrive"
@@ -51,21 +52,42 @@ struct SettingsView: View {
             form {
                 row("Mode") { picker(\.appearance, [(.system, "Match this Mac"), (.light, "Light"), (.dark, "Dark")]) }
                 row("Accent color") { AccentSlider(label: "Accent color", theme: theme, hex: $settings.value.accent).frame(width: 260) }
+                Divider()
+                row("Font") { picker(\.font, [(.system, "System"), (.serif, "Serif"), (.rounded, "Rounded")]) }
+                row("Text size") { TextSizeSlider(size: $settings.value.fontSize) }
+                row("Line spacing") { picker(\.lineSpacing, [(.compact, "Compact"), (.normal, "Normal"), (.relaxed, "Relaxed")]) }
+                row("Page width") { picker(\.pageWidth, [(.narrow, "Narrow"), (.normal, "Normal"), (.wide, "Wide"), (.full, "Full")]) }
+                Text("PDFs use this font and line spacing too. Full uses the whole window.").note(theme)
             }
         case .editor:
             form {
-                row("Text size") { TextSizeSlider(size: $settings.value.fontSize) }
                 toggle("Word count", \.showWords)
                 toggle("Character count", \.showCharacters)
                 toggle("Indentation guides", \.indentGuides, "Faint vertical lines that show how far text is indented, outside code blocks.")
                 toggle("Close brackets", \.closePairs, "Typing ( [ { < or a quote adds the closing one, in text, equations and code.")
                 toggle("Check spelling", \.checkSpelling, "Underlines misspelled words as you write, except in code and equations.")
                 toggle("Turn typed math into equations", \.autoMath, "3^5 becomes $3^5$ when you type a space or Return after it. It needs a number and a sign like ^ + * or =, so I/O, 1/2 and 12/19 stay as typed. Undo brings back what you typed.")
+                toggle("Definitions", \.definitions, "A term followed by :: has its meaning shown wherever you use it. While this is off, :: is ordinary text; nothing in your notes changes.")
             }
         case .replace: ReplacementSettings(theme: theme)
         case .code:
             form {
+                row("New code blocks") {
+                    Picker("", selection: $settings.value.newCodeLanguage) {
+                        ForEach(Settings.codeLanguages, id: \.id) { Text($0.label).tag($0.id) }
+                        Divider()
+                        Text("Last used").tag(Settings.lastUsed)
+                    }.labelsHidden().fixedSize()
+                }
                 row("Tab size") { Stepper(counted(settings.value.codeTabSize, "space"), value: $settings.value.codeTabSize, in: 1...8) }
+                VStack(alignment: .leading, spacing: 3) {
+                    row("End idle sessions") {
+                        Picker("", selection: $settings.value.codeIdleMinutes) {
+                            ForEach(Settings.codeIdleChoices, id: \.self) { Text(Settings.idleTime($0).map { "After \($0)" } ?? "Never").tag($0) }
+                        }.labelsHidden().fixedSize()
+                    }
+                    Text("Ending a session clears a note's imports and variables and frees its memory, about 150 MB for Python with pandas and plots, plus your data. With Never, that happens when the note closes. Running code is never ended.").note(theme)
+                }
                 Divider()
                 Text("Programs that run code blocks").font(.system(size: 13, weight: .semibold))
                 Text("Memo finds these by itself. Type a location only to use a different one. Changes apply the next time a note's code session starts.").note(theme)
@@ -74,6 +96,15 @@ struct SettingsView: View {
                 Text("Terminal blocks").font(.system(size: 13, weight: .semibold))
                 Text("Packages they install with pip, npm or install.packages are kept apart from this Mac's own, in \(Packages.shared.root.path(percentEncoded: false)). All notes share them.").note(theme).textSelection(.enabled)
                 toggle("Let terminal blocks change this Mac", \.terminalChangesMac, "Needed for commands like brew install. While this is off, terminal blocks can't change Homebrew, Anaconda, apps or your shell's settings. Applies the next time a note's code session starts.")
+            }
+        case .pdf:
+            form {
+                PDFFolderSetting(theme: theme)
+                row("Text size") { Stepper("\(settings.value.pdfTextSize) pt", value: $settings.value.pdfTextSize, in: Settings.pdfTextSizes) }
+                row("Margins") { picker(\.pdfMargins, [(.narrow, "Narrow"), (.normal, "Normal"), (.wide, "Wide")]) }
+                Text("Half an inch, three quarters of an inch, or one inch.").note(theme)
+                toggle("Show dates", \.pdfDates, "When the note was created and last modified, under its title.")
+                Text("The font and line spacing are the ones in Appearance.").note(theme)
             }
         case .time:
             form {
@@ -196,6 +227,38 @@ private struct HotkeyRow: View {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         recording = false
+    }
+}
+
+/// Where PDFs are saved.
+private struct PDFFolderSetting: View {
+    @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var settings: SettingsStore
+    var theme: Theme
+
+    var body: some View {
+        let chosen = settings.value.pdfFolder
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("Save to").font(.system(size: 13)).frame(width: 130, alignment: .leading)
+                Image(systemName: "folder").foregroundStyle(theme.muted)
+                Text(chosen.isEmpty ? "Downloads" : chosen).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle).help(chosen)
+                Spacer(minLength: 0)
+                if !chosen.isEmpty { Button("Use Downloads") { settings.value.pdfFolder = "" } }
+                Button("Choose…", action: choose)
+            }
+            if workspace.pdfFolder == nil { Text("This folder can't be found. PDFs go to Downloads until it is back.").font(.system(size: 12)).foregroundStyle(theme.error) }
+        }
+    }
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Choose"
+        panel.message = "Choose where PDFs are saved."
+        panel.directoryURL = workspace.pdfFolder
+        if panel.runModal() == .OK, let url = panel.url { settings.value.pdfFolder = (url.path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath }
     }
 }
 

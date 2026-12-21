@@ -10,13 +10,10 @@
 <main id="page"><div id="title"></div><div id="body"></div></main>
 <script>
 // Shows one version of a note. `jump` scrolls to the first change; otherwise the page stays where it was.
-window.show = ({ title, html, dark, accent, accentInk, accentText, fontSize, jump }) => {
+window.show = ({ title, html, dark, style, jump }) => {
   const root = document.documentElement;
   root.dataset.theme = dark ? "dark" : "light";
-  root.style.setProperty("--accent", accent);
-  root.style.setProperty("--accent-ink", accentInk);
-  root.style.setProperty("--accent-text", accentText);
-  root.style.setProperty("--font-size", fontSize + "px");
+  for (const [name, value] of Object.entries(style)) root.style.setProperty("--" + name, value);
   document.getElementById("title").textContent = title;
   document.getElementById("body").innerHTML = html;
   if (!jump) return;

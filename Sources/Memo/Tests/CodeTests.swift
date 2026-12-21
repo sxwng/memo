@@ -226,9 +226,9 @@ import AppKit
         t.equal(try await t.runAll(t.w.active!).map(\.status), ["error"], "reopening starts afresh")
     },
     test("Code", "a session ends after 30 idle minutes, but not while code runs") { t in
-        t.equal(CodeSession.idleLimit, 30 * 60)
-        CodeSession.idleLimit = 2
-        defer { CodeSession.idleLimit = 30 * 60 }
+        t.equal(CodeSession.minute, 60); t.equal(t.w.settings.value.codeIdleMinutes, 30)
+        CodeSession.minute = 2.0 / 30
+        defer { CodeSession.minute = 60 }
         let editor = try await t.open("N", "```python\nimport time\nx = 1\ntime.sleep(4)\nprint('done')\n```\n")
         let r = try await t.runAll(editor)
         t.equal(r.map(\.text), ["done"], "longer than the limit, but busy")
@@ -236,6 +236,24 @@ import AppKit
         t.equal(editor.languages, ["Python"], "activity keeps it")
         try await t.wait("the session to end", 8) { editor.languages.isEmpty }
         t.expect(t.said("30 minutes"), "\(t.log)")
+    },
+    test("Code", "idle sessions can be kept, and that can change while one is open") { t in
+        CodeSession.minute = 1.0 / 60 // so an hour is a second
+        defer { CodeSession.minute = 60 }
+        t.w.settings.value.codeIdleMinutes = 0
+        let editor = try await t.open("N", "```python\nx = 1\n```\n")
+        _ = try await t.runAll(editor)
+        await t.pause(2500)
+        t.equal(editor.languages, ["Python"], "never means never")
+        let running = editor.session.processes
+        t.w.settings.value.codeIdleMinutes = 60
+        try await t.wait("the session to end", 4) { editor.languages.isEmpty }
+        t.expect(t.said("ended after 1 hour without"), "\(t.log)")
+        t.w.settings.value.codeIdleMinutes = 0
+        _ = try await t.runAll(editor)
+        let again = editor.session.processes
+        t.w.close(t.w.tabs[0].id)
+        try await t.wait("closing the note to end it all the same") { (running + again).allSatisfy { kill($0, 0) != 0 } }
     },
     test("Code", "Restart clears variables; a session that dies starts again") { t in
         let editor = try await t.open("N", "```python\nx = 1\n```\n")

@@ -2,13 +2,15 @@
 import AppKit
 import SwiftUI
 
+@MainActor private func window(_ t: TestApp, width: CGFloat) { t.window.setContentSize(NSSize(width: width, height: 800)); t.window.setFrameOrigin(NSPoint(x: -20000, y: 0)) }
+
 /// Spec 3 (Settings).
 @MainActor let settingsTests: [TestCase] = [
     test("Settings", "start as the spec says") { t in
         let s = Settings()
         t.expect(s.appearance == .system && s.clock == .system, "follow the Mac")
         t.equal(Settings.accents[0].name, "Lavender"); t.equal(s.accent, Settings.accents[0].hex)
-        t.expect(s.showWords && s.showCharacters && s.indentGuides && s.closePairs && s.checkSpelling && !s.autoMath && s.replaceText && s.macReplacements && s.ownReplacements.isEmpty && !s.terminalChangesMac && s.versionMinutes == 10 && s.versionLimit == 100 && s.codeTabSize == 4 && s.hotkeys.isEmpty, "\(s)")
+        t.expect(s.showWords && s.showCharacters && s.indentGuides && s.closePairs && s.checkSpelling && !s.autoMath && s.replaceText && s.macReplacements && s.ownReplacements.isEmpty && !s.terminalChangesMac && s.versionMinutes == 10 && s.versionLimit == 100 && s.codeTabSize == 4 && s.definitions && s.hotkeys.isEmpty, "\(s)")
     },
     test("Settings", "are kept in Memos, through a relaunch") { t in
         t.w.settings.value.fontSize = 21; t.w.settings.value.accent = "#EE7560"; t.w.settings.value.clock = .twelve
@@ -18,6 +20,95 @@ import SwiftUI
         await t.quit(); t.launch()
         let s = t.w.settings.value
         t.expect(s.fontSize == 21 && s.accent == "#EE7560" && s.clock == .twelve && !s.closePairs && !s.checkSpelling && s.autoMath && s.terminalChangesMac && t.w.settings.hotkey(.bold) == Hotkey("j"), "\(s)")
+    },
+    test("Settings", "the look, code and PDF choices start as Memo was before them, and are kept") { t in
+        let s = Settings()
+        t.expect(s.font == .system && s.lineSpacing == .normal && s.pageWidth == .normal && s.newCodeLanguage == "python" && s.codeIdleMinutes == 30 && s.pdfFolder == "" && s.pdfTextSize == 12 && s.pdfMargins == .normal && s.pdfDates, "\(s)")
+        t.w.settings.value.font = .serif; t.w.settings.value.lineSpacing = .relaxed; t.w.settings.value.pageWidth = .full; t.w.settings.value.definitions = false
+        t.w.settings.value.newCodeLanguage = "last"; t.w.settings.value.lastCodeLanguage = "r"; t.w.settings.value.codeIdleMinutes = 0
+        t.w.settings.value.pdfFolder = "~/x"; t.w.settings.value.pdfTextSize = 13; t.w.settings.value.pdfMargins = .wide; t.w.settings.value.pdfDates = false
+        let before = t.w.settings.value
+        await t.quit(); t.launch()
+        t.equal(t.w.settings.value, before)
+        try Data(#"{"font": "monospaced", "lineSpacing": 3, "pageWidth": "huge", "newCodeLanguage": "cobol", "lastCodeLanguage": "terminal", "codeIdleMinutes": 7, "pdfTextSize": 90, "pdfMargins": "none", "pdfFolder": 4}"#.utf8).write(to: t.file(".memo/s.json"))
+        var want = Settings(); want.pdfTextSize = 14
+        t.equal(SettingsStore(file: t.file(".memo/s.json")).value, want, "what makes no sense falls back")
+    },
+    test("Settings", "font, line spacing and page width change notes and their history, not code or the text size") { t in
+        window(t, width: 1500)
+        let editor = try await t.open("N", "some words that go on\n\n```python\ncode\n```\n\nend")
+        await t.blur(editor)
+        @MainActor func width(_ find: String) async -> Double { await t.js(editor, "const r = document.createRange(); r.selectNodeContents(\(find)); return r.getBoundingClientRect().width") as? Double ?? 0 }
+        let words = "document.querySelector('.cm-line')"
+        let plain = await width(words), mono = await t.css(editor, ".cm-line.cm-code", "font-family")
+        t.equal(await t.css(editor, ".cm-line", "line-height"), "25.6px"); t.equal(await t.css(editor, "#page", "max-width"), "820px")
+        var widths = [plain]
+        for font in [NoteFont.serif, .rounded] {
+            t.w.settings.value.font = font
+            await t.pause(150)
+            widths.append(await width(words))
+            t.save(t.picture(), "font-\(font)")
+            if let page = await t.pagePicture(editor) { t.save(page, "font-page-\(font)") }
+        }
+        t.expect(Set(widths.map { ($0 * 10).rounded() }).count == 3, "three different fonts are drawn: \(widths)")
+        t.equal(await t.css(editor, ".cm-line.cm-code", "font-family"), mono, "code keeps its own")
+        for (spacing, height) in [(LineSpacing.compact, "22.4px"), (.relaxed, "30.4px")] {
+            t.w.settings.value.lineSpacing = spacing; await t.pause(120)
+            t.equal(await t.css(editor, ".cm-line", "line-height"), height)
+        }
+        for (choice, size) in [(PageWidth.narrow, 660.0), (.normal, 820), (.wide, 1080)] {
+            t.w.settings.value.pageWidth = choice; await t.pause(120)
+            t.equal(await t.js(editor, "return document.getElementById('page').getBoundingClientRect().width") as? Double, size, "\(choice)")
+        }
+        t.w.settings.value.pageWidth = .full; await t.pause(120)
+        t.equal(await t.js(editor, "return document.getElementById('page').getBoundingClientRect().width == document.documentElement.clientWidth") as? Bool, true, "full")
+        // Clicks still land where the text is.
+        await t.click(editor, "[...document.querySelectorAll('.cm-line')].at(-1)")
+        await t.type("!")
+        let typed = await t.text(editor)
+        t.expect(typed.split(separator: "\n").last!.contains("!"), typed)
+        t.w.showHistory()
+        try await t.wait("the history") { t.w.history != nil }
+        await t.pause(600)
+        let look = try await t.w.history!.web.callAsyncJavaScript("const s = getComputedStyle(document.body); return [s.fontFamily, s.lineHeight, getComputedStyle(document.getElementById('page')).maxWidth].join('|')", contentWorld: .page) as? String ?? ""
+        t.expect(look.contains("ui-serif") || look.contains("ui-rounded"), look)
+        t.expect(look.hasSuffix("|30.4px|none"), look)
+    },
+    test("Settings", "new code blocks have the chosen language, or the last used") { t in
+        let editor = try await t.open("N", "")
+        @MainActor func added(_ start: String = "") async -> String {
+            await t.js(editor, "v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: \(start.debugDescription)}})")
+            await t.pause(80)
+            t.w.perform(.codeBlock); await t.pause(120)
+            return await t.text(editor)
+        }
+        t.equal(await added(), "```python\n\n```\n")
+        for (id, _) in Settings.codeLanguages {
+            t.w.settings.value.newCodeLanguage = id; await t.pause(120)
+            t.equal(await added(), "```\(id)\n\n```\n")
+            t.equal(await t.js(editor, "return [...document.querySelectorAll('.md-fence-bar')].length") as? Int, 1, "\(id) is a language the page knows")
+        }
+        t.w.settings.value.newCodeLanguage = Settings.lastUsed; await t.pause(120)
+        t.equal(await added(), "```python\n\n```\n", "nothing was used yet")
+        // Chosen in a block's menu.
+        await t.js(editor, "v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: '```python\\nx\\n```\\n\\nend'}, selection: {anchor: 19}})")
+        await t.blur(editor)
+        await t.js(editor, "const s = document.querySelector('.md-fence-bar select'); s.value = 'java'; s.dispatchEvent(new Event('change'))")
+        try await t.wait("Java") { t.w.settings.value.lastCodeLanguage == "java" }
+        await t.pause(120)
+        t.equal(await added(), "```java\n\n```\n")
+        // Run by itself, here a block that needs no program. Another note has it too.
+        await t.js(editor, "v.dispatch({changes: {from: 0, to: v.state.doc.length, insert: '```html\\n<b>x</b>\\n```\\n'}, selection: {anchor: 9}})")
+        await t.pause(80)
+        t.w.perform(.runBlock)
+        try await t.wait("HTML") { t.w.settings.value.lastCodeLanguage == "html" }
+        let other = try await t.open("M", "")
+        t.w.perform(.codeBlock); await t.pause(120)
+        t.equal(await t.text(other), "```html\n\n```\n")
+        // A terminal, graph or diagram isn't what a code block should start as.
+        await t.js(other, "document.getElementById('editor').dispatchEvent(new CustomEvent('memo-language', {detail: 'terminal'}))")
+        await t.pause(120)
+        t.equal(t.w.settings.value.lastCodeLanguage, "html")
     },
     test("Settings", "damaged, partial and out-of-range files are handled") { t in
         @MainActor func read(_ json: String) throws -> Settings { try Data(json.utf8).write(to: t.file(".memo/s.json")); return SettingsStore(file: t.file(".memo/s.json")).value }
@@ -312,7 +403,7 @@ import SwiftUI
         t.equal(Hotkey("\t", [.control, .shift]).label, "⌃⇧⇥")
     },
     test("Settings", "each category's page opens") { t in
-        t.equal(SettingsView.Page.allCases.map(\.rawValue), ["Appearance", "Editor", "Replacements", "Code", "Date & Time", "Shortcuts", "Storage", "Claude"])
+        t.equal(SettingsView.Page.allCases.map(\.rawValue), ["Appearance", "Editor", "Replacements", "Code", "PDF", "Date & Time", "Shortcuts", "Storage", "Claude"])
         var seen = Set<Data>()
         for page in SettingsView.Page.allCases {
             let view = NSHostingView(rootView: SettingsView(page: page).environmentObject(t.w).environmentObject(t.w.settings))
@@ -475,6 +566,36 @@ import SwiftUI
         t.expect(t.w.showSettings, "the gear is in the corner of the sidebar")
         t.w.showSettings = false
         await t.pause(300)
+    },
+    test("Layout", "the sidebar can be sorted by name or date, both ways, and says how") { t in
+        let day = 86400.0, now = Date()
+        for (path, created, modified) in [("Banana", 1.0, 9.0), ("apple", 3, 8), ("Cherry 10", 2, 7), ("Cherry 2", 4, 7), ("Old/x", 8, 6), ("New/y", 5, 1)] {
+            try t.put(path + ".md", "x")
+            try FileManager.default.setAttributes([.creationDate: now - (20 + created) * day, .modificationDate: now - modified * day], ofItemAtPath: t.file(path + ".md").path)
+        }
+        for (path, created) in [("Old", 30.0), ("New", 40)] { try FileManager.default.setAttributes([.creationDate: now - created * day], ofItemAtPath: t.file(path).path) }
+        t.library.refresh()
+        @MainActor func order(_ by: Sorting.Order, _ reversed: Bool = false) -> [String] { t.w.sorting = Sorting(order: by, reversed: reversed); return t.w.sorting.sort(t.library.items).map(\.name) }
+        t.equal(order(.name), ["New", "Old", "apple", "Banana", "Cherry 2", "Cherry 10"]); t.expect(t.w.sorting.goesUp, "A to Z points up")
+        t.equal(order(.name, true), ["Old", "New", "Cherry 10", "Cherry 2", "Banana", "apple"]); t.expect(!t.w.sorting.goesUp, "Z to A down")
+        t.equal(order(.modified, true), ["Old", "New", "Banana", "apple", "Cherry 2", "Cherry 10"], "equal dates go by name")
+        t.equal(order(.created), ["Old", "New", "Banana", "Cherry 10", "apple", "Cherry 2"]); t.expect(!t.w.sorting.goesUp, "newest first points down, as in Finder")
+        t.equal(order(.modified), ["New", "Old", "Cherry 2", "Cherry 10", "apple", "Banana"])
+        await t.pause(200)
+        t.save(t.picture(), "sidebar-sorted")
+        // The rows are where the order says, and an edit moves a note up.
+        await t.click(t.row(.note("Banana")))
+        try await t.wait("the last note") { t.w.active?.path == "Banana" && t.w.active?.isReady == true }
+        await t.js(t.w.active!, "v.focus(); v.dispatch({changes: {from: 0, insert: 'new '}})")
+        try await t.wait("the note to come first") { t.w.sorting.sort(t.library.items).first { !$0.ref.isFolder }?.name == "Banana" }
+        t.equal(t.library.folders, ["New", "Old"], "menus of folders stay by name")
+        await t.quit(); t.launch()
+        t.equal(t.w.sorting, Sorting(order: .modified), "kept")
+        // A window saved before there was a choice opens as it was.
+        await t.quit()
+        try Data(#"{"tabs": ["apple"], "active": 0, "expanded": ["Old"], "sidebar": true, "width": 300}"#.utf8).write(to: t.file(".memo/window.json"))
+        t.launch()
+        t.expect(t.w.sorting == Sorting() && t.w.tabs.map(\.path) == ["apple"] && t.w.sidebarWidth == 300 && t.w.expanded == ["Old"], "older files still work")
     },
     test("Layout", "new notes and folders go where you are") { t in
         try t.put("F/n.md", "x")

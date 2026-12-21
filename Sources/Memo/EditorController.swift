@@ -37,6 +37,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         self.focus = focus
         web = EditorWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: Self.configuration(workspace))
         session = CodeSession(workingFolder: workspace.library.url(.folder(Ref.note(path).parent)), kernelFolder: workspace.resources.appendingPathComponent("kernels"))
+        session.idleMinutes = workspace.settings.value.codeIdleMinutes
         super.init()
         web.configuration.userContentController.add(WeakHandler(self), name: "memo")
         web.navigationDelegate = self
@@ -102,6 +103,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
             session.programs = workspace.settings.value.programs
             session.terminalChangesMac = workspace.settings.value.terminalChangesMac
             session.run(.init(cell: cell, language: language, code: code))
+        case "language": if Settings.isCodeLanguage(text) { workspace.settings.value.lastCodeLanguage = text }
         case "stop": session.stop(body["cell"] as? String)
         case "stdin": session.input(text)
         case "copy": NSPasteboard.put(text)
@@ -158,9 +160,10 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     func sendNotes() { call("memo.setNotes(notes)", ["notes": library.notes]) }
     func sendSettings() {
         let s = workspace.settings.value, theme = workspace.settings.theme
+        session.idleMinutes = s.codeIdleMinutes
         web.underPageBackgroundColor = NSColor(theme.page)
-        call("memo.setSettings(settings)", ["settings": ["dark": theme.dark, "accent": theme.accentShown, "accentInk": theme.accentInk, "accentText": theme.accentTextHex,
-                                                         "fontSize": s.fontSize, "guides": s.indentGuides, "tabSize": s.codeTabSize,
+        call("memo.setSettings(settings)", ["settings": ["dark": theme.dark, "style": s.style(theme), "guides": s.indentGuides, "tabSize": s.codeTabSize,
+                                                         "codeLanguage": s.codeLanguage, "definitions": s.definitions,
                                                          "closePairs": s.closePairs, "checkSpelling": s.checkSpelling, "autoMath": s.autoMath,
                                                          "replacements": Replacements.active(s).map { [$0.key, $0.value] }, "pictures": s.savePictures]])
     }

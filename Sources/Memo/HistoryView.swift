@@ -51,7 +51,7 @@ final class HistoryModel: NSObject, ObservableObject, WKNavigationDelegate {
             changes = other == nil ? nil : result["changes"] as? Int
             let theme = workspace.settings.theme, s = workspace.settings.value
             web.underPageBackgroundColor = NSColor(theme.page)
-            web.callAsyncJavaScript("show(page)", arguments: ["page": ["title": editor.title, "html": html, "dark": theme.dark, "accent": theme.accentShown, "accentInk": theme.accentInk, "accentText": theme.accentTextHex, "fontSize": s.fontSize, "jump": jump]], in: nil, in: .page)
+            web.callAsyncJavaScript("show(page)", arguments: ["page": ["title": editor.title, "html": html, "dark": theme.dark, "style": s.style(theme), "jump": jump]], in: nil, in: .page)
         }
     }
 

@@ -149,7 +149,7 @@ struct FormatBar: View {
             ForEach(Self.groups.indices, id: \.self) { i in
                 Rectangle().fill(theme.line).frame(width: 1, height: 16).padding(.horizontal, 5)
                 ForEach(Self.groups[i], id: \.0) { command, symbol in
-                    button(command, symbol)
+                    if command != .definition || settings.value.definitions { button(command, symbol) }
                 }
             }
             Spacer(minLength: 8)
@@ -183,7 +183,7 @@ struct StatusBar: View {
                     Button("Restart Code Session") { workspace.perform(.restart) }
                 } label: {
                     Text("\(editor.languages.joined(separator: ", ")) \(editor.isRunning ? "running" : "ready")").font(.system(size: 11))
-                }.menuStyle(.borderlessButton).fixedSize().help("Imports and variables are kept until this note is closed or left alone for 30 minutes")
+                }.menuStyle(.borderlessButton).fixedSize().help("Imports and variables are kept until this note is closed\(Settings.idleTime(s.codeIdleMinutes).map { " or left alone for \($0)" } ?? "")")
             }
             LinkedFrom(links: workspace.links, path: editor.path, theme: theme)
             Spacer()

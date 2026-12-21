@@ -46,6 +46,34 @@ private let word = "[...document.querySelectorAll('.md-term')].find((e) => e.tex
         await t.click(editor, "document.querySelector('.card-body .md-link')")
         try await t.wait("the linked note") { t.w.active?.path == "MATH/Week 2" }
     },
+    test("Definitions", "turned off, :: is only text, in the note, its PDF and the menu") { t in
+        try t.put("Other.md", "Image:: what comes out\n")
+        let source = "Kernel, $k$:: what is sent to zero\n\nThe kernel, the image and $k + 1$.\n\n| kernel |\n| --- |\n| $k$ |\n\nend"
+        let editor = try await t.open("N", source), kernel = word.replacingOccurrences(of: "%", with: "kernel")
+        try await t.wait("the definitions") { await terms(t, editor).contains("!image") }
+        await t.blur(editor)
+        let before = await terms(t, editor), marked = await symbols(t, editor)
+        t.expect(await hover(t, editor, kernel) != "", "on to begin with")
+        t.expect(t.w.canPerform(.definition), "")
+        t.w.settings.value.definitions = false
+        await t.pause(200)
+        t.equal(await card(t, editor), "", "an open card goes away")
+        t.equal(await terms(t, editor), []); t.equal(await symbols(t, editor), [])
+        t.equal(await t.count(editor, ".md-defined"), 0)
+        t.expect((await t.js(editor, "return document.querySelector('.cm-line').textContent") as? String ?? "").contains(":: what"), "both colons show")
+        t.expect(!t.w.canPerform(.definition), "the command is off too")
+        t.equal(await t.text(editor), source, "the note is as it was")
+        let html = await t.js(editor, "return memo.exportHTML()") as? String ?? ""
+        t.expect(html.contains(":: what") && !html.contains("md-defined"), html)
+        // A note opened, and a definition written, while it is off.
+        try await t.open("M", "The kernel.\n\nImage:: b\n\nend")
+        await t.pause(300)
+        t.equal(await terms(t, t.w.active!), [])
+        t.w.settings.value.definitions = true
+        try await t.wait("them again") { await terms(t, editor) == before }
+        t.equal(await symbols(t, editor), marked)
+        t.expect(!(await terms(t, t.w.active!)).isEmpty, "in the other note too")
+    },
     test("Definitions", "the card waits, stays under the pointer, and keeps away while typing") { t in
         let editor = try await t.open("N", "Kernel:: what is sent to zero\n\nThe kernel here.\n\nend")
         await t.blur(editor)

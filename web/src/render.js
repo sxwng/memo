@@ -4,7 +4,7 @@ import { parser, parseLine, parseTable, readFence, dedent, codeLanguage, runnabl
 import { resolveLink, headingsOf, headingKey } from "./links.js";
 import { renderMath } from "./math.js";
 import { escapeHTML } from "./text.js";
-import { splitDefinition } from "./terms.js";
+import { definitionAt } from "./terms.js";
 
 const TAGS = {
   Emphasis: ["em", ""], StrongEmphasis: ["strong", ""], Underline: ["span", "md-underline"],
@@ -178,7 +178,7 @@ export function renderPieces(text, context, outputs = new Map(), figures = () =>
       continue;
     }
     const line = text.slice(pos, end), info = parseLine(line);
-    const head = splitDefinition(line), start = pos + info.markTo;
+    const head = definitionAt(line), start = pos + info.markTo;
     const body = head ? `<span class="md-defined">${inline(tree, slice, start, pos + head.to, context)}</span>: ${inline(tree, slice, pos + head.body, end, context)}`
       : inline(tree, slice, start, end, context) || "&#8203;";
     const pad = `style="--level:${info.level}"`;

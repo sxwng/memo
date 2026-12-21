@@ -12,6 +12,32 @@ struct Item: Identifiable, Equatable {
     var name: String { ref.name }
 }
 
+/// How the sidebar is sorted. Folders always come first.
+struct Sorting: Equatable {
+    enum Order: String, CaseIterable {
+        case name, modified, created
+        var label: String { switch self { case .name: "Name"; case .modified: "Last modified"; case .created: "Date created" } }
+        func direction(reversed: Bool) -> String { self == .name ? (reversed ? "Z to A" : "A to Z") : reversed ? "oldest first" : "newest first" }
+    }
+    var order = Order.name
+    /// Z to A, or oldest first.
+    var reversed = false
+    /// Whether A or the oldest is at the top, which is an arrow up, as in Finder.
+    var goesUp: Bool { (order == .name) != reversed }
+
+    /// `items` are sorted by name, as the library has them; that also decides between equal dates.
+    func sort(_ items: [Item]) -> [Item] {
+        let split = items.firstIndex { !$0.ref.isFolder } ?? items.count
+        return [items[..<split], items[split...]].flatMap { group in
+            guard order != .name else { return reversed ? group.reversed() : Array(group) }
+            return group.enumerated().sorted { a, b in
+                let (x, y) = order == .modified ? (a.element.modified, b.element.modified) : (a.element.created, b.element.created)
+                return x == y ? a.offset < b.offset : (x > y) != reversed
+            }.map(\.element)
+        }
+    }
+}
+
 /// The Memos folder: what is in it, and every change made to it. Notes are plain .md files; Memo's own data
 /// (settings, folder colors, open tabs) is in the hidden .memo folder inside it.
 final class Library: ObservableObject {

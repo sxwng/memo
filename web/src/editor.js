@@ -23,7 +23,7 @@ import { pictures, setDrawers, resetPictures, setPicturesOn, pictureSaved } from
 import { graphPicture, setGraphTyping } from "./graph.js";
 import { diagramPicture } from "./diagram-model.js";
 import { termsOf, readDefinitions } from "./uses.js";
-import { splitDefinition } from "./terms.js";
+import { definitionAt, defining } from "./terms.js";
 import { makeCard } from "./card.js";
 import { send } from "./bridge.js";
 import { smallestChange } from "./text.js";
@@ -33,6 +33,8 @@ const $ = (id) => document.getElementById(id);
 const external = Annotation.define();
 const tabSize = new Compartment();
 let tab = 4;
+/** Settings → Code: what a new code block is written in. */
+let codeLanguage = "python";
 let view;
 
 // MARK: typing
@@ -204,7 +206,7 @@ function termHere(state) {
 function definition(v) {
   const { state } = v, { doc } = state, { main } = state.selection, line = doc.lineAt(main.from);
   if (command.fenceAt(state, main.from)) return false;
-  const head = splitDefinition(line.text);
+  const head = definitionAt(line.text);
   if (head && main.to <= line.from + head.at + 2) { v.dispatch({ selection: { anchor: line.from + head.body } }); return true; }
   const term = termHere(state);
   if (term) {
@@ -267,13 +269,18 @@ function runHere(advance) {
   if (!node) return false;
   if (embedded(readFence(node, slice).info)) { leaveBlock(view, node); return true; } // always live: there is only its text to leave
   if (!runnable(readFence(node, slice).info)) return false;
-  run(node);
+  runOne(node);
   if (advance) {
     const next = runnableBlocks().find((n) => n.from > node.from);
     if (next) view.dispatch({ selection: { anchor: view.state.doc.lineAt(next.from).to + 1 }, scrollIntoView: true });
     else leaveBlock(view, node);
   }
   return true;
+}
+
+/** Running a block by itself also makes its language the last used. */
+function runOne(node) {
+  if (run(node)) send("language", { text: runnable(readFence(node, slice).info).id });
 }
 
 function runAll() {
@@ -385,7 +392,8 @@ function setupPage() {
     else send("rename", { title: name });
   });
   const editor = $("editor");
-  editor.addEventListener("memo-run", (e) => { const node = command.fenceAt(view.state, e.detail); if (node) run(node); });
+  editor.addEventListener("memo-run", (e) => { const node = command.fenceAt(view.state, e.detail); if (node) runOne(node); });
+  editor.addEventListener("memo-language", (e) => send("language", { text: e.detail }));
   editor.addEventListener("memo-stop", (e) => {
     const node = command.fenceAt(view.state, e.detail), place = node && view.state.field(cellPlaces).find((p) => p.pos == node.from);
     if (place) send("stop", { cell: place.id });
@@ -437,7 +445,7 @@ const COMMANDS = {
   heading1: command.heading(1), heading2: command.heading(2), heading3: command.heading(3), body: command.heading(0),
   bullets: command.list("bullet"), numbers: command.list("number"), checkbox: command.list("check"), quote: command.quote,
   fold: foldHere, foldAll,
-  table: command.insertTable, codeBlock: command.insertCode("python"), terminal: command.insertCode("terminal"), graph: insertEmbed("graph"), diagram: insertEmbed("diagram"), definition,
+  table: command.insertTable, codeBlock: (v) => command.insertCode(codeLanguage)(v), terminal: command.insertCode("terminal"), graph: insertEmbed("graph"), diagram: insertEmbed("diagram"), definition,
   runBlock: () => runHere(false), runAll,
   find: (v) => { openSearchPanel(v); return true; },
   undo, redo, selectAll,
@@ -489,13 +497,10 @@ window.memo = {
   versionHTML(text, other) { return compareNotes(text, other, context, figure); },
   /** The app filed the picture of a graph or diagram whose text has this fingerprint. */
   pictureSaved(hash, name) { pictureSaved(hash, name); },
-  setSettings({ dark, accent, accentInk, accentText, fontSize, guides, tabSize: size, closePairs, checkSpelling, autoMath: math, replacements, pictures: drawPictures }) {
+  setSettings({ dark, style, guides, tabSize: size, codeLanguage: language, definitions, closePairs, checkSpelling, autoMath: math, replacements, pictures: drawPictures }) {
     const root = document.documentElement;
     root.dataset.theme = dark ? "dark" : "light";
-    root.style.setProperty("--accent", accent);
-    root.style.setProperty("--accent-ink", accentInk);
-    root.style.setProperty("--accent-text", accentText);
-    root.style.setProperty("--font-size", fontSize + "px");
+    for (const [name, value] of Object.entries(style)) root.style.setProperty("--" + name, value);
     root.classList.toggle("no-guides", !guides);
     setFrameTheme({ dark });
     document.dispatchEvent(new Event("memo-theme"));
@@ -504,6 +509,12 @@ window.memo = {
     findingMath = math;
     setReplacements(replacements);
     setPicturesOn(drawPictures);
+    codeLanguage = language;
+    if (definitions != defining.on) {
+      defining.on = definitions;
+      card.close();
+      view.dispatch({ effects: redraw.of(null) });
+    }
     if (checkSpelling != spelling) {
       spelling = checkSpelling;
       view.dispatch({ effects: spellcheck.reconfigure(spellAttributes()) });

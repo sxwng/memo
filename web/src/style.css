@@ -2,6 +2,7 @@
    for shapes. The app works out the accents for the chosen color (Theme in Basics.swift), and its tests check them all. */
 :root {
   --accent: #8a75e3; --accent-ink: #6c56c4; --accent-text: #1f1f23; --font-size: 16px;
+  --font: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; --spacing: 1.6; --width: 820px;
   --bg: #ffffff; --fg: #1f1f23; --muted: #5c5c65; --faint: #6b6b74; --line: #e6e6ea; --guide: #dedee4;
   --code-bg: #f6f6f8; --code-head: #efeff3; --mark: #fff0a3; --hover: #f1f1f4; --error: #b3282f; --error-bg: #fdf1f1;
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
@@ -15,8 +16,8 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--fg); }
-body { font: var(--font-size)/1.6 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; cursor: default; }
-#page { max-width: 820px; min-height: 100vh; margin: 0 auto; padding: 34px 44px 0; display: flex; flex-direction: column; }
+body { font: var(--font-size)/var(--spacing) var(--font); -webkit-font-smoothing: antialiased; cursor: default; }
+#page { max-width: var(--width); min-height: 100vh; margin: 0 auto; padding: 34px 44px 0; display: flex; flex-direction: column; }
 #title { font-size: 1.95em; font-weight: 700; line-height: 1.25; letter-spacing: -0.012em; outline: none; cursor: text; overflow-wrap: anywhere; }
 #title:empty::before { content: "Untitled"; color: var(--faint); }
 #meta { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 6px 0 20px; font-size: 12px; color: var(--muted); }
@@ -276,7 +277,6 @@ li[aria-selected] .cm-completionDetail { color: inherit; }
 .card-foot button:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* PDF pages */
-.print body { font-size: 11pt; line-height: 1.5; }
 .print #page { display: block; max-width: none; padding: 0; min-height: 0; }
 .print .md-line { white-space: pre-wrap; overflow-wrap: anywhere; padding-left: calc(var(--level, 0) * var(--step)); }
 .print .md-line.md-quote { padding-left: 14px; }
@@ -288,7 +288,7 @@ li[aria-selected] .cm-completionDetail { color: inherit; }
 .print .md-fence pre { margin: 0; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .print .memo-output-text { max-height: none; overflow: visible; }
 .print :is(.md-image, .memo-output-image, .memo-output-frame, .md-math-block, .md-fence, tr) { break-inside: avoid; }
-.print .md-image { display: inline-block; max-height: 9in; object-fit: contain; }
+.print .md-image { display: inline-block; max-height: var(--picture, 9in); object-fit: contain; }
 /* A photo that was already drawn on screen would be stored unpacked in the PDF, ten times larger. */
 @media screen { .print:not(.version) .md-image { visibility: hidden; } }
 .print .memo-embed { break-inside: avoid; overflow: visible; } .print .memo-diagram { border: none; text-align: center; }
@@ -299,8 +299,8 @@ li[aria-selected] .cm-completionDetail { color: inherit; }
 /* Earlier versions: laid out like a PDF page, in the editor's size and colors, with what changed marked. */
 .version { --added: #1f7a3f; --added-bg: #dcf3e3; --removed: #b3353c; --removed-bg: #fbe3e4; }
 .version[data-theme="dark"] { --added: #8fdcaa; --added-bg: #1f3d2b; --removed: #ff9c9c; --removed-bg: #472628; }
-.version body { font-size: var(--font-size); line-height: 1.6; cursor: auto; }
-.version #page { max-width: 820px; padding: 34px 44px 60px; }
+.version body { cursor: auto; }
+.version #page { max-width: var(--width); padding: 34px 44px 60px; }
 .version #title { cursor: auto; margin-bottom: 20px; }
 .version :is(.md-math, .md-math-block, .md-box) { cursor: auto; }
 .version ins { color: var(--added); background: var(--added-bg); text-decoration: none; border-radius: 3px; }

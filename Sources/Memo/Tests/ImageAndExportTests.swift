@@ -135,6 +135,67 @@ import PDFKit
         t.expect(corner.brightnessComponent > 0.95, "pages are white in dark mode too")
         t.expect(t.said("Saved “My Note.pdf”"), "\(t.log)")
     },
+    test("Export", "the folder, text size, margins, dates, font and spacing can be chosen") { t in
+        try await t.open("N", "# Top\nfirst words\n" + (1...30).map { "line \($0)\n" }.joined())
+        /// Where some words are on the first page, from its top left corner, in points.
+        @MainActor func place(_ words: String) async throws -> CGRect {
+            guard let url = await t.exportPDF(), let pdf = PDFDocument(url: url), let page = pdf.page(at: 0), let found = pdf.findString(words, withOptions: []).first else { throw TestFailure(message: "no “\(words)”") }
+            let box = found.bounds(for: page), paper = page.bounds(for: .mediaBox)
+            return CGRect(x: box.minX, y: paper.height - box.maxY, width: box.width, height: box.height)
+        }
+        @MainActor func gap() async throws -> CGFloat { try await place("line 20").minY - place("line 10").minY }
+        let normal = try await place("first words"), lines = try await gap()
+        t.expect(abs(normal.minX - 54) < 2, "three quarters of an inch: \(normal)")
+        for (margins, edge) in [(PDFMargins.narrow, 36.0), (.wide, 72)] {
+            t.w.settings.value.pdfMargins = margins
+            let words = try await place("first words"), title = try await place("N")
+            t.expect(abs(words.minX - edge) < 2, "\(margins): \(words)")
+            t.expect(abs(title.minY - edge) < 14, "\(margins) at the top: \(title)")
+            t.expect(abs(words.width - normal.width) < 1, "the text itself stays the same size")
+        }
+        t.w.settings.value.pdfMargins = .normal
+        for size in [9, 12, 14] {
+            t.w.settings.value.pdfTextSize = size
+            guard let url = await t.exportPDF(), let found = PDFDocument(url: url)?.findString("first words", withOptions: []).first?.attributedString,
+                  let font = found.attribute(.font, at: 0, effectiveRange: nil) as? NSFont else { throw TestFailure(message: "no text") }
+            t.expect(abs(font.pointSize - CGFloat(size)) < 0.05, "\(size) is printed as \(font.pointSize)")
+        }
+        t.w.settings.value.pdfTextSize = 12; t.w.settings.value.lineSpacing = .relaxed; t.w.settings.value.fontSize = 30; t.w.settings.value.pageWidth = .narrow
+        t.expect(abs(try await gap() / lines - 1.8 / 1.5) < 0.04, "spacing follows Appearance")
+        t.expect(abs(try await place("first words").width - normal.width) < 1, "the size on screen doesn't matter")
+        t.w.settings.value.font = .serif
+        t.expect(abs(try await place("first words").width - normal.width) > 1, "nor does the font stay")
+        t.w.settings.value.pdfDates = false
+        let folder = t.folder.appendingPathComponent("School papers", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        t.w.settings.value.pdfFolder = folder.path
+        let url = await t.exportPDF()
+        t.equal(url?.resolvingSymlinksInPath(), folder.appendingPathComponent("N.pdf").resolvingSymlinksInPath())
+        let text = url.flatMap(PDFDocument.init(url:))?.string ?? ""
+        t.expect(text.contains("first words") && !text.contains("Created") && !text.contains("modified"), "no dates")
+        t.expect(t.said("Saved “N.pdf” to School papers."), "\(t.log)")
+        try FileManager.default.removeItem(at: folder)
+        let fallback = await t.exportPDF()
+        t.equal(fallback?.deletingLastPathComponent().lastPathComponent, t.folder.lastPathComponent, "Downloads, when the folder is gone")
+        t.expect(t.said("can't be found"), "\(t.log)")
+        t.w.settings.value.pdfFolder = "~/Documents"
+        t.equal(t.w.pdfFolder?.path, NSHomeDirectory() + "/Documents", "~ is the home folder of whichever Mac this is")
+    },
+    test("Export", "a tall picture fits on one page, with any margins") { t in
+        try TestApp.photo(width: 600, height: 3000).write(to: t.file("imgs/tall.jpg"))
+        try await t.open("N", "![](imgs/tall.jpg)\n\nafter")
+        for margins in PDFMargins.allCases {
+            t.w.settings.value.pdfMargins = margins
+            let pdf = (await t.exportPDF()).flatMap(PDFDocument.init(url:))
+            t.expect((1...3).contains(pdf?.pageCount ?? 0), "\(margins): \(pdf?.pageCount ?? 0) pages")
+            let drawn = (0..<(pdf?.pageCount ?? 0)).filter { page in
+                let p = NSBitmapImageRep(data: pdf!.page(at: page)!.thumbnail(of: NSSize(width: 150, height: 195), for: .mediaBox).tiffRepresentation!)!
+                // More rows than the title and dates take up.
+                return (0..<p.pixelsHigh).filter { y in (0..<p.pixelsWide).filter { p.colorAt(x: $0, y: y)!.brightnessComponent < 0.8 }.count > p.pixelsWide / 8 }.count > p.pixelsHigh / 20
+            }
+            t.equal(drawn.count, 1, "\(margins): pages with a part of the picture")
+        }
+    },
     test("Export", "never replaces a file, and handles empty and long notes") { t in
         try Data("mine".utf8).write(to: t.folder.appendingPathComponent("N.pdf"))
         @MainActor func export() async -> URL? { await withCheckedContinuation { go in t.w.exportPDF { go.resume(returning: $0) } } }

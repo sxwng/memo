@@ -10,7 +10,7 @@ struct Sidebar: View {
 
     private struct Row: Identifiable { var item: Item; var depth: Int; var id: Ref { item.ref } }
     private func rows(_ items: [Item], depth: Int = 0) -> [Row] {
-        items.flatMap { [Row(item: $0, depth: depth)] + ($0.ref.isFolder && workspace.expanded.contains($0.ref.path) ? rows($0.children, depth: depth + 1) : []) }
+        workspace.sorting.sort(items).flatMap { [Row(item: $0, depth: depth)] + ($0.ref.isFolder && workspace.expanded.contains($0.ref.path) ? rows($0.children, depth: depth + 1) : []) }
     }
 
     var body: some View {
@@ -40,7 +40,10 @@ struct Sidebar: View {
             .background(theme.hover, in: RoundedRectangle(cornerRadius: 7)).padding(.horizontal, 10)
             if search.showFilters { SearchFilters(model: search, library: library, links: workspace.links, theme: theme).padding(.horizontal, 12).padding(.top, 10) }
 
-            if search.isActive { SearchResults(model: search) } else { tree(theme) }
+            if search.isActive { SearchResults(model: search) } else {
+                SortMenu(sorting: $workspace.sorting, theme: theme)
+                tree(theme)
+            }
 
             HStack {
                 IconButton(symbol: "gearshape", help: "Settings", theme: theme, size: 13) { workspace.showSettings = true }
@@ -76,6 +79,39 @@ struct Sidebar: View {
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(theme.accent, lineWidth: rootTargeted ? 2 : 0).padding(4).allowsHitTesting(false))
         }
     }
+}
+
+/// Says how the notes are sorted, and changes it.
+struct SortMenu: View {
+    @Binding var sorting: Sorting
+    var theme: Theme
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Menu {
+                Picker("Sort by", selection: Binding(get: { sorting.order }, set: { if $0 != sorting.order { sorting = Sorting(order: $0) } })) {
+                    ForEach(Sorting.Order.allCases, id: \.self) { Text($0.label).tag($0) }
+                }.pickerStyle(.inline)
+                Picker("Direction", selection: $sorting.reversed) {
+                    ForEach([false, true], id: \.self) { Text(sorting.order.direction(reversed: $0)).tag($0) }
+                }.pickerStyle(.inline).labelsHidden()
+            } label: {
+                HStack(spacing: 4) {
+                    Text(sorting.order.label).font(.system(size: 11))
+                    Image(systemName: sorting.goesUp ? "arrow.up" : "arrow.down").font(.system(size: 8.5, weight: .semibold))
+                }
+                .foregroundStyle(theme.muted).padding(.horizontal, 6).frame(height: 20)
+                .background(hovering ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 5)).contentShape(Rectangle())
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .onHover { hovering = $0 }
+            .help("Sorted by \(sorting.order.label.lowercased()), \(sorting.order.direction(reversed: sorting.reversed)). Click to change.")
+            .accessibilityLabel("Sorted by \(sorting.order.label.lowercased()), \(sorting.order.direction(reversed: sorting.reversed))")
+            Spacer(minLength: 0)
+        }.padding(.horizontal, 10).padding(.top, 6).frame(height: Self.height)
+    }
+    static let height: CGFloat = 26
 }
 
 struct SidebarRow: View {

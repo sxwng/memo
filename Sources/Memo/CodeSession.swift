@@ -4,7 +4,10 @@ import Foundation
 /// closes or sits idle, so imports and variables carry from block to block. Blocks run one at a time.
 final class CodeSession {
     struct Job { var cell: String; var language: String; var code: String }
-    static var idleLimit: TimeInterval = 30 * 60
+    /// The tests make minutes shorter.
+    static var minute: TimeInterval = 60
+    /// The session ends after this many minutes without activity; 0 is never.
+    var idleMinutes = 30
 
     var send: (([[String: Any]]) -> Void)?
     var statusChanged: (() -> Void)?
@@ -45,7 +48,7 @@ final class CodeSession {
         self.workingFolder = workingFolder
         self.kernelFolder = kernelFolder
         temporary = FileManager.default.temporaryDirectory.appendingPathComponent("Memo-\(UUID().uuidString)", isDirectory: true)
-        timer = Timer.scheduledTimer(withTimeInterval: min(30, Self.idleLimit / 2), repeats: true) { [weak self] _ in self?.checkIdle() }
+        timer = Timer.scheduledTimer(withTimeInterval: Self.minute / 2, repeats: true) { [weak self] _ in self?.checkIdle() }
     }
 
     var isBusy: Bool { current != nil }
@@ -59,9 +62,9 @@ final class CodeSession {
 
     func touch() { lastActivity = Date() }
     private func checkIdle() {
-        guard !active.isEmpty, !isBusy, Date().timeIntervalSince(lastActivity) >= Self.idleLimit else { return }
+        guard let time = Settings.idleTime(idleMinutes), !active.isEmpty, !isBusy, Date().timeIntervalSince(lastActivity) >= Double(idleMinutes) * Self.minute else { return }
         end()
-        ended?("This note's code session ended after 30 minutes without activity. Run your imports again to continue.")
+        ended?("This note's code session ended after \(time) without activity. Run your imports again to continue.")
     }
 
     // MARK: running

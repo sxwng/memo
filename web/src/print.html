@@ -10,8 +10,8 @@
 <main id="page"></main>
 <script>
 // Shows a note for the PDF and answers once its fonts, images and web pages have loaded.
-window.show = async (title, meta, html, colors) => {
-  for (const [name, color] of Object.entries(colors)) document.documentElement.style.setProperty("--" + name, color);
+window.show = async (title, meta, html, style) => {
+  for (const [name, value] of Object.entries(style)) document.documentElement.style.setProperty("--" + name, value);
   const page = document.getElementById("page");
   const head = document.createElement("div");
   head.id = "title"; head.textContent = title;

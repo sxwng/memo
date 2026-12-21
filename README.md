@@ -44,7 +44,10 @@ for example to iCloud Drive; settings and versions go along.
 - Click a tag to find every note with it, or choose one in the search's filters. `#math` also finds `#math/calculus`. In the
   search box, tags and words can be combined.
 - Pasted images are copied to `imgs` and dragged ones moved there, named after the note: `bio_week_1_img1.png`.
-- Notes export to PDF.
+- Settings → Appearance has the font, text size, line spacing and page width.
+- The line above the notes in the sidebar says how they are sorted: by name, last modified or date created. Click it to
+  change that. Folders come first.
+- Notes export to PDF. Settings → PDF has the folder, text size and margins, and whether the dates show.
 
 **Definitions.** `::` with a space after it gives a word, phrase, symbol or equation its meaning; `std::vector` stays text.
 Rest the pointer on the term in any note to see it, and click the note's name to go there.
@@ -57,6 +60,7 @@ Rest the pointer on the term in any note to see it, and click the note's name to
 - With several definitions, the nearest is shown: this note's, its folder's, the rest of the course (top folder), then the
   others, the oldest first. Symbols only have meanings from their own course.
 - The first use under each heading has a dotted underline.
+- Settings → Editor can turn definitions off, which makes `::` ordinary text.
 
 **Version history.** Memo saves versions as you edit, shows what changed, and restores any of them. Settings → Storage sets
 how often and how many. Past the limit, versions close together go first; ones you saved yourself stay. Versions hold text
@@ -64,7 +68,8 @@ only and are in the notes folder, so they are no backup.
 
 **Code blocks.** Python, Java, C++, JavaScript (Node), R, HTML and CSS. Each note has one session per language, so variables
 carry from block to block (in C++, only includes, types and functions). Results last while the note is open; a PDF keeps
-them. Code runs with your full permissions, so only run code you trust.
+them. Code runs with your full permissions, so only run code you trust. Settings → Code sets the language of new blocks and when a
+session left alone ends: after 30 minutes, later, or only when the note closes.
 
 **Terminal blocks.** `terminal` runs zsh in the note's folder. Packages from pip, npm and `install.packages` go to
 `~/Library/Memo/packages`, apart from the rest of the Mac. Changing Homebrew, Anaconda or apps is blocked unless

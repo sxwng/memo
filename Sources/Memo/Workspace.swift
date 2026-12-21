@@ -15,7 +15,10 @@ final class Workspace: ObservableObject {
         /// The note this tab showed before a click in the sidebar replaced it.
         var replaced: String?
     }
-    private struct Saved: Codable { var tabs: [String] = []; var active: Int?; var expanded: [String] = []; var sidebar = true; var width = 250.0 }
+    private struct Saved: Codable { var tabs: [String] = []; var active: Int?; var expanded: [String] = []; var sidebar = true; var width = 250.0
+        // Not in files from before there was a choice.
+        var order: String?; var reversed: Bool?
+    }
 
     let library: Library
     let settings: SettingsStore
@@ -31,6 +34,7 @@ final class Workspace: ObservableObject {
     @Published var expanded: Set<String> = [] { didSet { remember() } }
     @Published var sidebarVisible = true { didSet { remember() } }
     @Published var sidebarWidth = 250.0
+    @Published var sorting = Sorting() { didSet { remember() } }
     @Published var selection: Ref?
     /// The row whose options are showing.
     @Published var options: Ref?
@@ -81,6 +85,7 @@ final class Workspace: ObservableObject {
         expanded = Set(saved.expanded)
         sidebarVisible = saved.sidebar
         sidebarWidth = min(480, max(190, saved.width))
+        sorting = Sorting(order: saved.order.flatMap(Sorting.Order.init) ?? .name, reversed: saved.reversed ?? false)
         for path in saved.tabs where library.exists(.note(path)) { add(path, focus: nil) }
         if let i = saved.active, tabs.indices.contains(i) { activeID = tabs[i].id } else { activeID = tabs.last?.id }
         restoring = false
@@ -111,7 +116,7 @@ final class Workspace: ObservableObject {
 
     func remember() {
         guard !restoring, library.problem == nil else { return }
-        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth)
+        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth, order: sorting.order.rawValue, reversed: sorting.reversed)
         try? JSONEncoder().encode(saved).write(to: stateFile, options: .atomic)
     }
 
@@ -368,17 +373,24 @@ final class Workspace: ObservableObject {
 
     // MARK: export
 
+    /// The folder chosen for PDFs, or nil if it can't be found, for example on another Mac.
+    var pdfFolder: URL? {
+        guard !settings.value.pdfFolder.isEmpty else { return downloads }
+        let url = URL(fileURLWithPath: (settings.value.pdfFolder as NSString).expandingTildeInPath, isDirectory: true)
+        return (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true ? url : nil
+    }
+
     func exportPDF(done: ((URL?) -> Void)? = nil) {
         guard let editor = active, editor.isReady else { return }
         let title = editor.title
         editor.flush { [self] in
             editor.call("memo.exportHTML()") { [self] html in
                 guard let html = html as? String else { done?(nil); return show(MemoError("“\(title)” couldn't be exported.")) }
-                let dates = library.dates(editor.path).map { ["Created \(settings.value.dayAndTime($0.created))", "Last modified \(settings.value.dayAndTime($0.modified))"] } ?? []
-                let url = PDFExporter.destination(for: title, in: downloads)
-                PDFExporter(workspace: self).export(title: title, dates: dates, html: html, accent: settings.value.accent, to: url) { [self] error in
+                let dates = !settings.value.pdfDates ? [] : library.dates(editor.path).map { ["Created \(settings.value.dayAndTime($0.created))", "Last modified \(settings.value.dayAndTime($0.modified))"] } ?? []
+                let folder = pdfFolder, url = PDFExporter.destination(for: title, in: folder ?? downloads)
+                PDFExporter(workspace: self).export(title: title, dates: dates, html: html, to: url) { [self] error in
                     if let error { done?(nil); return show(MemoError("“\(title)” couldn't be exported: \(error.localizedDescription)")) }
-                    notify("Saved “\(url.lastPathComponent)” to \(url.deletingLastPathComponent().lastPathComponent).", action: ("Show in Finder", { [weak self] in self?.selectInFinder(url) }))
+                    notify("Saved “\(url.lastPathComponent)” to \(url.deletingLastPathComponent().lastPathComponent)\(folder == nil ? ", because the folder chosen in Settings → PDF can't be found" : "").", action: ("Show in Finder", { [weak self] in self?.selectInFinder(url) }))
                     done?(url)
                 }
             }
@@ -391,6 +403,7 @@ final class Workspace: ObservableObject {
         switch command {
         case .stop: active?.isRunning ?? false
         case .restart: !(active?.languages.isEmpty ?? true)
+        case .definition where !settings.value.definitions: false
         case _ where command.isEditing: active != nil && history == nil // the history is only for looking
         default: !command.needsNote || active != nil
         }
