@@ -151,13 +151,17 @@ struct TabButton: View {
         .padding(.leading, narrow ? 8 : 11).padding(.trailing, 5).frame(height: 27)
         .background(on ? theme.page : hovering ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 7))
         .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(theme.line, lineWidth: on ? 1 : 0))
+        .background(OpenTabPlace(workspace: workspace, on: on))
         .contentShape(Rectangle()).onTapGesture { workspace.activate(tab.id) }.onHover { hovering = $0 }
+        .popover(isPresented: Binding(get: { workspace.exporting?.tab == tab.id }, set: { if !$0, workspace.exporting?.tab == tab.id { workspace.cancelExport() } }), arrowEdge: .bottom) {
+            ExportOptions(title: Ref.note(tab.path).name, theme: theme)
+        }
         .help(tab.path.replacingOccurrences(of: "/", with: " › "))
         .contextMenu {
             Button("Close Tab") { workspace.close(tab.id) }
             Button("Close Other Tabs") { workspace.tabs.filter { $0.id != tab.id }.forEach { workspace.close($0.id) } }
             Divider()
-            Button("Export as PDF") { workspace.exportPDF(tab.path) }
+            Button("Export as PDF…") { workspace.exportPDF(tab.path) }
             Button("Show in Finder") { workspace.showInFinder(.note(tab.path)) }
         }
         .accessibilityElement(children: .contain)

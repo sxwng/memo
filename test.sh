@@ -42,11 +42,13 @@ OUT=$(mktemp -d)
 ONLY=(); [[ -n $WANT ]] && ONLY=(--only "$WANT")
 PARTS=8 # run at the same time, each with its own folders, clipboard and stored choices
 
+# A part's number, or "alone" for the tests that measure how long something takes.
 run_part() {
-  local dir="$OUT/$1" results="$OUT/$1/results.txt" from=0 line last parts
+  local dir="$OUT/$1" results="$OUT/$1/results.txt" from=0 line last parts which=(--part $1/$PARTS)
+  [[ $1 == alone ]] && which=(--alone)
   mkdir -p "$dir"; : >"$results"
   while true; do
-    "$APP/Contents/MacOS/Memo" --tests "$dir" --part $1/$PARTS --from $from $ONLY 2>>"$dir/errors.txt" | while IFS= read -r line; do
+    "$APP/Contents/MacOS/Memo" --tests "$dir" $which --from $from $ONLY 2>>"$dir/errors.txt" | while IFS= read -r line; do
       echo "$line" >>"$results"
       parts=("${(@s:	:)line}")
       case $parts[1] in
@@ -66,6 +68,7 @@ run_part() {
 }
 for part in {1..$PARTS}; do run_part $part & done
 wait
+run_part alone
 
 RESULTS=("$OUT"/*/results.txt)
 RAN=$(cat $RESULTS | grep -c '^start'); FAILED=$(awk -F'\t' '/^fail/ {print $2}' $RESULTS | sort -u | wc -l | tr -d ' ')

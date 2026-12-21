@@ -1,0 +1,44 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:memo}",
+            "name": "Debug MemoConnector",
+            "target": "MemoConnector",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug MemoConnector"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:memo}",
+            "name": "Release MemoConnector",
+            "target": "MemoConnector",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release MemoConnector"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:memo}",
+            "name": "Debug Memo",
+            "target": "Memo",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug Memo"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:memo}",
+            "name": "Release Memo",
+            "target": "Memo",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release Memo"
+        }
+    ]
+}

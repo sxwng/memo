@@ -119,7 +119,7 @@ import PDFKit
 
 /// Spec 2 (Export).
 @MainActor let exportTests: [TestCase] = [
-    test("Export", "a PDF has the note as it is now, with results, in Downloads") { t in
+    test("Export", "a PDF has the note as it is now, with results, and is saved where the dialog says") { t in
         t.equal(Workspace(library: t.library, settings: t.w.settings, resources: t.w.resources).downloads.path, NSHomeDirectory() + "/Downloads")
         t.w.settings.value.appearance = .dark
         let editor = try await t.open("My Note", "# Top\nSome **bold** $x^2$\n\n| a | b |\n| --- | --- |\n| one | two |\n\n```python\nprint('computed', 6 * 7)\n```\n")
@@ -127,8 +127,10 @@ import PDFKit
         await t.js(editor, "v.dispatch({changes: {from: v.state.doc.length, insert: 'unsaved words'}})")
         let url = await t.exportPDF()
         t.equal(url?.lastPathComponent, "My Note.pdf")
+        t.equal(t.offered, [t.folder.appendingPathComponent("My Note.pdf")], "the dialog starts with the note's title, in Downloads")
         guard let pdf = url.flatMap(PDFDocument.init(url:)), let text = pdf.string else { throw TestFailure(message: "no PDF") }
         for part in ["My Note", "Created", "Last modified", "Top", "bold", "one", "computed 42", "unsaved words"] { t.expect(text.contains(part), "the PDF should contain “\(part)”") }
+        t.expect(text.hasPrefix("My Note\n"), "the heading is the title, without .pdf: \(text.prefix(30))")
         t.expect(!text.contains("**") && !text.contains("```"), "without symbols")
         t.equal(t.saved("My Note.md"), await t.text(editor), "exporting saves first")
         let corner = NSBitmapImageRep(data: pdf.page(at: 0)!.thumbnail(of: NSSize(width: 200, height: 260), for: .mediaBox).tiffRepresentation!)!.colorAt(x: 4, y: 4)!
@@ -169,6 +171,7 @@ import PDFKit
         let folder = t.folder.appendingPathComponent("School papers", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         t.w.settings.value.pdfFolder = folder.path
+        t.savesAs = { $1.appendingPathComponent($0) }
         let url = await t.exportPDF()
         t.equal(url?.resolvingSymlinksInPath(), folder.appendingPathComponent("N.pdf").resolvingSymlinksInPath())
         let text = url.flatMap(PDFDocument.init(url:))?.string ?? ""
@@ -176,8 +179,7 @@ import PDFKit
         t.expect(t.said("Saved “N.pdf” to School papers."), "\(t.log)")
         try FileManager.default.removeItem(at: folder)
         let fallback = await t.exportPDF()
-        t.equal(fallback?.deletingLastPathComponent().lastPathComponent, t.folder.lastPathComponent, "Downloads, when the folder is gone")
-        t.expect(t.said("can't be found"), "\(t.log)")
+        t.equal(fallback?.deletingLastPathComponent().lastPathComponent, t.folder.lastPathComponent, "Downloads, when the chosen and the last folder are gone")
         t.w.settings.value.pdfFolder = "~/Documents"
         t.equal(t.w.pdfFolder?.path, NSHomeDirectory() + "/Documents", "~ is the home folder of whichever Mac this is")
     },
@@ -196,19 +198,108 @@ import PDFKit
             t.equal(drawn.count, 1, "\(margins): pages with a part of the picture")
         }
     },
-    test("Export", "never replaces a file, and handles empty and long notes") { t in
+    test("Export", "replaces a file only where the dialog said so, and handles empty and long notes") { t in
         try Data("mine".utf8).write(to: t.folder.appendingPathComponent("N.pdf"))
-        @MainActor func export() async -> URL? { await withCheckedContinuation { go in t.w.exportPDF { go.resume(returning: $0) } } }
         try await t.open("N", "")
-        var url = await export()
-        t.equal(url?.lastPathComponent, "N 2.pdf")
+        t.savesAs = { $1.appendingPathComponent("Other " + $0) }
+        var url = await t.exportPDF()
+        t.equal(url?.lastPathComponent, "Other N.pdf")
         t.equal(PDFDocument(url: url!)?.pageCount, 1)
         t.equal(try String(contentsOf: t.folder.appendingPathComponent("N.pdf"), encoding: .utf8), "mine")
+        t.savesAs = { $1.appendingPathComponent($0) }
+        url = await t.exportPDF()
+        t.equal(PDFDocument(url: url!)?.pageCount, 1, "the dialog has asked before replacing")
         try await t.open("Été (1) & 100%", (1...400).map { "Line number \($0)" }.joined(separator: "\n"))
-        url = await export()
+        url = await t.exportPDF()
         let pdf = PDFDocument(url: url!)
         t.expect(pdf!.pageCount > 5, "\(pdf!.pageCount) pages")
         t.expect((1...400).allSatisfy { pdf!.string!.contains("Line number \($0)") }, "no line may be lost between pages")
+    },
+    test("Export", "Memo asks where a PDF goes, and nothing is left behind when nobody answers") { t in
+        try await t.open("Energy", "first words"); try await t.open("Other", "x")
+        t.w.exportPDF("Energy")
+        try await t.wait("the question") { t.w.exporting != nil }
+        t.equal(t.w.activeTab?.path, "Energy", "the note it is about is in front")
+        await t.pause(500)
+        t.expect(NSApp.windows.contains { $0.isVisible && $0.className.contains("Popover") }, "it shows")
+        for (mode, name) in [(Appearance.light, "light"), (.dark, "dark")] {
+            t.w.settings.value.appearance = mode; await t.pause(300)
+            if let window = NSApp.windows.first(where: { $0.isVisible && $0.className.contains("Popover") }), let p = t.windowPicture(of: window) { t.save(p, "export-question-\(name)") }
+        }
+        let place = t.w.openTabPlace.map { $0.convert($0.bounds, to: nil) }
+        t.expect(place.map { $0.minY > t.window.contentView!.bounds.height - 38 && $0.width > 40 } == true, "the share menu opens under the tab: \(String(describing: place))")
+        // Leaving the note is an answer too.
+        guard let export = t.w.exporting else { return }
+        let folder = export.file.deletingLastPathComponent()
+        try await t.wait("the PDF") { export.result != nil }
+        t.expect(FileManager.default.fileExists(atPath: export.file.path), "it is ready before the answer")
+        t.w.activate(t.w.tabs.first { $0.path == "Other" }!.id)
+        t.expect(t.w.exporting == nil && !FileManager.default.fileExists(atPath: folder.path), "cancelled")
+        // Cancel in the dialog.
+        t.savesAs = { _, _ in nil }
+        let none = await t.exportPDF()
+        t.expect(none == nil && !t.said("Saved") && t.offered.map(\.lastPathComponent) == ["Other.pdf"], "\(t.log) \(t.offered)")
+        // Cancelled before it is made: it is thrown away once it is.
+        t.w.exportPDF()
+        guard let early = t.w.exporting else { throw TestFailure(message: "no question") }
+        t.w.cancelExport()
+        try await t.wait("it to be thrown away") { !FileManager.default.fileExists(atPath: early.file.deletingLastPathComponent().path) }
+    },
+    test("Export", "a PDF can be shared, with the note's name") { t in
+        try await t.open("Set 1 & 100%", "shared words")
+        t.w.exportPDF(); t.w.sharePDF()
+        t.expect(t.w.exporting == nil && t.said("Preparing"), "\(t.log)")
+        try await t.wait("the share menu") { t.shared.count == 1 }
+        t.equal(t.shared[0].lastPathComponent, "Set 1 & 100%.pdf")
+        t.expect(PDFDocument(url: t.shared[0])?.string?.contains("shared words") == true, "what is shared is the PDF, and it stays for the app that got it")
+        t.expect(t.w.notice == nil && t.offered.isEmpty, "nothing else is asked")
+        // Closing the menu throws the PDF away, and an app that fails says so.
+        var file: URL?
+        t.w.sharePDFFile = { file = $0; $2(false, nil) }
+        t.w.exportPDF(); t.w.sharePDF()
+        try await t.wait("the menu") { file != nil }
+        t.expect(!FileManager.default.fileExists(atPath: file!.path) && !t.said("couldn't"), "closed: \(t.log)")
+        t.w.sharePDFFile = { $2(false, MemoError("No network.")) }
+        t.w.exportPDF(); t.w.sharePDF()
+        try await t.wait("the error") { t.said("couldn't be shared: No network.") }
+        // Old ones go, new ones stay.
+        PDFExport.cleanUp()
+        t.expect(FileManager.default.fileExists(atPath: t.shared[0].path), "less than a day old")
+        try FileManager.default.setAttributes([.creationDate: Date() - 90000], ofItemAtPath: t.shared[0].deletingLastPathComponent().path)
+        PDFExport.cleanUp()
+        t.expect(!FileManager.default.fileExists(atPath: t.shared[0].path), "older")
+    },
+    test("Export", "saving starts in the last folder used or the one chosen in Settings, and the name shows its .pdf") { t in
+        try await t.open("N", "x")
+        let school = t.folder.appendingPathComponent("School", isDirectory: true)
+        try FileManager.default.createDirectory(at: school, withIntermediateDirectories: true)
+        t.savesAs = { name, _ in school.appendingPathComponent("Essay.pdf") }
+        let url = await t.exportPDF()
+        t.expect(url?.lastPathComponent == "Essay.pdf" && t.said("Saved “Essay.pdf” to School."), "\(t.log)")
+        await t.quit(); t.launch()
+        try await t.wait("the note") { t.w.active?.isReady == true }
+        t.savesAs = { $1.appendingPathComponent($0) }
+        _ = await t.exportPDF()
+        t.equal(t.offered.last?.resolvingSymlinksInPath(), school.appendingPathComponent("N.pdf").resolvingSymlinksInPath(), "through a relaunch, with the note's title again")
+        t.w.settings.value.pdfFolder = t.folder.path
+        _ = await t.exportPDF()
+        t.equal(t.offered.last?.deletingLastPathComponent().lastPathComponent, t.folder.lastPathComponent, "the one in Settings comes first")
+
+        // The name ends in .pdf, where that shows, however the file leaves Memo.
+        func hidden(_ url: URL) -> Bool? { try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.hasHiddenExtensionKey]).hasHiddenExtension }
+        let panel = PDFExport.panel(name: "Energy.pdf", folder: t.folder)
+        t.expect(panel.nameFieldStringValue == "Energy.pdf" && !panel.isExtensionHidden && panel.allowedContentTypes == [.pdf] && !panel.allowsOtherFileTypes, "in the dialog: \(panel.nameFieldStringValue)")
+        try await t.open("Energy", "x")
+        // Also over a file whose ending was hidden.
+        var old = t.folder.appendingPathComponent("Energy.pdf"), hide = URLResourceValues()
+        try Data("old".utf8).write(to: old)
+        hide.hasHiddenExtension = true; try old.setResourceValues(hide)
+        t.equal(hidden(old), true)
+        let saved = await t.exportPDF()
+        t.equal(saved?.lastPathComponent, "Energy.pdf"); t.equal(saved.flatMap(hidden), false, "saved")
+        t.w.exportPDF(); t.w.sharePDF()
+        try await t.wait("the share menu") { t.shared.count == 1 }
+        t.equal(t.shared[0].lastPathComponent, "Energy.pdf"); t.equal(hidden(t.shared[0]), false, "shared")
     },
     test("Export", "pictures are in the PDF") { t in
         try TestApp.imageData(width: 300).write(to: t.file("imgs/a.png"))

@@ -6,13 +6,16 @@ import WebKit
 /// One test: its area (a section of Memo's spec), what it shows to be true, and how.
 @MainActor struct TestCase {
     let area: String, name: String
+    /// For what takes a set time at most: it runs after all the others, with nothing beside it.
+    var alone = false
     let run: @MainActor (TestApp) async throws -> Void
 }
-@MainActor func test(_ area: String, _ name: String, _ run: @escaping @MainActor (TestApp) async throws -> Void) -> TestCase { TestCase(area: area, name: name, run: run) }
+@MainActor func test(_ area: String, _ name: String, alone: Bool = false, _ run: @escaping @MainActor (TestApp) async throws -> Void) -> TestCase { TestCase(area: area, name: name, alone: alone, run: run) }
 
 struct TestFailure: Error { var message: String }
 
-/// `Memo --tests <folder> [--only text] [--from n] [--part 1/4]`, in builds made by test.sh. Parts run at the same time. Each test gets its own empty Memos
+/// `Memo --tests <folder> [--only text] [--from n] [--part 1/4] [--alone]`, in builds made by test.sh. Parts run at the same
+/// time, and leave out the tests to be run alone, which --alone runs. Each test gets its own empty Memos
 /// folder and window inside <folder>. The window is off screen and never takes the keyboard.
 @MainActor enum TestRun {
     static let all = organizationTests + writingTests + codeTests + imageTests + exportTests + settingsTests + layoutTests + searchTests + safetyTests + terminalTests + graphTests + diagramTests + historyTests + pictureTests + setupTests + claudeTests + colorTests + linkTests + definitionTests + equationTests + panelTests
@@ -30,6 +33,7 @@ struct TestFailure: Error { var message: String }
         let only = argument("--only")?.lowercased(), from = Int(argument("--from") ?? "") ?? 0
         let part = (argument("--part") ?? "1/1").split(separator: "/").compactMap { Int($0) }
         guard part.count == 2, part[1] > 0, (1...part[1]).contains(part[0]) else { print("--part is written like 1/4"); exit(2) }
+        let alone = CommandLine.arguments.contains("--alone")
         shared = "memo-tests-\(part[0])"
         Packages.shared.root = out.appendingPathComponent("packages", isDirectory: true) // never the real ones
         ClaudeLink.shared = ClaudeLink.testing(out.appendingPathComponent("claude", isDirectory: true)) // nor the Claude app's
@@ -38,7 +42,7 @@ struct TestFailure: Error { var message: String }
         NotesFolder.defaults.removePersistentDomain(forName: shared)
         setvbuf(stdout, nil, _IOLBF, 0)
         Task { @MainActor in
-            for (i, test) in all.enumerated() where i >= from && i % part[1] == part[0] - 1 && (only.map { "\(test.area) \(test.name)".lowercased().contains($0) } ?? true) {
+            for (i, test) in all.enumerated() where i >= from && test.alone == alone && i % part[1] == part[0] - 1 && (only.map { "\(test.area) \(test.name)".lowercased().contains($0) } ?? true) {
                 print("start\t\(i)\t\(test.area)\t\(test.name)") // if Memo crashes, test.sh reports the test it was on
                 let fixture = TestApp(app, out.appendingPathComponent("\(i)", isDirectory: true), pictures: out), began = Date()
                 do { try await test.run(fixture) } catch let failure as TestFailure { fixture.failures.append(failure.message) } catch { fixture.failures.append(error.localizedDescription) }
@@ -93,6 +97,12 @@ final class TestWindow: NSWindow {
         w.library.discard = { try FileManager.default.removeItem(at: $0) }
         w.log = { [weak self] in self?.log.append($0) }
         w.openInBrowser = { [weak self] in self?.opened.append($0.absoluteString) }
+        w.choosePDFPlace = { [weak self] name, folder, _, done in
+            guard let self else { return done(nil) }
+            offered.append(folder.appendingPathComponent(name))
+            done(savesAs(name, folder))
+        }
+        w.sharePDFFile = { [weak self] file, _, done in self?.shared.append(file); done(true, nil) }
         w.selectInFinder = { [weak self] in self?.shownInFinder.append($0.lastPathComponent) }
         window.setFrameOrigin(NSPoint(x: -20000, y: 0))
         window.orderFrontRegardless()
@@ -195,7 +205,18 @@ final class TestWindow: NSWindow {
     func visible(_ editor: EditorController) async -> String { await js(editor, "return v.contentDOM.innerText") as? String ?? "" }
 
     /// Exports the open note, and returns the PDF.
-    func exportPDF() async -> URL? { await withCheckedContinuation { go in w.exportPDF { go.resume(returning: $0) } } }
+    func exportPDF() async -> URL? {
+        let before = offered.count, notices = log.count
+        w.exportPDF()
+        do { try await wait("the question where it goes") { w.exporting != nil } } catch { return nil }
+        w.savePDF()
+        guard offered.count == before + 1, let url = savesAs(offered[before].lastPathComponent, offered[before].deletingLastPathComponent()) else { return nil }
+        try? await wait("the PDF", 60) { log.dropFirst(notices).contains { $0.contains("notice: Saved") || $0.hasPrefix("error") } }
+        return files.fileExists(atPath: url.path) ? url : nil
+    }
+    /// What the save dialog proposed, and what the person answers: at first, just Save.
+    private(set) var offered: [URL] = [], shared: [URL] = []
+    var savesAs: (String, URL) -> URL? = { $1.appendingPathComponent($0) }
 
     // MARK: keys, clicks and drops, sent as macOS would send them
 
@@ -315,10 +336,10 @@ final class TestWindow: NSWindow {
     }
     /// The window as macOS draws it. Unlike the pictures above, it has the marks under misspelled words.
     /// The function is still in macOS but no longer in its SDK; an app may always take its own windows.
-    func windowPicture() -> NSBitmapImageRep? {
+    func windowPicture(of other: NSWindow? = nil) -> NSBitmapImageRep? {
         typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         guard let function = dlsym(dlopen(nil, RTLD_NOW), "CGWindowListCreateImage") else { return nil }
-        return unsafeBitCast(function, to: Capture.self)(.null, 8, UInt32(window.windowNumber), 1).map { NSBitmapImageRep(cgImage: $0.takeRetainedValue()) }
+        return unsafeBitCast(function, to: Capture.self)(.null, 8, UInt32((other ?? window).windowNumber), 1).map { NSBitmapImageRep(cgImage: $0.takeRetainedValue()) }
     }
 
     // MARK: code

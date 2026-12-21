@@ -20,6 +20,7 @@ final class Workspace: ObservableObject {
         var order: String?; var reversed: Bool?
         var panel: String?; var panelWidth: Int?; var panelSort: String?
         var notesOpen: Bool?; var outlineOpen: Bool?; var outlineHeight: Double?
+        var pdfFolder: String?
     }
 
     let library: Library
@@ -28,7 +29,7 @@ final class Workspace: ObservableObject {
     let search: SearchModel
     let resources: URL
     @Published private(set) var tabs: [Tab] = []
-    @Published private(set) var activeID: UUID? { didSet { if activeID != oldValue { history = nil; showsLinkedFrom = false } } }
+    @Published private(set) var activeID: UUID? { didSet { if activeID != oldValue { history = nil; showsLinkedFrom = false; cancelExport() } } }
     /// The open note's version history, while it shows in place of the editor.
     @Published private(set) var history: HistoryModel?
     /// Asking for the name of a version to save.
@@ -64,6 +65,11 @@ final class Workspace: ObservableObject {
     @Published var showSettings = false
     /// The list of notes that link to the open one.
     @Published var showsLinkedFrom = false
+    /// The PDF being made, while Memo asks where it should go.
+    @Published private(set) var exporting: PDFExport?
+    /// Where the last PDF was saved, written with ~.
+    private var lastPDFFolder: String?
+    weak var openTabPlace: NSView?
     /// Which button of the formatting bar has its label showing.
     let tips = Tips()
     @Published var notice: Notice?
@@ -80,6 +86,8 @@ final class Workspace: ObservableObject {
     /// Leaving Memo: a web page in the browser, a file in Finder. The tests swap these out.
     var openInBrowser: (URL) -> Void = { NSWorkspace.shared.open($0) }
     var selectInFinder: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+    var choosePDFPlace: (String, URL, NSWindow?, @escaping (URL?) -> Void) -> Void = PDFExport.ask
+    var sharePDFFile: (URL, NSView, @escaping (Bool, Error?) -> Void) -> Void = ShareMenu.show
 
     init(library: Library, settings: SettingsStore, resources: URL) {
         self.library = library
@@ -114,6 +122,7 @@ final class Workspace: ObservableObject {
         notesOpen = saved.notesOpen ?? true
         outlineOpen = saved.outlineOpen ?? true
         outlineHeight = max(60, saved.outlineHeight ?? outlineHeight)
+        lastPDFFolder = saved.pdfFolder
         panelWidth = min(480, max(200, saved.panelWidth ?? panelWidth))
         for path in saved.tabs where library.exists(.note(path)) { add(path, focus: nil) }
         if let i = saved.active, tabs.indices.contains(i) { activeID = tabs[i].id } else { activeID = tabs.last?.id }
@@ -127,6 +136,8 @@ final class Workspace: ObservableObject {
         log = old.log
         openInBrowser = old.openInBrowser
         selectInFinder = old.selectInFinder
+        choosePDFPlace = old.choosePDFPlace
+        sharePDFFile = old.sharePDFFile
         library.discard = old.library.discard
     }
 
@@ -145,7 +156,7 @@ final class Workspace: ObservableObject {
 
     func remember() {
         guard !restoring, library.problem == nil else { return }
-        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth, order: sorting.order.rawValue, reversed: sorting.reversed, panel: showsDefinitions ? "definitions" : nil, panelWidth: panelWidth, panelSort: panelSort, notesOpen: notesOpen, outlineOpen: outlineOpen, outlineHeight: outlineHeight)
+        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth, order: sorting.order.rawValue, reversed: sorting.reversed, panel: showsDefinitions ? "definitions" : nil, panelWidth: panelWidth, panelSort: panelSort, notesOpen: notesOpen, outlineOpen: outlineOpen, outlineHeight: outlineHeight, pdfFolder: lastPDFFolder)
         try? JSONEncoder().encode(saved).write(to: stateFile, options: .atomic)
     }
 
@@ -404,41 +415,93 @@ final class Workspace: ObservableObject {
 
     // MARK: export
 
-    /// The folder chosen for PDFs, or nil if it can't be found, for example on another Mac.
+    /// Where the dialog for saving a PDF opens: the folder chosen in Settings, or the last one used, which is Downloads
+    /// at first. It is nil if the chosen folder can't be found, for example on another Mac.
     var pdfFolder: URL? {
-        guard !settings.value.pdfFolder.isEmpty else { return downloads }
-        let url = URL(fileURLWithPath: (settings.value.pdfFolder as NSString).expandingTildeInPath, isDirectory: true)
+        guard !settings.value.pdfFolder.isEmpty else { return lastPDFFolder.flatMap(Self.folder) ?? downloads }
+        return Self.folder(settings.value.pdfFolder)
+    }
+    private static func folder(_ path: String) -> URL? {
+        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
         return (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true ? url : nil
     }
 
-    /// Exports a note, which is opened first if it isn't, or else the open one.
-    func exportPDF(_ path: String? = nil, done: ((URL?) -> Void)? = nil) {
+    /// Makes a PDF of a note, which is opened first if it isn't, or else of the open one, and asks where it should go.
+    func exportPDF(_ path: String? = nil) {
         if let path, active?.path != path {
-            if !tabs.contains(where: { $0.path == path }) { open(path, newTab: false, focus: nil) } else if let tab = tabs.first(where: { $0.path == path }) { activate(tab.id) }
-            guard let editor = active, editor.path == path else { done?(nil); return }
-            // Once its page has loaded.
-            var tries = 0
-            func wait() {
-                guard editor.isReady else { tries += 1; if tries < 100 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: wait) } else { done?(nil) }; return }
-                export(editor, done: done)
-            }
-            return wait()
+            if let tab = tabs.first(where: { $0.path == path }) { activate(tab.id) } else { open(path, newTab: false, focus: nil) }
         }
-        guard let editor = active, editor.isReady else { done?(nil); return }
-        export(editor, done: done)
+        guard let editor = active, path == nil || editor.path == path else { return }
+        // Once its page has loaded.
+        var tries = 0
+        func wait() {
+            guard active === editor else { return }
+            if editor.isReady { return prepare(editor) }
+            tries += 1
+            if tries < 100 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: wait) }
+        }
+        wait()
     }
-    private func export(_ editor: EditorController, done: ((URL?) -> Void)?) {
-        let title = editor.title
+    private func prepare(_ editor: EditorController) {
+        guard let tab = activeID else { return }
+        cancelExport()
+        let title = editor.title, export: PDFExport
+        do { export = try PDFExport(title: title, tab: tab) } catch { return show(error) }
+        exporting = export
         editor.flush { [self] in
             editor.call("memo.exportHTML()") { [self] html in
-                guard let html = html as? String else { done?(nil); return show(MemoError("“\(title)” couldn't be exported.")) }
+                guard let html = html as? String else { return export.finish(MemoError("its page didn't answer.")) }
                 let dates = !settings.value.pdfDates ? [] : library.dates(editor.path).map { ["Created \(settings.value.dayAndTime($0.created))", "Last modified \(settings.value.dayAndTime($0.modified))"] } ?? []
-                let folder = pdfFolder, url = PDFExporter.destination(for: title, in: folder ?? downloads)
-                PDFExporter(workspace: self).export(title: title, dates: dates, html: html, to: url) { [self] error in
-                    if let error { done?(nil); return show(MemoError("“\(title)” couldn't be exported: \(error.localizedDescription)")) }
-                    notify("Saved “\(url.lastPathComponent)” to \(url.deletingLastPathComponent().lastPathComponent)\(folder == nil ? ", because the folder chosen in Settings → PDF can't be found" : "").", action: ("Show in Finder", { [weak self] in self?.selectInFinder(url) }))
-                    done?(url)
+                PDFExporter(workspace: self).export(title: title, dates: dates, html: html, to: export.file) { export.finish($0) }
+            }
+        }
+    }
+    func cancelExport() {
+        exporting?.drop()
+        exporting = nil
+    }
+    /// Asks for a folder and a name, and puts the PDF there.
+    func savePDF() {
+        guard let export = exporting else { return }
+        exporting = nil
+        choosePDFPlace(export.title + ".pdf", pdfFolder ?? lastPDFFolder.flatMap(Self.folder) ?? downloads, window) { [weak self] url in
+            guard let self, let url else { return export.drop() }
+            let folder = url.deletingLastPathComponent()
+            lastPDFFolder = (folder.path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath
+            remember()
+            deliver(export) { [weak self] file in
+                do {
+                    try Data(contentsOf: file, options: .mappedIfSafe).write(to: url, options: .atomic) // the dialog has asked before replacing a file
+                    PDFExport.showEnding(of: url)
+                    self?.notify("Saved “\(url.lastPathComponent)” to \(folder.lastPathComponent).", action: ("Show in Finder", { self?.selectInFinder(url) }))
+                } catch { self?.show(MemoError("“\(url.lastPathComponent)” couldn't be saved: \(error.localizedDescription)")) }
+                export.drop()
+            }
+        }
+    }
+    /// Opens the Mac's share menu for the PDF, under the note's tab.
+    func sharePDF() {
+        guard let export = exporting else { return }
+        exporting = nil
+        deliver(export) { file in
+            // After the question has closed: a menu that opens in the same place meanwhile would close with it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                guard let self, let place = openTabPlace?.window != nil ? openTabPlace : window?.contentView else { return export.drop() }
+                sharePDFFile(file, place) { [weak self] shared, error in
+                    if let error { self?.show(MemoError("“\(export.title)” couldn't be shared: \(error.localizedDescription)")) }
+                    if !shared { export.drop() }
                 }
+            }
+        }
+    }
+    private func deliver(_ export: PDFExport, _ use: @escaping (URL) -> Void) {
+        var preparing: UUID?
+        if export.result == nil { notify("Preparing “\(export.title)”…"); preparing = notice?.id }
+        export.whenReady { [self] result in
+            if let preparing, notice?.id == preparing { notice = nil }
+            switch result {
+            case .success(let file): use(file)
+            case .failure(let error): export.drop(); show(MemoError("“\(export.title)” couldn't be exported: \(error.localizedDescription)"))
             }
         }
     }

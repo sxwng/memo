@@ -217,7 +217,7 @@ import SwiftUI
         t.equal(NoteScan(text).headings, ["One #head"])
         t.expect(page.contains("beside") && page.contains("free") && page.contains("last") && !page.contains("no"), "\(page)")
     },
-    test("Tags", "many notes are read quickly, and again only when they change") { t in
+    test("Tags", "many notes are read quickly, and again only when they change", alone: true) { t in
         for i in 0..<400 { try Data((0..<60).map { "line \($0) with [Note \($0 * 7 % 400)] and #tag\(i % 9)\n" }.joined().utf8).write(to: t.file("Note \(i).md")) }
         let began = Date()
         t.library.refresh()

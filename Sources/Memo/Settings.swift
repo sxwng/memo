@@ -103,7 +103,7 @@ struct Settings: Codable, Equatable {
     var versionLimit = 100
     /// Whether graphs and diagrams get a picture beside them, for other apps and devices.
     var savePictures = true
-    /// Where PDFs are saved, written with ~ so that it fits other Macs too; empty is Downloads.
+    /// Where the dialog for saving a PDF opens, written with ~ so that it fits other Macs too; empty is the last folder used.
     var pdfFolder = ""
     var pdfTextSize = 12
     var pdfMargins = PDFMargins.normal

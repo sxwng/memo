@@ -50,7 +50,10 @@ for example to iCloud Drive; settings and versions go along.
 - Settings → Appearance has the font, text size, line spacing and page width.
 - The line above the notes in the sidebar says how they are sorted: by name, last modified or date created. Click it to
   change that. Folders come first.
-- Notes export to PDF from the File menu, or by right-clicking the note or its tab. Settings → PDF has the folder, text size and margins, and whether the dates show.
+- Notes export to PDF from the File menu, or by right-clicking the note or its tab. Memo then asks where it goes: Save to
+  Files opens the Mac's save dialog, with the note's title as the name, and Share opens the Mac's share menu (AirDrop, Mail,
+  Messages and other apps that take part in it). Settings → PDF has the folder where saving starts, text size and margins,
+  and whether the dates show.
 
 **Definitions.** `::` with a space after it gives a word, phrase, symbol or equation its meaning; `std::vector` stays text.
 Rest the pointer on the term in any note to see it, and click the note's name to go there.

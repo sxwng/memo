@@ -237,7 +237,7 @@ private struct HotkeyRow: View {
     }
 }
 
-/// Where PDFs are saved.
+/// Where the dialog for saving a PDF opens.
 private struct PDFFolderSetting: View {
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var settings: SettingsStore
@@ -246,13 +246,13 @@ private struct PDFFolderSetting: View {
     var body: some View {
         let chosen = settings.value.pdfFolder
         VStack(alignment: .leading, spacing: 6) {
-            SettingRow("Save to") {
+            SettingRow("Start saving in") {
                 Image(systemName: "folder").foregroundStyle(theme.muted)
-                Text(chosen.isEmpty ? "Downloads" : chosen).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle).help(chosen)
-                if !chosen.isEmpty { Button("Use Downloads") { settings.value.pdfFolder = "" } }
+                Text(chosen.isEmpty ? "Last folder used" : chosen).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle).help(chosen)
+                if !chosen.isEmpty { Button("Use Last Folder") { settings.value.pdfFolder = "" } }
                 Button("Choose…", action: choose)
             }
-            if workspace.pdfFolder == nil { Text("This folder can't be found. PDFs go to Downloads until it is back.").font(.system(size: 12)).foregroundStyle(theme.error) }
+            if workspace.pdfFolder == nil { Text("This folder can't be found. Until it is back, saving starts in the last folder used.").font(.system(size: 12)).foregroundStyle(theme.error) }
         }
     }
     private func choose() {
@@ -261,8 +261,8 @@ private struct PDFFolderSetting: View {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.prompt = "Choose"
-        panel.message = "Choose where PDFs are saved."
-        panel.directoryURL = workspace.pdfFolder
+        panel.message = "Choose where saving a PDF starts. You can still pick another folder each time."
+        panel.directoryURL = workspace.pdfFolder ?? workspace.downloads
         if panel.runModal() == .OK, let url = panel.url { settings.value.pdfFolder = (url.path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath }
     }
 }

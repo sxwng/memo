@@ -77,7 +77,7 @@ enum Command: String, CaseIterable {
         case .closeTab: "Close Tab"
         case .nextTab: "Next Tab"
         case .previousTab: "Previous Tab"
-        case .exportPDF: "Export as PDF"
+        case .exportPDF: "Export as PDF…"
         case .saveVersion: "Save Version Now"
         case .history: "Version History"
         case .search: "Search Notes"

@@ -305,7 +305,7 @@ struct SidebarRow: View {
                 Button("New Folder Here") { workspace.newFolder(in: ref.path) }
             } else {
                 Button("Open in New Tab") { workspace.open(ref.path, newTab: true) }
-                Button("Export as PDF") { workspace.exportPDF(ref.path) }
+                Button("Export as PDF…") { workspace.exportPDF(ref.path) }
             }
             Divider()
             Button(ref.isFolder ? "Rename or Change Color…" : "Rename…") { workspace.options = ref }

@@ -9,13 +9,6 @@ final class PDFExporter: NSObject, WKNavigationDelegate {
     private var destination: URL?
     private static var running: Set<PDFExporter> = []
 
-    /// A name in the folder that isn't taken: "Title.pdf", "Title 2.pdf", …
-    static func destination(for title: String, in folder: URL) -> URL {
-        var url = folder.appendingPathComponent(title + ".pdf"), n = 2
-        while FileManager.default.fileExists(atPath: url.path) { url = folder.appendingPathComponent("\(title) \(n).pdf"); n += 1 }
-        return url
-    }
-
     init(workspace: Workspace) {
         settings = workspace.settings.value
         let edges = settings.pdfMargins.points * 2
