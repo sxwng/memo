@@ -33,6 +33,7 @@ for example to iCloud Drive; settings and versions go along.
 | `#tag`, `#math/calculus` | tag, which may have levels |
 | `Eigenvalue, $\lambda$:: a number …` | definition: the meaning shows wherever the term is used |
 | `$x^2$`, or `$$` on lines of their own | LaTeX equation |
+| `\label{energy}` in a `$$` equation, `[#energy]` | number for that equation, reference to it |
 | `` `code` ``, or ```` ``` ```` and a language | code |
 | `\| a \| b \|`, `> `, `---` | table, quote, divider |
 
@@ -63,6 +64,20 @@ Rest the pointer on the term in any note to see it, and click the note's name to
   others, the oldest first. Symbols only have meanings from their own course.
 - The first use under each heading has a dotted underline.
 - Settings → Editor can turn definitions off, which makes `::` ordinary text.
+
+**Numbered equations.** An equation on lines of its own has a number once it has a `\label`. `[#name]` shows that number, which
+follows when equations are added, moved or removed. Rest the pointer on it to see the equation; click it to go there.
+
+- After `[#`, Memo lists the note's headings and equations. Choosing an equation without a label gives it one.
+- `[Note#name]` goes to an equation in another note, but shows its name, not its number.
+- The rows of `align`, `gather` and the like all have numbers, except with `\notag`. `\tag{A}` sets one by hand.
+- Changing a label doesn't change the references to it.
+
+**Beside the note.** The two buttons at the right end of the bar open a panel, whose edge can be dragged.
+
+- The outline (⌥⌘O) has the note's headings and marks the one you are at. Click one to go there.
+- Definitions (⌥⌘L) lists the terms this note uses or defines with their meanings, or those of all notes, by course. It can
+  be searched, and + defines the word at the cursor.
 
 **Version history.** Memo saves versions as you edit, shows what changed, and restores any of them. Settings → Storage sets
 how often and how many. Past the limit, versions close together go first; ones you saved yourself stay. Versions hold text
@@ -107,3 +122,4 @@ website and phone app can't reach them.
   `headingsOf` and `readTag` in `web/src` and `NoteScan` in `NoteLinks.swift` on what a heading and a tag are.
 - `web/src/terms.js` reads definitions and finds where terms are used; `card.js` shows them. `NoteScan` only collects the
   lines that may define something.
+- `web/src/equations.js` numbers equations and finds their labels, which `NoteScan` collects too. `panel.js` is the panel.

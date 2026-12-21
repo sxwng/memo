@@ -5,7 +5,8 @@ const OPTIONS = { strict: false, trust: false, errorColor: "var(--error)" };
 
 /** What KaTeX is given, and how far its positions are from the typed text's. */
 function prepare(tex, display) {
-  let source = tex.trim(), shift = tex.length - tex.trimStart().length;
+  // KaTeX has no labels (see equations.js). Spaces in their place keep every position the same.
+  let source = tex.trim().replace(/\\label\s*\{[^{}]*\}/g, (label) => " ".repeat(label.length)), shift = tex.length - tex.trimStart().length;
   // Multi-line math with & alignment or \\ breaks works without typing \begin{aligned}.
   if (display && !/\\begin\s*\{/.test(source) && (/(^|[^\\])&/.test(source) || /\\\\/.test(source))) {
     const open = "\\begin{aligned}";

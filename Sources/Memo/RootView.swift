@@ -135,7 +135,7 @@ struct FormatBar: View {
     private static let groups: [[(Command, String)]] = [
         [(.bold, "bold"), (.italic, "italic"), (.underline, "underline"), (.highlight, "highlighter"), (.strike, "strikethrough")],
         [(.bullets, "list.bullet"), (.numbers, "list.number"), (.checkbox, "checkmark.square"), (.quote, "text.quote")],
-        [(.link, "link"), (.table, "tablecells"), (.math, "function"), (.codeBlock, "curlybraces"), (.terminal, "apple.terminal"), (.graph, "chart.xyaxis.line"), (.diagram, "point.3.connected.trianglepath.dotted"), (.definition, "character.book.closed")],
+        [(.link, "link"), (.table, "tablecells"), (.math, "function"), (.codeBlock, "curlybraces"), (.terminal, "apple.terminal"), (.graph, "chart.xyaxis.line"), (.diagram, "point.3.connected.trianglepath.dotted")],
     ]
 
     var body: some View {
@@ -150,7 +150,7 @@ struct FormatBar: View {
             ForEach(Self.groups.indices, id: \.self) { i in
                 Rectangle().fill(theme.line).frame(width: 1, height: 16).padding(.horizontal, 5)
                 ForEach(Self.groups[i], id: \.0) { command, symbol in
-                    if command != .definition || settings.value.definitions { button(command, symbol) }
+                    button(command, symbol)
                     if command == .highlight { highlightColors }
                 }
             }
@@ -159,6 +159,10 @@ struct FormatBar: View {
             button(.history, "clock.arrow.circlepath")
             button(.runAll, "play")
             button(.exportPDF, "arrow.down.doc")
+            Rectangle().fill(theme.line).frame(width: 1, height: 16).padding(.horizontal, 5)
+            // These open the panel below them.
+            if settings.value.definitions { button(.definitions, "character.book.closed", on: workspace.shownPanel == .definitions) }
+            button(.outline, "list.bullet.indent", on: workspace.shownPanel == .outline)
         }
         .padding(.horizontal, 10).frame(height: 34)
         .ruled(.bottom, theme)

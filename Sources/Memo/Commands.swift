@@ -36,7 +36,7 @@ struct Hotkey: Codable, Equatable, Hashable {
 /// Everything in Memo's menus. Each can be given another shortcut in Settings.
 enum Command: String, CaseIterable {
     case newNote, newFolder, closeTab, nextTab, previousTab, exportPDF, saveVersion, history
-    case search, find, toggleSidebar, settings
+    case search, find, toggleSidebar, outline, definitions, settings
     case bold, italic, underline, highlight, strike, code, link
     case heading1, heading2, heading3, body, bullets, numbers, checkbox, quote, fold, foldAll
     case table, math, codeBlock, terminal, graph, diagram, definition
@@ -47,7 +47,7 @@ enum Command: String, CaseIterable {
     var group: Group {
         switch self {
         case .newNote, .newFolder, .closeTab, .nextTab, .previousTab, .exportPDF, .saveVersion, .history: .notes
-        case .search, .find, .toggleSidebar, .settings: .find
+        case .search, .find, .toggleSidebar, .outline, .definitions, .settings: .find
         case .bold, .italic, .underline, .highlight, .strike, .code, .link: .format
         case .heading1, .heading2, .heading3, .body, .bullets, .numbers, .checkbox, .quote, .fold, .foldAll: .lines
         case .table, .math, .codeBlock, .terminal, .graph, .diagram, .definition: .insert
@@ -68,6 +68,8 @@ enum Command: String, CaseIterable {
         case .search: "Search Notes"
         case .find: "Find in Note"
         case .toggleSidebar: "Show or Hide Sidebar"
+        case .outline: "Outline"
+        case .definitions: "Definitions"
         case .settings: "Settings…"
         case .bold: "Bold"
         case .italic: "Italic"
@@ -113,6 +115,8 @@ enum Command: String, CaseIterable {
         case .search: Hotkey("f", [.command, .shift])
         case .find: Hotkey("f")
         case .toggleSidebar: Hotkey("\\")
+        case .outline: Hotkey("o", [.command, .option])
+        case .definitions: Hotkey("l", [.command, .option])
         case .settings: Hotkey(",")
         case .bold: Hotkey("b")
         case .italic: Hotkey("i")
@@ -152,5 +156,5 @@ enum Command: String, CaseIterable {
         default: self == .find || self == .runBlock || self == .runAll
         }
     }
-    var needsNote: Bool { isEditing || [.closeTab, .nextTab, .previousTab, .exportPDF, .saveVersion, .history, .stop, .restart].contains(self) }
+    var needsNote: Bool { isEditing || [.closeTab, .nextTab, .previousTab, .exportPDF, .saveVersion, .history, .outline, .definitions, .stop, .restart].contains(self) }
 }

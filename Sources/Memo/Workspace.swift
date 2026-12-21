@@ -18,6 +18,7 @@ final class Workspace: ObservableObject {
     private struct Saved: Codable { var tabs: [String] = []; var active: Int?; var expanded: [String] = []; var sidebar = true; var width = 250.0
         // Not in files from before there was a choice.
         var order: String?; var reversed: Bool?
+        var panel: String?; var panelWidth: Int?
     }
 
     let library: Library
@@ -34,6 +35,16 @@ final class Workspace: ObservableObject {
     @Published var expanded: Set<String> = [] { didSet { remember() } }
     @Published var sidebarVisible = true { didSet { remember() } }
     @Published var sidebarWidth = 250.0
+    /// What shows beside the note, on its right. The page draws it: see panel.js.
+    enum Panel: String { case outline, definitions }
+    @Published var panel: Panel? { didSet { if panel != oldValue { panelChanged() } } }
+    var panelWidth = 280 { didSet { if panelWidth != oldValue { panelChanged() } } }
+    /// Without definitions there is only the outline.
+    var shownPanel: Panel? { panel == .definitions && !settings.value.definitions ? .outline : panel }
+    private func panelChanged() {
+        remember()
+        editors.values.forEach { $0.sendPanel() }
+    }
     @Published var sorting = Sorting() { didSet { remember() } }
     @Published var selection: Ref?
     /// The row whose options are showing.
@@ -86,6 +97,8 @@ final class Workspace: ObservableObject {
         sidebarVisible = saved.sidebar
         sidebarWidth = min(480, max(190, saved.width))
         sorting = Sorting(order: saved.order.flatMap(Sorting.Order.init) ?? .name, reversed: saved.reversed ?? false)
+        panel = saved.panel.flatMap(Panel.init)
+        panelWidth = min(480, max(200, saved.panelWidth ?? panelWidth))
         for path in saved.tabs where library.exists(.note(path)) { add(path, focus: nil) }
         if let i = saved.active, tabs.indices.contains(i) { activeID = tabs[i].id } else { activeID = tabs.last?.id }
         restoring = false
@@ -116,7 +129,7 @@ final class Workspace: ObservableObject {
 
     func remember() {
         guard !restoring, library.problem == nil else { return }
-        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth, order: sorting.order.rawValue, reversed: sorting.reversed)
+        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth, order: sorting.order.rawValue, reversed: sorting.reversed, panel: panel?.rawValue, panelWidth: panelWidth)
         try? JSONEncoder().encode(saved).write(to: stateFile, options: .atomic)
     }
 
@@ -226,7 +239,7 @@ final class Workspace: ObservableObject {
         }
     }
     func settingsChanged() {
-        editors.values.forEach { $0.sendSettings(); $0.sendInfo(); $0.scheduleVersion() }
+        editors.values.forEach { $0.sendSettings(); $0.sendPanel(); $0.sendInfo(); $0.scheduleVersion() }
         history?.render(jump: false)
     }
 
@@ -403,7 +416,8 @@ final class Workspace: ObservableObject {
         switch command {
         case .stop: active?.isRunning ?? false
         case .restart: !(active?.languages.isEmpty ?? true)
-        case .definition where !settings.value.definitions: false
+        case .definition where !settings.value.definitions, .definitions where !settings.value.definitions: false
+        case .outline, .definitions: active != nil && history == nil
         case _ where command.isEditing: active != nil && history == nil // the history is only for looking
         default: !command.needsNote || active != nil
         }
@@ -430,6 +444,8 @@ final class Workspace: ObservableObject {
         case .saveVersion: savingVersion = true
         case .search: sidebarVisible = true; searchFocus += 1
         case .toggleSidebar: withAnimation(.easeOut(duration: 0.16)) { sidebarVisible.toggle() }
+        case .outline: panel = shownPanel == .outline ? nil : .outline
+        case .definitions: panel = shownPanel == .definitions ? nil : .definitions
         case .settings: showSettings.toggle()
         case .stop: active?.session.stop()
         case .restart: active?.session.end(); notify("Code session restarted. Imports and variables were cleared.")

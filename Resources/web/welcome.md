@@ -15,8 +15,10 @@ Notes format as you type. Click a line to see its symbols, and click away to hid
 Equations use LaTeX: $E = mc^2$, or on lines of their own:
 
 $$
-\int_0^1 x^2 \, dx = \frac{1}{3}
+\int_0^1 x^2 \, dx = \frac{1}{3} \label{area}
 $$
+
+A `\label{name}` in an equation numbers it. To refer to it, type `[#` and choose it from the list: [#area] is the area under a parabola. Rest the pointer on the number to see the equation.
 
 Link to another note by putting its name in brackets, like [Welcome to Memo]. Add # and a heading to go to one part of a note: [#Graphs] is in this one. When other notes link to the one you're in, the bar at the bottom lists them.
 
@@ -27,6 +29,8 @@ Put two colons after a word or symbol to say what it means:
 Derivative, $f'$:: how fast a function changes at each point
 
 Then rest the pointer on it anywhere, in this note or another: the derivative of $f(x) = x^2$ is $f'(x) = 2x$.
+
+The two buttons at the right end of the bar above open a panel beside the note: the book lists the terms this note uses and what they mean, and the other shows its headings.
 
 Paste or drag in an image and it is saved in the `imgs` folder.
 

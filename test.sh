@@ -40,7 +40,7 @@ codesign --force --sign - "$APP" 2>/dev/null
 
 OUT=$(mktemp -d)
 ONLY=(); [[ -n $WANT ]] && ONLY=(--only "$WANT")
-PARTS=4 # run at the same time, each with its own folders, clipboard and stored choices
+PARTS=8 # run at the same time, each with its own folders, clipboard and stored choices
 
 run_part() {
   local dir="$OUT/$1" results="$OUT/$1/results.txt" from=0 line last parts

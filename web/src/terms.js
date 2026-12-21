@@ -124,7 +124,7 @@ const SAME = { dfrac: "frac", tfrac: "frac", ne: "neq", le: "leq", ge: "geq", to
 const SPACING = /^\\(?:[,;:! ]|quad|qquad|displaystyle|textstyle|limits|nolimits|[bB]ig+[lrm]?|thinspace|enspace)$/;
 /** What these are put on makes a symbol of its own: x̄ isn't x, and a bold F isn't F. */
 const MODIFIER = /^\\(?:bar|hat|tilde|vec|dot|ddot|dddot|overline|underline|widehat|widetilde|overrightarrow|overleftarrow|breve|check|acute|grave|mathring|math(?:bf|bb|cal|frak|scr|sf|it|rm|tt|normal)|boldsymbol|pmb)$/;
-const WORDY = /^\\(?:text(?:rm|bf|it|sf|tt|normal)?|mbox|operatorname\*?|begin|end|hspace\*?|vspace|tag|mathop)$/;
+const WORDY = /^\\(?:text(?:rm|bf|it|sf|tt|normal)?|mbox|operatorname\*?|begin|end|hspace\*?|vspace|tag\*?|label|mathop)$/;
 const ARGUMENTS = { frac: 2, binom: 2, dbinom: 2, tbinom: 2, overset: 2, underset: 2, stackrel: 2, sqrt: 1, substack: 1, overbrace: 1, underbrace: 1, phantom: 1, boxed: 1, cancel: 1, pmod: 1, not: 1 };
 
 /**
@@ -159,7 +159,7 @@ function symbols(tex) {
       if (t == "\\left" || t == "\\right" || t == "\\middle") { spaces(); const d = next() || ""; pos += d.length; push({ t: d, from, to: pos, raw: true }); continue; }
       if (WORDY.test(t)) {
         spaces();
-        if (tex[pos] == "{") { const end = braceEnd(pos); if (end < 0) return null; push({ t: t + tex.slice(pos, end), from, to: end, raw: /begin|end|space|tag/.test(t) }); pos = end; } else push({ t, from, to: pos, raw: true });
+        if (tex[pos] == "{") { const end = braceEnd(pos); if (end < 0) return null; push({ t: /begin|end/.test(t) ? t + tex.slice(pos, end).replace("*", "") : t + tex.slice(pos, end), from, to: end, raw: /begin|end|space|tag|label/.test(t) }); pos = end; } else push({ t, from, to: pos, raw: true });
         continue;
       }
       if (MODIFIER.test(t)) {
@@ -181,9 +181,9 @@ function symbols(tex) {
   }
   return sequence(false);
 }
-/** The symbols of an equation without the full stop or comma that ends a sentence. */
+/** The symbols of an equation without its number and label, and the full stop or comma that ends a sentence. */
 function readMath(tex) {
-  const all = symbols(tex);
+  const all = symbols(tex)?.filter((s) => !/^\\(?:label|tag\*?|notag|nonumber)(?![a-zA-Z])/.test(s.t));
   while (all?.length > 1 && /^[.,;]$/.test(all[all.length - 1].t)) all.pop();
   return all;
 }
@@ -362,7 +362,7 @@ export class Terms {
     out = { words: this.inText(rest), math, brackets };
     out.ids = [...out.words.map((w) => w.id), ...math.flatMap((m) => m.ids)];
     // What usesIn answers for the line when nothing in it is used for the first time, as for most lines.
-    out.again = { words: out.words.map((w) => ({ ...w, first: false })), math: new Map(math.map((m) => [m.from, new Set()])) };
+    out.again = { words: out.words.map((w) => ({ ...w, first: false })), math: new Map(math.map((m) => [m.from, new Set()])), ids: out.ids };
     if (this.lines.size > 20000) this.lines.clear();
     this.lines.set(text, out);
     return out;
@@ -407,7 +407,7 @@ function withMathML(plain, html) {
 }
 
 /**
- * Every use in a note, by line number: {words: [{from, to, id, first}], math: {column: ids seen first there}}. `first` is the
+ * Every use in a note, by line number: {words: [{from, to, id, first}], math: {column: ids seen first there}, ids}. `first` is the
  * first use under each heading, which is underlined. `isLink` says whether [text] is a link; nothing in a link counts.
  */
 export function usesIn(lines, terms, own, isLink) {
@@ -425,7 +425,8 @@ export function usesIn(lines, terms, own, isLink) {
       equation.text += "\n" + text;
       if (text.trimEnd().endsWith("$$")) {
         const { parts, whole } = terms.inMath(equation.text.trim().replace(/^\$\$|\$\$$/g, ""));
-        out.set(equation.line, { words: [], math: new Map([[0, first([...parts.map((p) => p.id), ...(whole ? [whole] : [])])]]) });
+        const ids = [...parts.map((p) => p.id), ...(whole ? [whole] : [])];
+        out.set(equation.line, { words: [], math: new Map([[0, first(ids)]]), ids });
         equation = null;
       }
       continue;
@@ -434,7 +435,7 @@ export function usesIn(lines, terms, own, isLink) {
     const mark = FENCE.exec(text)?.[1];
     if (mark) { fence = mark; continue; }
     if (/^\s*\$\$/.test(text) && !text.trim().slice(2).includes("$$")) { equation = { line: n, text }; continue; }
-    if (/^\s*\|/.test(text)) continue; // tables mark their own
+    if (/^\s*\|/.test(text)) { const { ids } = terms.line(text); if (ids.length) out.set(n, { words: [], math: new Map(), ids }); continue; } // tables mark their own
     const heading = /^#{1,6}[ \t]/.test(text);
     if (heading) seen = new Set();
     const head = heads.get(n), start = head ? splitDefinition(text)?.body ?? 0 : 0;
@@ -450,7 +451,7 @@ export function usesIn(lines, terms, own, isLink) {
       if (o.ids) math.set(o.from, heading ? new Set() : first(o.ids));
       else words.push({ ...o, first: !heading && first([o.id]).size > 0 });
     }
-    out.set(n, { words, math });
+    out.set(n, { words, math, ids: order.flatMap((o) => o.ids || [o.id]) });
   }
   return out;
 }

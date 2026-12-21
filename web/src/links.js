@@ -1,5 +1,6 @@
-// Decides what a [bracketed] or (address) link points at: a note, a heading in one, a website or a file.
+// Decides what a [bracketed] or (address) link points at: a note, a heading or equation in one, a website or a file.
 import { withoutDots } from "./highlight.js";
+import { labelKey } from "./equations.js";
 
 const WEB = /^(?:https?:\/\/|mailto:)\S+$/i;
 const BARE_WEB = /^(?:www\.|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|edu|gov|io|dev|app|ai|co|uk|ca|de|fr|jp|cn|info|me|us|eu)(?=[/?#:]|$))\S*$/i;
@@ -51,7 +52,7 @@ export const headingKey = (text) => fold(withoutDots(text).replace(/[*_=~`$[\]\\
 /** A heading as it is written in a link, which can't have brackets or show formatting. */
 export const headingText = (text) => withoutDots(text).replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, "$1").replace(/\*\*|__|==|~~|[`[\]]/g, "").replace(/\*(\S[^*]*)\*/g, "$1").replace(/\s+/g, " ").trim();
 
-/** A note's headings in order, as {text, from}. Lines in code blocks aren't headings. Mirrored by NoteScan in NoteLinks.swift. */
+/** A note's headings in order, as {text, from, depth}. Lines in code blocks aren't headings. Mirrored by NoteScan in NoteLinks.swift. */
 export function headingsOf(note) {
   const out = [];
   let fence = null, from = 0;
@@ -60,8 +61,8 @@ export function headingsOf(note) {
     if (fence) { if (mark?.startsWith(fence) && line.trim() == mark) fence = null; }
     else if (mark) fence = mark;
     else {
-      const text = /^#{1,6}[ \t]+(.*)$/.exec(line)?.[1].replace(/(^|\s+)#+\s*$/, "").trim();
-      if (text) out.push({ text, from });
+      const [, signs, rest] = /^(#{1,6})[ \t]+(.*)$/.exec(line) || [], text = rest?.replace(/(^|\s+)#+\s*$/, "").trim();
+      if (text) out.push({ text, from, depth: signs.length });
     }
     from += line.length + 1;
   }
@@ -91,15 +92,18 @@ export function findPlace(text, folder, index) {
 
 /**
  * → {kind: "web"|"note"|"file", target}, with `heading` for one in a note; {kind: "heading", heading} for one in this
- * note; or null when the text isn't a link to anything. `own` gives the keys of this note's headings.
+ * note; {kind: "equation", row} for one of its equations; or null when the text isn't a link to anything. `own` gives the
+ * keys of this note's headings, and `equations` its equations.
  */
-export function resolveLink(text, folder, index, own = null) {
+export function resolveLink(text, folder, index, own = null, equations = null) {
   const t = text.trim();
   if (WEB.test(t)) return { kind: "web", target: t };
   const decoded = decode(t);
   if (t[0] == "#") {
     const heading = [t, decoded].map((s) => s.slice(1)).find((s) => own?.().has(headingKey(s)));
     if (heading) return { kind: "heading", heading };
+    const row = equations && [t, decoded].map((s) => equations().labels.get(labelKey(s.slice(1)))).find(Boolean);
+    if (row) return { kind: "equation", row };
   }
   const place = findPlace(t, folder, index) || findPlace(decoded, folder, index);
   if (place) return { kind: "note", ...place };

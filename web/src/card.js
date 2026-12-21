@@ -1,4 +1,5 @@
-// The card that shows what a term means, when the pointer rests on it or when asked for from the keyboard.
+// The card that shows what a term means, or the equation a number stands for, when the pointer rests on it or when asked for
+// from the keyboard.
 import { renderInline, renderNote } from "./render.js";
 import { context } from "./context.js";
 import { make } from "./dom.js";
@@ -6,7 +7,7 @@ import { make } from "./dom.js";
 const WAIT = 350, LINGER = 250, GAP = 6, EDGE = 8, OTHERS = 3;
 
 /**
- * `find(id)` gives the definitions of what is marked with data-term, nearest first. `go(definition)` opens one,
+ * `find(id)` gives the definitions of what is marked with data-term, nearest first; for data-equation, the id is = and the label. `go(definition)` opens one,
  * `follow(link, folder)` a link in the card, and `figure` draws graphs and diagrams.
  */
 export function makeCard({ area, find, go, follow, figure }) {
@@ -30,7 +31,7 @@ export function makeCard({ area, find, go, follow, figure }) {
     close();
     if (!first) return false;
     shown = first;
-    const around = { folder: folderOf(first), index: context.index };
+    const around = { folder: folderOf(first), index: context.index, partial: true };
     card = make(document.body, "div", "print version");
     card.id = "card";
     card.setAttribute("role", "tooltip");
@@ -67,7 +68,7 @@ export function makeCard({ area, find, go, follow, figure }) {
   }, true);
   document.addEventListener("mouseover", (e) => {
     if (card?.contains(e.target)) { clearTimeout(opening); return stay(); }
-    const term = area.contains(e.target) ? e.target.closest("[data-term]") : null;
+    const term = area.contains(e.target) ? e.target.closest("[data-term], [data-equation]") : null;
     if (term && term == target) return stay();
     clearTimeout(opening);
     leave();
@@ -75,7 +76,7 @@ export function makeCard({ area, find, go, follow, figure }) {
     opening = setTimeout(() => {
       if (!term.isConnected || !moved) return;
       const rect = rectAt(term, e.clientX, e.clientY);
-      if (open(term.dataset.term, rect)) target = term;
+      if (open(term.dataset.term ?? "=" + term.dataset.equation, rect)) target = term;
     }, WAIT);
   });
   document.documentElement.addEventListener("mouseleave", () => { clearTimeout(opening); leave(); });
@@ -94,7 +95,7 @@ export function makeCard({ area, find, go, follow, figure }) {
     close();
     follow(link.dataset.link || link.getAttribute("href"), folder);
   }, true);
-  addEventListener("scroll", close, { passive: true });
+  document.addEventListener("scroll", (e) => { if (card && !card.contains(e.target)) close(); }, { capture: true, passive: true });
   addEventListener("blur", close);
   return { open, close, get isOpen() { return !!card; } };
 }

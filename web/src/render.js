@@ -6,6 +6,7 @@ import { renderMath } from "./math.js";
 import { escapeHTML } from "./text.js";
 import { definitionAt } from "./terms.js";
 import { readHighlight, highlightClass } from "./highlight.js";
+import { lazyEquations } from "./equations.js";
 
 const TAGS = {
   Emphasis: ["em", ""], StrongEmphasis: ["strong", ""], Underline: ["span", "md-underline"],
@@ -38,6 +39,7 @@ export const headingMark = (text, link) => (link.heading && text.trimEnd().endsW
 /** What stands in for that #: "Cells#Membrane" shows as "Cells › Membrane", and "#Membrane" as "Membrane". */
 export const headingSign = (link) => (link.kind == "heading" ? "" : " › ");
 function linkLabel(text, link) {
+  if (link.kind == "equation") return link.row.number;
   const at = headingMark(text, link);
   return at < 0 ? text : text.slice(0, at) + headingSign(link) + text.slice(at + 1);
 }
@@ -65,8 +67,8 @@ function inline(tree, slice, from, to, context) {
   let quiet = 0;
   const words = (text) => (context.mark && !quiet ? context.mark(text) : escapeHTML(text));
   const quietly = (run) => { quiet++; try { return run(); } finally { quiet--; } };
-  const resolve = (text) => resolveLink(text, context.folder, context.index, context.headings);
-  const anchor = (link, text, body) => (link.kind == "web" ? `<a class="md-link" href="${escapeHTML(link.target)}">${body}</a>` : `<span class="md-link" data-link="${escapeHTML(text)}">${body}</span>`);
+  const resolve = (text) => resolveLink(text, context.folder, context.index, context.headings, context.equations);
+  const anchor = (link, text, body) => (link.kind == "web" ? `<a class="md-link" href="${escapeHTML(link.target)}">${body}</a>` : `<span class="md-link" data-link="${escapeHTML(text)}"${link.kind == "equation" ? ` data-equation="${escapeHTML(link.row.labels[0])}"` : ""}>${body}</span>`);
   const one = (node, a, b) => {
     const name = node.name;
     if (HIDDEN.has(name)) return "";
@@ -140,10 +142,12 @@ function numbered(html) {
 
 /**
  * A note's lines and blocks in order, as {kind, source, html}. A line's html is open + body + close, so that its words
- * can be compared with another version's. `outputs` and `figures` are as for renderNote.
+ * can be compared with another version's. `outputs` and `figures` are as for renderNote. `context.partial` is for a part
+ * of a note, which can't tell what number an equation has.
  */
 export function renderPieces(text, context, outputs = new Map(), figures = () => null) {
-  context = { ...context, headings: headingKeys(() => text) };
+  const equations = lazyEquations(() => text);
+  context = { ...context, headings: headingKeys(() => text), equations };
   const tree = parser.parse(text);
   const slice = (a, b) => text.slice(a, b);
   const blocks = [];
@@ -163,7 +167,7 @@ export function renderPieces(text, context, outputs = new Map(), figures = () =>
       const source = slice(block.from, block.to), piece = { kind: block.name, source, html: "" };
       if (block.name == "HorizontalRule") piece.html = "<hr>";
       else if (block.name == "Table") piece.html = renderTable(source, context);
-      else if (block.name == "BlockMath") piece.html = `<div class="md-math-block">${renderMath(source.replace(/^\$\$|\$\$\s*$/g, ""), true)}</div>`;
+      else if (block.name == "BlockMath") piece.html = `<div class="md-math-block">${renderMath(equations().starts.get(block.from)?.[context.partial ? "plain" : "shown"] ?? source.replace(/^\$\$|\$\$\s*$/g, ""), true)}</div>`;
       else {
         const fence = readFence(block, slice), code = dedent(fence.code, block.from - pos), figure = figures(fence, code);
         const label = runnable(fence.info)?.label || fence.info;

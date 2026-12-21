@@ -32,6 +32,13 @@ export function termsOf(doc) {
   return current.terms;
 }
 
+/** The definitions a note writes or uses, each once, in the order it does. `uses` is what usesOf gives. */
+export function definitionsOnPage(doc, uses) {
+  const terms = termsOf(doc), places = terms.definitions.filter((d) => d.path == context.path).map((d) => [d.line, d]);
+  for (const [line, { ids }] of uses) for (const id of ids) places.push([line, terms.get(id)[0]]);
+  return [...new Set(places.sort((a, b) => a[0] - b[0]).map(([, d]) => d))];
+}
+
 /** Where the note uses them, by line number (see usesIn). */
 export function usesOf(doc, isLink) {
   const terms = termsOf(doc), old = uses.get(doc);

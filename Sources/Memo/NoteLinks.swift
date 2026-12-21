@@ -26,6 +26,8 @@ struct NoteScan {
     private(set) var definitions: [Definition] = []
     /// As written, without the #s in front.
     private(set) var headings: [String] = []
+    /// What its equations are called with \label{…}, to refer to them with [#label]: see equations.js.
+    private(set) var labels: [String] = []
     private(set) var links: [Link] = []
     /// Without the #, each once in any capitals.
     private(set) var tags: [String] = []
@@ -35,6 +37,7 @@ struct NoteScan {
     private static let heading = pattern(#"^#{1,6}[ \t]+(.*?)(?:(?:^|\s+)#+)?\s*$"#)
     private static let fenceMark = pattern(#"^(?:~{3,}|`{3,}(?!.*`))"#)
     private static let defines = pattern(#"[^\s:]\s*::(?=\s|$)"#)
+    private static let label = pattern(#"\\label\s*\{([^{}]*)\}"#)
     private static let code = pattern("`+[^`]*`+"), equation = pattern(#"\$\$?(?!\s)[^$]*[^\s$]\$\$?(?!\d)"#), address = pattern(#"(?:https?://|www\.)\S+"#)
     private static let bracket = pattern(#"(!?)\[([^\[\]]*)\](?:(\(([^()]+)\)))?"#)
     private static let marker = pattern(#"^(?:[xX-]|\d+)$"#) // [x], [-] and [1] are a checkbox's or a list's
@@ -55,12 +58,13 @@ struct NoteScan {
                 if trimmed.hasPrefix(open), trimmed.allSatisfy({ $0 == open.first }) { fence = nil }
                 continue
             }
-            if math { if trimmed.hasSuffix("$$") { math = false }; continue }
+            if math { readLabels(line); if trimmed.hasSuffix("$$") { math = false }; continue }
             if let mark = Self.matches(Self.fenceMark, trimmed).first { fence = (trimmed as NSString).substring(with: mark.range); continue }
             if trimmed.hasPrefix("$$"), !trimmed.dropFirst(2).contains("$$") {
                 math = all[(i + 1)...].contains { $0.trimmingCharacters(in: .whitespaces).hasSuffix("$$") } // only an equation once it is closed
-                if math { continue }
+                if math { readLabels(line); continue }
             }
+            if line.contains("$$") { readLabels(line) }
             if line.hasPrefix("#"), let m = Self.matches(Self.heading, line).first {
                 let heading = (line as NSString).substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces)
                 if !heading.isEmpty { headings.append(heading) }
@@ -68,9 +72,18 @@ struct NoteScan {
             if line.contains("::"), !Self.matches(Self.defines, line).isEmpty { definitions.append(Definition(line: i + 1, source: Self.passage(all, from: i))) }
             lines.append((i + 1, line))
         }
-        let own = Set(headings.map(Self.headingKey))
+        let own = Set(headings.map(Self.headingKey) + labels.map(Self.labelKey))
         for (number, line) in lines { read(line, number, own, &seen) }
     }
+
+    private mutating func readLabels(_ line: String) {
+        guard line.contains("\\label") else { return }
+        for m in Self.matches(Self.label, line) {
+            let label = (line as NSString).substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces)
+            if !label.isEmpty { labels.append(label) }
+        }
+    }
+    private static func labelKey(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ").folded }
 
     private mutating func read(_ line: String, _ number: Int, _ own: Set<String>, _ seen: inout Set<String>) {
         // Code, equations and addresses are covered by a character that can't be beside a tag, so places stay the same.
@@ -86,7 +99,7 @@ struct NoteScan {
                 if hasAddress || Self.matches(Self.marker, text).isEmpty {
                     links.append(Link(target: hasAddress ? address.removingPercentEncoding ?? address : text, line: number, source: line, range: m.range, words: m.range(at: 2)))
                 }
-                if hasAddress { cover(m.range(at: 3)) } else if text.hasPrefix("#"), own.contains(Self.headingKey(String(text.dropFirst()))) { cover(m.range) }
+                if hasAddress { cover(m.range(at: 3)) } else if text.hasPrefix("#"), !own.isDisjoint(with: [Self.headingKey(String(text.dropFirst())), Self.labelKey(String(text.dropFirst()))]) { cover(m.range) }
             }
         }
         guard has(35) else { return }

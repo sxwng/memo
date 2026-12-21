@@ -4,6 +4,7 @@ import { EditorView, Decoration, ViewPlugin, WidgetType } from "@codemirror/view
 import { syntaxTree, ensureSyntaxTree } from "@codemirror/language";
 import { parseLine, parseTable, formatTable, readFence, runnable, embedded, RUNNABLE, EMBEDDED } from "./syntax.js";
 import { resolveLink, headingsOf, headingKey, decode } from "./links.js";
+import { equationsIn, labelKey } from "./equations.js";
 import { renderMath, mathProblem, unfinishedMath } from "./math.js";
 import { replaceInCell } from "./replace.js";
 import { folds, sectionOf, ArrowWidget } from "./folds.js";
@@ -269,12 +270,12 @@ let focusCell = null; // {from, row, column}: the cell to focus once its table h
 export let commitCell = () => {};
 
 class TableWidget extends WidgetType {
-  /** `links` and `headings` are what its links were found in, and `terms` the definitions; with any different, it is drawn again. */
+  /** `links` and `headings` (with the equations) are what its links were found in, and `terms` the definitions; with any different, it is drawn again. */
   constructor(source, links, headings, terms) { super(); this.source = source; this.links = links; this.headings = headings; this.terms = terms; }
   eq(o) { return o.source == this.source && o.links == this.links && o.headings == this.headings && o.terms == this.terms; }
   toDOM(view) {
     const table = parseTable(this.source);
-    const inline = (text) => renderInline(text, { ...context, headings: ownHeadings(view.state.doc), ...marking(this.terms) });
+    const inline = (text) => renderInline(text, { ...context, headings: ownHeadings(view.state.doc), equations: () => ownEquations(view.state.doc), ...marking(this.terms) });
     const wrap = document.createElement("div");
     wrap.className = "md-table-wrap";
     const dom = document.createElement("table");
@@ -434,27 +435,36 @@ function ownHeadings(doc) {
   if (!headingCache.has(doc)) headingCache.set(doc, headingKeys(() => doc.toString()));
   return headingCache.get(doc);
 }
-const resolve = (text, doc) => resolveLink(text, context.folder, context.index, ownHeadings(doc));
+/** The note's equations and their numbers, kept in the same way. */
+const equationCache = new WeakMap();
+export function ownEquations(doc) {
+  if (!equationCache.has(doc)) equationCache.set(doc, equationsIn(doc.toString()));
+  return equationCache.get(doc);
+}
+const resolve = (text, doc) => resolveLink(text, context.folder, context.index, ownHeadings(doc), () => ownEquations(doc));
 
 function openLink(view, text) {
   const link = resolve(text, view.state.doc);
   if (link?.kind == "heading") showHeading(view, link.heading);
+  else if (link?.kind == "equation") showLine(view, link.row.eq.from, "center");
   else if (link) send("open", link);
 }
 const openTag = (dom) => send("tag", { tag: dom.textContent.trim().slice(1) });
 
-/** Goes to a line, opening the sections it is collapsed in. In a table only the page moves: a cursor there shows its text. */
+/** Goes to a line, opening the sections it is collapsed in. In a table or equation only the page moves: a cursor there shows its text. */
 export function showLine(view, pos, y = "start") {
-  const line = view.state.doc.lineAt(pos), table = blocksIn(view.state, line.from, line.to).some((n) => n.name == "Table");
-  view.dispatch({ ...(table ? {} : { selection: { anchor: line.from } }), effects: EditorView.scrollIntoView(line.from, { y, yMargin: 24 }) });
+  const line = view.state.doc.lineAt(pos), drawn = blocksIn(view.state, line.from, line.to).some((n) => n.name != "FencedCode");
+  view.dispatch({ ...(drawn ? {} : { selection: { anchor: line.from } }), effects: EditorView.scrollIntoView(line.from, { y, yMargin: 24 }) });
   view.focus();
 }
-/** Goes to the first heading called this. false if there is none. */
+/** Goes to the first heading called this, or the equation with this label. false if there is neither. */
 export function showHeading(view, heading) {
   const all = headingsOf(view.state.doc.toString()), find = (key) => all.find((h) => headingKey(h.text) == key);
   const found = find(headingKey(heading)) || find(headingKey(decode(heading)));
-  if (found) showLine(view, found.from);
-  return !!found;
+  if (found) { showLine(view, found.from); return true; }
+  const { labels } = ownEquations(view.state.doc), row = labels.get(labelKey(heading)) || labels.get(labelKey(decode(heading)));
+  if (row) showLine(view, row.eq.from, "center");
+  return !!row;
 }
 
 /** Stands in for symbols that show as something shorter: the # in a link to a heading, and the :: after a term. */
@@ -462,6 +472,14 @@ class SignWidget extends WidgetType {
   constructor(sign) { super(); this.sign = sign; }
   eq(o) { return o.sign == this.sign; }
   toDOM() { const dom = document.createElement("span"); dom.textContent = this.sign; return dom; }
+  ignoreEvent() { return false; }
+}
+
+/** The number that stands for [#label]. */
+class ReferenceWidget extends WidgetType {
+  constructor(target, row) { super(); this.target = target; this.number = row.number; this.label = row.labels[0]; }
+  eq(o) { return o.target == this.target && o.number == this.number && o.label == this.label; }
+  toDOM() { const dom = make(document.createElement("span"), "span", "md-link", this.number); dom.dataset.link = this.target; dom.dataset.equation = this.label; return dom; }
   ignoreEvent() { return false; }
 }
 
@@ -499,15 +517,15 @@ const atom = Decoration.mark({});
 /** The block decorations, and the picture lines under graphs and diagrams, which are hidden and skipped over. */
 function buildBlocks(state) {
   const shown = state.field(reveal), places = state.field(cellPlaces), doc = state.doc;
-  const decorations = [], atoms = [], terms = termsOf(doc), uses = usesHere(doc);
+  const decorations = [], atoms = [], terms = termsOf(doc), uses = usesHere(doc), equations = ownEquations(doc);
   for (const node of blocksIn(state)) {
     const first = doc.lineAt(node.from), last = doc.lineAt(node.to);
     if (node.name == "Table") {
       if (touches(shown, first.from, last.to) || node.from != first.from) continue;
-      const source = doc.sliceString(node.from, node.to), headings = /[[(]#/.test(source) ? [...ownHeadings(doc)()].join("\n") : "";
+      const source = doc.sliceString(node.from, node.to), headings = /[[(]#/.test(source) ? [...ownHeadings(doc)(), ...[...equations.labels].map(([key, row]) => "\\" + key + row.number)].join("\n") : "";
       decorations.push(Decoration.replace({ widget: new TableWidget(source, context.index, headings, terms), block: true }).range(node.from, node.to));
     } else if (node.name == "BlockMath") {
-      const tex = doc.sliceString(node.from, node.to).replace(/^\$\$|\$\$\s*$/g, "");
+      const tex = equations.starts.get(node.from)?.shown ?? doc.sliceString(node.from, node.to).replace(/^\$\$|\$\$\s*$/g, "");
       const widget = new MathWidget(tex, true, false, terms.drawMath(tex, true), uses.get(first.number)?.math.values().next().value);
       if (touches(shown, first.from, last.to)) decorations.push(Decoration.widget({ widget: new MathWidget(tex, true, true), block: true, side: 1 }).range(last.to));
       else decorations.push(Decoration.replace({ widget, block: true }).range(first.from, last.to));
@@ -649,6 +667,7 @@ function buildInline(view) {
           if (!link) return;
           const open = touches(shown, ref.from, ref.to);
           if (slice(ref.from, ref.to).includes("\n")) return;
+          if (link.kind == "equation" && name == "NoteLink" && !open) { add(Decoration.replace({ widget: new ReferenceWidget(target, link.row) }), ref.from, ref.to); return false; }
           add(Decoration.mark({ class: "md-link", attributes: open ? {} : { "data-link": target } }), bodyFrom, bodyTo);
           add(open ? dim : hide, ref.from, bodyFrom);
           add(open ? dim : hide, bodyTo, ref.to);

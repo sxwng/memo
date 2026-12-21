@@ -30,7 +30,7 @@ import SwiftUI
             await t.pause(150)
         }
         await link(t, editor, 2)
-        try await t.wait("the notice") { t.said("“Cells” has no heading called “Nucleus”") }
+        try await t.wait("the notice") { t.said("“Cells” has no heading or equation called “Nucleus”") }
         t.equal(t.w.active?.path, "Bio/Cells", "the note opens all the same")
     },
     test("Links", "a link to a heading in the same note goes there, out of a collapsed section too") { t in
@@ -39,14 +39,14 @@ import SwiftUI
         await t.blur(editor)
         t.expect(await t.visible(editor).contains("Deep part and [#Missing]"), "only a heading that exists makes a link")
         for find in ["document.querySelector('.cm-line .md-link')", "document.querySelector('td .md-link')"] {
-            await t.js(editor, "memo.command('foldAll'); v.dispatch({selection: {anchor: 0}}); scrollTo(0, 0); v.contentDOM.blur(); await new Promise((r) => setTimeout(r, 100))")
+            await t.js(editor, "memo.command('foldAll'); v.dispatch({selection: {anchor: 0}}); document.getElementById('scroll').scrollTo(0, 0); v.contentDOM.blur(); await new Promise((r) => setTimeout(r, 100))")
             await t.click(editor, find)
             await t.pause(250)
             t.equal(await here(t, editor), "## Deep part", find)
         }
         t.equal(t.w.tabs.count, 1)
         // A heading typed later makes the link work, in the table as well.
-        await t.js(editor, "v.dispatch({changes: {from: 0, insert: '| [#New] |\\n| --- |\\n\\n'}}); scrollTo(0, 0); await new Promise((r) => setTimeout(r, 200))")
+        await t.js(editor, "v.dispatch({changes: {from: 0, insert: '| [#New] |\\n| --- |\\n\\n'}}); document.getElementById('scroll').scrollTo(0, 0); await new Promise((r) => setTimeout(r, 200))")
         await t.blur(editor)
         let before = await t.count(editor, ".md-link")
         await t.js(editor, "v.dispatch({changes: {from: v.state.doc.length, insert: '\\n# New'}}); await new Promise((r) => setTimeout(r, 100))")

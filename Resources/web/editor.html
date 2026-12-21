@@ -6,7 +6,8 @@
 <link rel="stylesheet" href="katex/katex.min.css">
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="app">
+<div id="scroll" tabindex="-1">
 <main id="page">
   <header id="head">
     <div id="title" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Note title"></div>
@@ -15,6 +16,8 @@
   <div id="editor"></div>
   <div id="below"></div>
 </main>
+</div>
+<aside id="panel" aria-label="Outline and definitions" hidden></aside>
 <script src="editor.js"></script>
 </body>
 </html>

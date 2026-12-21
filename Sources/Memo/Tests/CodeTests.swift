@@ -287,7 +287,7 @@ import PDFKit
             let r = await t.js(editor, """
                 const at = (e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().left - e.getBoundingClientRect().left; };
                 const l = [...document.querySelectorAll('.cm-code')], bar = document.querySelector('.cm-code-bar > span');
-                return [l[1].getBoundingClientRect().height, at(l[1]), at(l[2]), document.documentElement.scrollWidth - innerWidth, bar ? parseFloat(bar.style.left) : -1];
+                return [l[1].getBoundingClientRect().height, at(l[1]), at(l[2]), document.getElementById('scroll').scrollWidth - document.getElementById('scroll').clientWidth, bar ? parseFloat(bar.style.left) : -1];
                 """) as? [Double] ?? [0, 0, 0, 0, 0]
             return (r[0], r[1], r[2], r[3], r[4])
         }

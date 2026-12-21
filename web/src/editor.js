@@ -7,7 +7,7 @@ import { history, isolateHistory, defaultKeymap, historyKeymap, undo, redo, sele
 import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 import { memoMarkdown, readFence, readTag, dedent, runnable, embedded, counts } from "./syntax.js";
-import { preview, blocksIn, placeCell, dropCell, cellPlaces, commitCell, showLine, showHeading, usesHere, codeLook } from "./preview.js";
+import { preview, blocksIn, placeCell, dropCell, cellPlaces, commitCell, showLine, showHeading, usesHere, codeLook, ownEquations } from "./preview.js";
 import { codeScroll } from "./codescroll.js";
 import { HIGHLIGHTS, dotOf, opensHighlight, highlightClass } from "./highlight.js";
 import { findPlace, resolveLink, headingsOf, headingText, headingKey } from "./links.js";
@@ -15,7 +15,7 @@ import { cells, newCellId, resetCell, applyEvent, sessionCSS, restylePages, outp
 import { context, setNotes, redraw } from "./context.js";
 import { renderNote } from "./render.js";
 import { compareNotes } from "./compare.js";
-import { unfinishedMath } from "./math.js";
+import { unfinishedMath, renderMath } from "./math.js";
 import { closers, closersAt, typePair, deletePair, wrapSelection } from "./pairs.js";
 import { autoMath, mathBefore } from "./automath.js";
 import { replaced, replacementBefore, setReplacements } from "./replace.js";
@@ -27,6 +27,8 @@ import { diagramPicture } from "./diagram-model.js";
 import { termsOf, readDefinitions } from "./uses.js";
 import { definitionAt, defining } from "./terms.js";
 import { makeCard } from "./card.js";
+import { makePanel } from "./panel.js";
+import { labelKey, freshLabel } from "./equations.js";
 import { send } from "./bridge.js";
 import { smallestChange } from "./text.js";
 import * as command from "./commands.js";
@@ -142,25 +144,48 @@ const finishLink = (text, close) => (v, _c, from, to) => {
   v.dispatch({ changes: { from, to, insert: text + (has ? "" : close) }, selection: { anchor: from + text.length + close.length } });
 };
 
-/** After [Note# or [#, that note's headings. `typed` is what follows the bracket, and `start` where that is. */
+/** After [Note# or [#, that note's headings and equations. `typed` is what follows the bracket, and `start` where that is. */
 function headingNames(state, typed, start, close) {
   // The x stands for the heading, so that a note is found before any of it is typed.
   const own = typed[0] == "#", place = own ? { target: context.path, heading: typed.slice(1) + "x" } : findPlace(typed + "x", context.folder, context.index);
   if (!place?.heading) return null;
   const from = start + typed.length + 1 - place.heading.length;
-  const list = (headings) => {
+  const list = (headings, equations) => {
     const names = new Map(); // a link goes to the first of several with one name
     for (const text of headings) { const name = headingText(text), key = headingKey(name); if (key && !names.has(key)) names.set(key, name); }
-    if (!names.size) return null;
-    return { from, options: [...names.values()].map((name, i) => ({ label: name, boost: -i / 100, type: "heading", apply: finishLink(name, close) })), validFor: /^[^[\]\n]*$/ };
+    if (!names.size && !equations.length) return null;
+    // Under a title each when there are both, headings first.
+    const section = (name, rank) => (names.size && equations.length ? { section: { name, rank } } : {});
+    return { from, options: [
+      ...[...names.values()].map((name, i) => ({ label: name, boost: -i / 100, type: "heading", apply: finishLink(name, close), ...section("Headings", 0) })),
+      ...equations.map((e, i) => ({ ...e, boost: -i / 100, type: "equation", ...section("Equations", 1) })),
+    ], validFor: /^[^[\]\n]*$/ };
   };
-  if (place.target == context.path) return list(headingsOf(state.doc.toString()).map((h) => h.text));
-  return askHeadings(place.target).then(list);
+  if (place.target == context.path) return list(headingsOf(state.doc.toString()).map((h) => h.text), ownEquations(state.doc).list.flatMap((eq) => eq.rows).map((row) => equationOption(row, close)));
+  return askHeadings(place.target).then(({ headings, labels }) => list(headings, labels.map((label) => ({ label, apply: finishLink(label, close) }))));
 }
-/** The app reads another note's headings. */
+/** One of the note's equations, to refer to. If it has no label yet, choosing it gives it one. */
+function equationOption(row, close) {
+  const [label] = row.labels;
+  return { label: label || "equation", detail: row.number || "", tex: row.tex, unnamed: !label, apply: label ? finishLink(label, close) : (v, _option, from, to) => {
+    const { labels } = ownEquations(v.state.doc), headings = new Set(headingsOf(v.state.doc.toString()).map((h) => headingKey(h.text)));
+    const name = freshLabel((n) => labels.has(labelKey(n)) || headings.has(headingKey(n)));
+    const changes = v.state.changes([{ from: row.at, insert: ` \\label{${name}}` }, { from, to, insert: name + (v.state.sliceDoc(to, to + close.length) == close ? "" : close) }]);
+    v.dispatch({ changes, selection: { anchor: changes.mapPos(from, -1) + name.length + close.length }, userEvent: "input.complete" });
+  } };
+}
+/** An equation in that list, as it looks. */
+function equationPicture({ tex }) {
+  if (!tex) return null;
+  const span = document.createElement("span");
+  span.className = "equation-picture";
+  span.innerHTML = renderMath(tex, true);
+  return span;
+}
+/** The app reads another note's headings and labels. */
 const asked = new Map();
 function askHeadings(path) {
-  asked.get(path)?.([]);
+  asked.get(path)?.({ headings: [], labels: [] });
   return new Promise((done) => { asked.set(path, done); send("headings", { path }); });
 }
 
@@ -368,7 +393,7 @@ function makeState(text) {
       command.renumberLists,
       autoMath,
       replaced,
-      autocompletion({ override: [noteLinks, tagNames, highlightColors], icons: false, addToOptions: [{ position: 20, render: colorBlock }] }),
+      autocompletion({ override: [noteLinks, tagNames, highlightColors], icons: false, addToOptions: [{ position: 20, render: colorBlock }, { position: 21, render: equationPicture }], optionClass: (o) => (o.unnamed ? "unnamed" : "") }),
       codeScroll,
       keymap.of([...completionKeymap, ...keys, ...searchKeymap, ...historyKeymap, ...standard]),
       memoMarkdown,
@@ -382,6 +407,7 @@ function makeState(text) {
       spellcheck.of(spellAttributes()),
       EditorView.domEventHandlers({ paste: onPaste, keydown: () => { activity(); } }),
       watch,
+      panel.watch,
       pictures,
     ],
   });
@@ -439,7 +465,8 @@ function setupPage() {
   }, true);
   document.addEventListener("mousedown", (e) => {
     activity();
-    if (e.target.id != "below" && e.target != document.documentElement && e.target != document.body) return;
+    // Beside or below the page, but not on the scroll bar at its edge.
+    if (e.target.id != "below" && (e.target.id != "scroll" || e.clientX > e.target.getBoundingClientRect().right - 16)) return;
     e.preventDefault();
     const { doc } = view.state;
     if (endsInBlock(view.state)) view.dispatch({ changes: { from: doc.length, insert: "\n" }, selection: { anchor: doc.length + 1 }, userEvent: "input" });
@@ -498,6 +525,8 @@ window.memo = {
     sendStats();
     if (focus == "title") { const t = $("title"); t.focus(); getSelection().selectAllChildren(t); }
     else if (focus == "text" && !text) view.focus(); // otherwise the cursor would show the first line's symbols
+    else $("scroll").focus({ preventScroll: true }); // so that the keys that scroll do
+    panel.draw();
   },
   setInfo({ title, created, modified }) {
     if (title != null && document.activeElement != $("title")) $("title").textContent = title;
@@ -508,13 +537,15 @@ window.memo = {
     context.path = path; context.folder = folder;
     view.dispatch({ effects: redraw.of(null) });
   },
-  setNotes(notes) { if (setNotes(notes)) view.dispatch({ effects: redraw.of(null) }); },
+  setNotes(notes) { if (setNotes(notes)) { view.dispatch({ effects: redraw.of(null) }); panel.soon(); } },
+  /** What the panel beside the note shows ("outline", "definitions" or "") and how wide it is. */
+  setPanel(look) { panel.set(look); },
   /** The tags in use in all notes, to suggest. */
   setTags(tags) { context.tags = tags; },
   /** What is defined in all notes: {path, line, source, created}. This note's own are read as they are typed. */
-  setDefinitions(list) { context.definitions = readDefinitions(list); view.dispatch({ effects: redraw.of(null) }); },
-  /** The headings of another note, which askHeadings asked for. */
-  headings(path, list) { asked.get(path)?.(list); asked.delete(path); },
+  setDefinitions(list) { context.definitions = readDefinitions(list); view.dispatch({ effects: redraw.of(null) }); panel.soon(); },
+  /** The headings and labels of another note, which askHeadings asked for. */
+  headings(path, found) { asked.get(path)?.(found); asked.delete(path); },
   setText(text) { replaceText(text); },
   /** Goes back to an earlier version: an edit like any other, which one undo takes back. */
   restore(text) { replaceText(text, [isolateHistory.of("full")]); },
@@ -548,6 +579,7 @@ window.memo = {
       defining.on = definitions;
       card.close();
       view.dispatch({ effects: redraw.of(null) });
+      panel.draw();
     }
     if (checkSpelling != spelling) {
       spelling = checkSpelling;
@@ -621,13 +653,17 @@ window.memo = {
 
 setupPage();
 setDrawers({ graph: graphPicture, diagram: diagramPicture });
+/** Opens where something is defined, and a link in a meaning, which counts from the note the meaning is in. */
+const go = (d) => { if (d.path == context.path) showLine(view, view.state.doc.line(Math.min(d.line, view.state.doc.lines)).from, "center"); else send("open", { kind: "note", target: d.path, line: d.line }); };
+const follow = (text, folder) => { const link = resolveLink(text, folder, context.index); if (link) send("open", link); };
+/** The equation with this label, in the form of a definition, for its card. */
+function equationCard(label) {
+  const row = ownEquations(view.state.doc).labels.get(labelKey(label));
+  return row ? [{ names: [`Equation ${row.number}`], body: `$$${row.eq.shown}$$`, path: context.path, line: row.eq.line }] : [];
+}
+const panel = makePanel({ root: $("panel"), scroller: $("scroll"), view: () => view, figure, go, follow, define: () => { definition(view); view.focus(); } });
 view = new EditorView({ state: makeState(""), parent: $("editor") });
-const card = makeCard({
-  area: $("editor"), figure,
-  find: (id) => termsOf(view.state.doc).get(id),
-  go(d) { if (d.path == context.path) showLine(view, view.state.doc.line(Math.min(d.line, view.state.doc.lines)).from, "center"); else send("open", { kind: "note", target: d.path, line: d.line }); },
-  follow(text, folder) { const link = resolveLink(text, folder, context.index); if (link && link.kind != "heading") send("open", link); },
-});
+const card = makeCard({ area: $("editor"), figure, find: (id) => (id[0] == "=" ? equationCard(id.slice(1)) : termsOf(view.state.doc).get(id)), go, follow });
 // Equations change size once their fonts arrive: measure again, so clicks keep landing on the line under the pointer.
 document.fonts?.addEventListener?.("loadingdone", () => view.requestMeasure());
 window.addEventListener("error", (e) => send("problem", { text: `${e.message} (${e.filename}:${e.lineno})` }));

@@ -106,7 +106,9 @@ test("the first use under each heading", () => {
   const own = definitionsIn(text).map((d) => ({ ...d, path: "N", created: 0 })), terms = new Terms(own, "N");
   const uses = usesIn(text.split("\n"), terms, terms.definitions, (t) => t == "kernel");
   const shown = [...uses].map(([n, u]) => [n, u.words.map((w) => (w.first ? "!" : "") + text.split("\n")[n - 1].slice(w.from, w.to)), [...u.math.values()].map((s) => s.size)]);
-  assert.deepEqual(shown, [[1, [], [0]], [2, ["!kernel", "kernel"], [1, 0]], [3, ["kernel"], []], [4, ["!kernels", "kernel"], []], [9, [], [1]]]);
+  assert.deepEqual(shown, [[1, [], [0]], [2, ["!kernel", "kernel"], [1, 0]], [3, ["kernel"], []], [4, ["!kernels", "kernel"], []], [8, [], []], [9, [], [1]]]);
+  // Every use counts for the list of a page's terms, those in headings and tables too.
+  assert.deepEqual([...uses].map(([n, u]) => [n, u.ids.length]), [[1, 1], [2, 4], [3, 1], [4, 2], [8, 1], [9, 1]]);
 });
 
 test("long notes with many definitions stay quick", () => {

@@ -112,8 +112,11 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         case "tag": if let tag = body["tag"] as? String { workspace.showTag(tag) }
         case "headings":
             guard let path = body["path"] as? String else { break }
-            let headings = library.notes.contains(path) ? NoteScan((try? library.read(path)) ?? "").headings : []
-            call("memo.headings(path, headings)", ["path": path, "headings": headings])
+            let scan = NoteScan(library.notes.contains(path) ? (try? library.read(path)) ?? "" : "")
+            call("memo.headings(path, found)", ["path": path, "found": ["headings": scan.headings, "labels": scan.labels]])
+        case "panel":
+            if let kind = body["kind"] as? String { workspace.panel = .init(rawValue: kind) }
+            if let width = body["width"] as? Int { workspace.panelWidth = width }
         case "pasteImage": paste(fallback: text)
         case "picture":
             guard let hash = body["hash"] as? String, let kind = body["kind"] as? String, let encoded = body["data"] as? String, let data = Data(base64Encoded: encoded) else { break }
@@ -130,6 +133,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     private func load() {
         do { savedText = try library.read(path) } catch { workspace.show(error); savedText = "" }
         sendSettings()
+        sendPanel()
         let info = info()
         sentDefinitions = workspace.links.definitions
         call("memo.load(note)", ["note": ["text": savedText, "title": title, "path": path, "folder": folder, "notes": library.notes, "tags": tagNames, "definitions": sentDefinitions.map(\.message),
@@ -158,6 +162,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     }
     func sendTags() { call("memo.setTags(tags)", ["tags": tagNames]) }
     func sendNotes() { call("memo.setNotes(notes)", ["notes": library.notes]) }
+    func sendPanel() { call("memo.setPanel(look)", ["look": ["kind": workspace.shownPanel?.rawValue ?? "", "width": workspace.panelWidth]]) }
     func sendSettings() {
         let s = workspace.settings.value, theme = workspace.settings.theme
         session.idleMinutes = s.codeIdleMinutes
@@ -178,7 +183,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         }
         call("memo.show(place)", ["place": request]) { [weak self] found in
             guard let self, case .heading(let heading) = target, found as? Bool == false else { return }
-            workspace.notify("“\(title)” has no heading called “\(heading.removingPercentEncoding ?? heading)”.")
+            workspace.notify("“\(title)” has no heading or equation called “\(heading.removingPercentEncoding ?? heading)”.")
         }
         web.window?.makeFirstResponder(web)
     }
