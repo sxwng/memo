@@ -19,8 +19,8 @@ struct RootView: View {
                             .zIndex(1)
                     }
                     VStack(spacing: 0) {
-                        TabBar(theme: theme)
-                        if let editor = workspace.active, workspace.history == nil { FormatBar(editor: editor, tips: workspace.tips, theme: theme).zIndex(1) } // its labels hang over the page
+                        TabBar(tips: workspace.tips, theme: theme).zIndex(2)
+                        if let editor = workspace.active, workspace.history == nil { FormatBar(editor: editor, tips: workspace.tips, theme: theme).zIndex(1) } // the bars' labels hang over what is below
                         ZStack {
                             EditorStack(workspace: workspace, active: workspace.history == nil ? workspace.activeID : nil, count: workspace.tabs.count, paths: workspace.tabs.map(\.path))
                             if workspace.active == nil { welcome(theme) }
@@ -71,31 +71,69 @@ struct RootView: View {
 
 struct TabBar: View {
     @EnvironmentObject var workspace: Workspace
+    @ObservedObject var tips: Tips
     var theme: Theme
 
     var body: some View {
         HStack(spacing: 4) {
-            if !workspace.sidebarVisible { IconButton(symbol: "sidebar.left", help: "Show sidebar", theme: theme) { workspace.perform(.toggleSidebar) } }
-            ScrollViewReader { scroll in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 3) {
-                        ForEach(workspace.tabs) { TabButton(tab: $0, theme: theme).id($0.id) }
-                        IconButton(symbol: "plus", help: "New note", theme: theme, size: 12) { workspace.perform(.newNote) }
+            if !workspace.sidebarVisible { BarButton(id: "tabs.sidebar", symbol: "sidebar.left", command: .toggleSidebar, title: "Show Sidebar", tips: tips, theme: theme) }
+            GeometryReader { space in
+                let room = max(0, space.size.width - 28) // beside the + button
+                let full = workspace.tabs.map { TabWidths.full(Ref.note($0.path).name, on: $0.id == workspace.activeID) }
+                let widths = TabWidths.fit(full, active: workspace.tabs.firstIndex { $0.id == workspace.activeID }, in: room)
+                HStack(spacing: TabWidths.gap) {
+                    ScrollViewReader { scroll in
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: TabWidths.gap) {
+                                ForEach(Array(zip(workspace.tabs, zip(widths, full))), id: \.0.id) { tab, width in
+                                    TabButton(tab: tab, narrow: width.0 < width.1, theme: theme).frame(width: width.0).id(tab.id)
+                                }
+                            }
+                        }
+                        .frame(width: min(room, TabWidths.total(widths)))
+                        .onChange(of: [workspace.activeID.map(\.uuidString) ?? "", "\(widths)", "\(room)"]) { if let id = workspace.activeID { scroll.scrollTo(id) } }
                     }
-                }
-                .onChange(of: workspace.activeID) { if let id = workspace.activeID { scroll.scrollTo(id) } }
+                    BarButton(id: "tabs.newNote", symbol: "plus", command: .newNote, size: 12, tips: tips, theme: theme)
+                }.frame(maxHeight: .infinity)
             }
-            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.leading, workspace.sidebarVisible ? 8 : 82).padding(.trailing, 8).frame(height: 38)
         .background(theme.side)
         .ruled(.bottom, theme)
+        .tipLabels(tips, theme)
+    }
+}
+
+/// How wide the tabs are. When they don't all fit, the open one keeps its size and the widest of the others shrink
+/// first, so short names stay readable longest. Past the least width the row scrolls.
+enum TabWidths {
+    static let gap: CGFloat = 3, least: CGFloat = 46, most: CGFloat = 200
+
+    static func full(_ name: String, on: Bool) -> CGFloat {
+        let text = (name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: on ? .medium : .regular)]).width
+        return min(most, ceil(text) + 1 + 37) // and the space around it and the close button
+    }
+    static func total(_ widths: [CGFloat]) -> CGFloat { widths.reduce(0, +) + gap * CGFloat(max(0, widths.count - 1)) }
+
+    static func fit(_ full: [CGFloat], active: Int?, in room: CGFloat) -> [CGFloat] {
+        guard total(full) > room else { return full }
+        let others = full.indices.filter { $0 != active }
+        var left = room - gap * CGFloat(full.count - 1) - (active.map { full[$0] } ?? 0), cap = least
+        // The widest a tab may be: the narrow ones keep their size, and the rest share what is left.
+        for (n, i) in others.sorted(by: { full[$0] < full[$1] }).enumerated() {
+            let share = (left / CGFloat(others.count - n)).rounded(.down)
+            if full[i] > share { cap = max(least, share); break }
+            left -= full[i]
+        }
+        return full.indices.map { $0 == active ? full[$0] : min(full[$0], cap) }
     }
 }
 
 struct TabButton: View {
     @EnvironmentObject var workspace: Workspace
     var tab: Workspace.Tab
+    /// Smaller than its name needs: the name has all the room until the pointer is there and the close button shows.
+    var narrow = false
     var theme: Theme
     @State private var hovering = false
 
@@ -103,11 +141,14 @@ struct TabButton: View {
         let on = workspace.activeID == tab.id
         HStack(spacing: 5) {
             Text(Ref.note(tab.path).name).font(.system(size: 12.5, weight: on ? .medium : .regular)).lineLimit(1).foregroundStyle(on ? theme.text : theme.muted)
-            Button { workspace.close(tab.id) } label: {
-                Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(theme.muted).frame(width: 16, height: 16).contentShape(Rectangle())
-            }.buttonStyle(.plain).opacity(on || hovering ? 1 : 0).help("Close tab").accessibilityLabel("Close \(Ref.note(tab.path).name)")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if on || hovering || !narrow {
+                Button { workspace.close(tab.id) } label: {
+                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(theme.muted).frame(width: 16, height: 16).contentShape(Rectangle())
+                }.buttonStyle(.plain).opacity(on || hovering ? 1 : 0).help("Close tab").accessibilityLabel("Close \(Ref.note(tab.path).name)")
+            }
         }
-        .padding(.leading, 11).padding(.trailing, 5).frame(height: 27).frame(maxWidth: 200)
+        .padding(.leading, narrow ? 8 : 11).padding(.trailing, 5).frame(height: 27)
         .background(on ? theme.page : hovering ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 7))
         .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(theme.line, lineWidth: on ? 1 : 0))
         .contentShape(Rectangle()).onTapGesture { workspace.activate(tab.id) }.onHover { hovering = $0 }
@@ -215,7 +256,7 @@ struct StatusBar: View {
             if s.showWords { Text(count(stats.words, stats.selectedWords, "word")) }
             if s.showCharacters { Text(count(stats.characters, stats.selectedCharacters, "character")) }
         }
-        .font(.system(size: 11)).monospacedDigit().foregroundStyle(theme.muted).padding(.horizontal, 14).frame(height: 26)
+        .font(.system(size: 11)).monospacedDigit().foregroundStyle(theme.muted).padding(.horizontal, 14).frame(height: bottomBarHeight)
         .ruled(.top, theme)
     }
     private func count(_ all: Int, _ selected: Int?, _ noun: String) -> String {

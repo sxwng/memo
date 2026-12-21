@@ -3,9 +3,10 @@ import SwiftUI
 /// What a label under a button says: what the button does, and its shortcut.
 struct TipLine: Equatable {
     var title: String, key: String
-    init(_ command: Command, _ settings: SettingsStore) {
+    /// `title` is for a button that says it more exactly than the menu does.
+    init(_ command: Command, _ settings: SettingsStore, title: String? = nil) {
         let hotkey = settings.hotkey(command)
-        title = command.title
+        self.title = title ?? command.title
         key = hotkey.key.isEmpty ? "" : hotkey.label
     }
 }
@@ -54,9 +55,10 @@ extension View {
             .anchorPreference(key: TipPlaces.self, value: .bounds) { [id: .init(bounds: $0, lines: lines)] }
     }
     func tipLabels(_ tips: Tips, _ theme: Theme) -> some View {
-        overlayPreferenceValue(TipPlaces.self) { places in
+        let shown = tips.shown // read here: SwiftUI would skip a closure that only holds `tips`, which stays the same object
+        return overlayPreferenceValue(TipPlaces.self) { places in
             GeometryReader { space in
-                if let id = tips.shown, let place = places[id] {
+                if let id = shown, let place = places[id] {
                     UnderBar(button: space[place.bounds]) { TipLabel(lines: place.lines, theme: theme) }
                 }
             }.allowsHitTesting(false).accessibilityHidden(true)

@@ -4,6 +4,12 @@ import SwiftUI
 
 @MainActor private func window(_ t: TestApp, width: CGFloat) { t.window.setContentSize(NSSize(width: width, height: 800)); t.window.setFrameOrigin(NSPoint(x: -20000, y: 0)) }
 
+/// Whether a pixel of a window's picture, whose numbers are the screen's, is a color of the theme.
+private func near(_ pixel: NSColor?, _ color: NSColor) -> Bool {
+    guard let pixel, let color = color.usingColorSpace(.sRGB) else { return false }
+    return abs(pixel.redComponent - color.redComponent) + abs(pixel.greenComponent - color.greenComponent) + abs(pixel.blueComponent - color.blueComponent) < 0.02
+}
+
 /// Spec 3 (Settings).
 @MainActor let settingsTests: [TestCase] = [
     test("Settings", "start as the spec says") { t in
@@ -528,6 +534,88 @@ import SwiftUI
         await t.key("w", 13, .command); await t.key("w", 13, .command); await t.key("w", 13, .command)
         t.expect(t.w.tabs.isEmpty && t.window.isVisible, "closing the last tab keeps the window")
         t.expect(!t.w.canPerform(.bold) && t.w.canPerform(.newNote), "what needs a note is off without one")
+    },
+    test("Layout", "tabs that don't fit get smaller, except the open one") { t in
+        t.equal(TabWidths.fit([100, 60, 80], active: 0, in: 300), [100, 60, 80], "they fit")
+        t.equal(TabWidths.fit([100, 60, 180, 150], active: 0, in: 389), [100, 60, 110, 110], "the widest shrink first")
+        t.equal(TabWidths.fit([60, 180, 150], active: 1, in: 346), [60, 180, 100], "the open one doesn't")
+        t.equal(TabWidths.fit([200, 200, 200, 40], active: 2, in: 100), [46, 46, 200, 40], "there is a least width")
+        t.equal(TabWidths.fit([], active: nil, in: 0), [])
+        window(t, width: 1100)
+        let names = (1...12).map { "Lecture \($0) on thermodynamics" }
+        for name in names { try t.put(name + ".md", "x") }
+        for name in names { t.w.open(name, newTab: true) }
+        await t.pause(400)
+        if let p = t.windowPicture() { t.save(p, "tabs-many") }
+        /// Where the open tab is drawn, from its lighter background near its top, above the name.
+        @MainActor func open() -> ClosedRange<CGFloat>? {
+            guard let p = t.windowPicture() else { return nil }
+            let scale = CGFloat(p.pixelsWide) / t.window.frame.width, y = Int(9 * scale), page = NSColor(t.w.settings.theme.page)
+            let found = (Int((t.w.sidebarWidth + 2) * scale)..<p.pixelsWide).filter { near(p.colorAt(x: $0, y: y), page) }
+            return found.isEmpty ? nil : CGFloat(found.first!) / scale...CGFloat(found.last!) / scale
+        }
+        for i in [2, 7, 10, 0] {
+            t.w.activate(t.w.tabs[i].id); await t.pause(300)
+            let full = t.w.tabs.map { TabWidths.full($0.path, on: $0.id == t.w.activeID) }, start = t.w.sidebarWidth + 1 + 8
+            let widths = TabWidths.fit(full, active: i, in: t.window.frame.width - start - 8 - 28)
+            t.expect(widths[i] == 200 && widths[i == 0 ? 1 : 0] < 80, "\(widths)")
+            let left = start + TabWidths.total(Array(widths[..<i])) + (i > 0 ? TabWidths.gap : 0), found = open()
+            t.expect(found.map { abs($0.lowerBound - left) < 5 && abs($0.upperBound - left - 200) < 5 } == true, "\(names[i]) at \(left): \(String(describing: found))")
+        }
+        if let p = t.windowPicture() { t.save(p, "tabs-first") }
+        t.w.activate(t.w.tabs[11].id)
+        window(t, width: 640); await t.pause(400)
+        if let p = t.windowPicture() { t.save(p, "tabs-scroll") }
+        t.expect(open().map { $0.upperBound - $0.lowerBound > 190 } == true, "in a narrow window the open tab is scrolled to")
+        t.w.tabs.dropFirst(2).forEach { t.w.close($0.id) }
+        await t.pause(200)
+        if let p = t.windowPicture() { t.save(p, "tabs-few") }
+    },
+    test("Layout", "lines part the sidebar however it is folded, and the sorting stays at the right") { t in
+        try await t.open("N", "# One\n## Two\ntext")
+        let side = Int(t.w.sidebarWidth)
+        /// The window's rows, from the top, where a line crosses at x.
+        @MainActor func lines(_ p: NSBitmapImageRep, at x: Int) -> [Int] {
+            let scale = p.pixelsWide / Int(t.window.frame.width), line = NSColor(t.w.settings.theme.line)
+            return (0..<Int(t.window.frame.height)).filter { near(p.colorAt(x: x * scale, y: $0 * scale), line) }
+        }
+        for (notes, outline) in [(true, true), (false, true), (true, false), (false, false)] {
+            t.w.notesOpen = notes; t.w.outlineOpen = outline
+            await t.pause(350)
+            guard let p = t.windowPicture() else { continue }
+            let name = "sidebar-\(notes ? "notes" : "")\(outline ? "outline" : "")"
+            t.save(p, name)
+            let found = lines(p, at: 4)
+            t.equal(found.count, 2, "\(name): above the outline and above the gear, at \(found)")
+            t.equal(found.last, lines(p, at: side + 6).last, "\(name): the lower one meets the line above the word count")
+        }
+        t.w.notesOpen = true
+        var ends: [Int] = []
+        for order in Sorting.Order.allCases {
+            t.w.sorting = Sorting(order: order)
+            await t.pause(300)
+            guard let p = t.windowPicture() else { continue }
+            t.save(p, "sort-\(order)")
+            let scale = p.pixelsWide / Int(t.window.frame.width), top = 38 + 28 + 6, blank = p.colorAt(x: 4 * scale, y: (top + 14) * scale)
+            // The arrow is the last thing on the line.
+            ends.append((0..<(side - 1) * scale).last { x in ((top + 6) * scale..<(top + 22) * scale).contains { p.colorAt(x: x, y: $0) != blank } } ?? -1)
+        }
+        t.expect(ends.allSatisfy { abs($0 - ends[0]) <= 1 } && ends[0] > (side - 24) * 2, "it ends at the same place: \(ends)")
+    },
+    test("Layout", "the buttons for the sidebar and new notes have labels with their shortcuts") { t in
+        try await t.open("N", "x")
+        for (id, hidden) in [("sidebar.newFolder", false), ("sidebar.newNote", false), ("sidebar.hide", false), ("tabs.newNote", false), ("tabs.sidebar", true)] {
+            t.w.sidebarVisible = !hidden
+            t.w.tips.dismiss(); await t.pause(300)
+            let before = t.windowPicture()
+            t.w.tips.enter(id); await t.pause(600)
+            guard let before, let after = t.windowPicture() else { continue }
+            t.save(after, "tip-\(id)")
+            let scale = after.pixelsWide / Int(t.window.frame.width)
+            let changed = stride(from: 0, to: after.pixelsWide, by: 2).filter { after.colorAt(x: $0, y: 46 * scale) != before.colorAt(x: $0, y: 46 * scale) }
+            t.expect(changed.count > 40, "\(id) shows a label")
+            if id.hasPrefix("sidebar") { t.expect(CGFloat(changed.last ?? 0) / CGFloat(scale) < t.w.sidebarWidth, "\(id): inside the sidebar") }
+        }
     },
     test("Layout", "each tab keeps its own text, cursor and undo") { t in
         let a = try await t.open("A", "aa"), b = try await t.open("B", "bb")

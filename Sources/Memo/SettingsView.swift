@@ -29,7 +29,7 @@ struct SettingsView: View {
                 Text("Settings").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 8).padding(.bottom, 8)
                 ForEach(Page.allCases, id: \.self) { item in
                     Button { page = item } label: {
-                        Label(item.rawValue, systemImage: item.symbol).font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading)
+                        Label(item.rawValue, systemImage: item.symbol).labelStyle(ListedLabel()).font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 8).padding(.vertical, 6)
                             .background(page == item ? theme.selected : .clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
                     }.buttonStyle(.plain)

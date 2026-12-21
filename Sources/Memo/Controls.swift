@@ -7,6 +7,16 @@ extension View {
     func ruled(_ edge: Alignment, _ theme: Theme) -> some View { overlay(alignment: edge) { Rectangle().fill(theme.line).frame(height: 1) } }
 }
 
+/// For labels in a list: every icon takes the same width, so the words start at one line.
+struct ListedLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 7) { configuration.icon.frame(width: 18); configuration.title }
+    }
+}
+
+/// The height of the strips along the bottom of the window, so the lines above them meet.
+let bottomBarHeight: CGFloat = 28
+
 /// A small borderless button with an icon.
 struct IconButton: View {
     var symbol: String

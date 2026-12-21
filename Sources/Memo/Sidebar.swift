@@ -16,12 +16,7 @@ struct Sidebar: View {
     var body: some View {
         let theme = settings.theme
         VStack(spacing: 0) {
-            HStack(spacing: 2) {
-                Spacer()
-                IconButton(symbol: "folder.badge.plus", help: "New folder", theme: theme) { workspace.perform(.newFolder) }
-                IconButton(symbol: "square.and.pencil", help: "New note", theme: theme) { workspace.perform(.newNote) }
-                IconButton(symbol: "sidebar.left", help: "Hide sidebar", theme: theme) { workspace.perform(.toggleSidebar) }
-            }.frame(height: 38).padding(.trailing, 8)
+            SidebarTop(tips: workspace.tips, theme: theme).zIndex(1) // its labels hang over the search field
             searchBox(theme)
             GeometryReader { space in
                 let both = workspace.notesOpen && workspace.outlineOpen
@@ -31,19 +26,19 @@ struct Sidebar: View {
                     }
                     if workspace.notesOpen { notes(theme).frame(maxHeight: .infinity) }
                     SidebarSection(title: "Outline", open: $workspace.outlineOpen, theme: theme) { EmptyView() }
-                        .overlay(alignment: .top) { if both { SectionGrip(height: $workspace.outlineHeight, most: space.size.height - 2 * SidebarSection<EmptyView>.height - 120, theme: theme) } }
+                        .ruled(.top, theme)
+                        .overlay(alignment: .top) { if both { SectionGrip(height: $workspace.outlineHeight, most: space.size.height - 2 * SidebarSection<EmptyView>.height - 120) } }
                     if workspace.outlineOpen {
                         OutlineList(theme: theme).frame(height: both ? min(max(60, workspace.outlineHeight), max(60, space.size.height - 2 * SidebarSection<EmptyView>.height - 120)) : nil)
                             .frame(maxHeight: both ? nil : .infinity, alignment: .top)
                     }
                     if !workspace.notesOpen && !workspace.outlineOpen { Spacer(minLength: 0) }
                 }
-            }
-
+            }.padding(.top, 6)
             HStack {
                 IconButton(symbol: "gearshape", help: "Settings", theme: theme, size: 13) { workspace.showSettings = true }
                 Spacer()
-            }.padding(.horizontal, 8).padding(.vertical, 6)
+            }.padding(.horizontal, 8).frame(height: bottomBarHeight).ruled(.top, theme)
         }
         .background(theme.side)
         .onChange(of: workspace.searchFocus) { searching = true }
@@ -82,7 +77,7 @@ struct Sidebar: View {
                         Text("No notes yet.\nPress ⌘N to write one.").note(theme).padding(12)
                     }
                     // The empty space below the list is the top level: drop here to take something out of its folder.
-                    Color.clear.frame(minHeight: max(40, space.size.height - CGFloat(rows.count) * 27 - 16)).contentShape(Rectangle())
+                    Color.clear.frame(minHeight: max(40, space.size.height - CGFloat(rows.count) * 27 - 10)).contentShape(Rectangle())
                         .onTapGesture { workspace.selection = nil }
                         .contextMenu {
                             Button("New Note") { workspace.newNote(in: "") }
@@ -92,10 +87,43 @@ struct Sidebar: View {
                         }
                         .dropDestination(for: String.self) { tokens, _ in workspace.drop(tokens, into: "") } isTargeted: { rootTargeted = $0 }
                 }
-                .padding(8)
+                .padding(EdgeInsets(top: 2, leading: 8, bottom: 8, trailing: 8))
             }
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(theme.accent, lineWidth: rootTargeted ? 2 : 0).padding(4).allowsHitTesting(false))
         }
+    }
+}
+
+/// The buttons above the sidebar.
+private struct SidebarTop: View {
+    @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var settings: SettingsStore
+    @ObservedObject var tips: Tips
+    var theme: Theme
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Spacer()
+            BarButton(id: "sidebar.newFolder", symbol: "folder.badge.plus", command: .newFolder, tips: tips, theme: theme)
+            BarButton(id: "sidebar.newNote", symbol: "square.and.pencil", command: .newNote, tips: tips, theme: theme)
+            BarButton(id: "sidebar.hide", symbol: "sidebar.left", command: .toggleSidebar, title: "Hide Sidebar", tips: tips, theme: theme)
+        }.padding(.trailing, 8).frame(height: 38).tipLabels(tips, theme)
+    }
+}
+
+/// A button for a command, with a label of Memo's own that shows its shortcut.
+struct BarButton: View {
+    @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var settings: SettingsStore
+    var id: String, symbol: String, command: Command
+    var title: String?
+    var size: CGFloat = 13
+    var tips: Tips
+    var theme: Theme
+
+    var body: some View {
+        IconButton(symbol: symbol, help: title ?? command.title, theme: theme, size: size, systemTip: false) { tips.dismiss(); workspace.perform(command) }
+            .tip(id, [TipLine(command, settings, title: title)], tips)
     }
 }
 
@@ -122,20 +150,19 @@ struct SidebarSection<Extra: View>: View {
             .help(open ? "Hide \(title.lowercased())" : "Show \(title.lowercased())")
             .accessibilityLabel(title).accessibilityValue(open ? "shown" : "hidden").accessibilityAddTraits(.isHeader)
             if open { extra }
-        }.padding(.leading, 12).padding(.trailing, 6).frame(height: Self.height)
+        }.padding(.leading, 12).padding(.trailing, 10).frame(height: Self.height) // its right edge is the search field's
     }
 }
 
-/// The line between the notes and the outline, which can be dragged to give one more room.
+/// Lies on the line between the notes and the outline, to drag it and give one more room.
 struct SectionGrip: View {
     @EnvironmentObject var workspace: Workspace
     @Binding var height: Double
     var most: CGFloat
-    var theme: Theme
     @State private var start: Double?
 
     var body: some View {
-        ZStack { Rectangle().fill(theme.line).frame(height: 1) }.frame(height: 7).frame(maxWidth: .infinity).contentShape(Rectangle()).offset(y: -3)
+        Color.clear.frame(height: 7).frame(maxWidth: .infinity).contentShape(Rectangle()).offset(y: -3)
             .onHover { if $0 { NSCursor.resizeUpDown.push() } else { NSCursor.pop() } }
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { drag in
@@ -155,7 +182,8 @@ struct OutlineList: View {
 
     var body: some View {
         if let editor = workspace.active, workspace.history == nil { Headings(editor: editor, theme: theme) } else {
-            Text("Open a note to see its headings.").note(theme).padding(.horizontal, 20).padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .topLeading)
+            Text(workspace.history == nil ? "Open a note to see its headings." : "Close the version history to see the note's headings.").note(theme)
+                .padding(.horizontal, 20).padding(.vertical, 4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
@@ -210,30 +238,26 @@ struct SortMenu: View {
     @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 0) {
-            Menu {
-                Picker("Sort by", selection: Binding(get: { sorting.order }, set: { if $0 != sorting.order { sorting = Sorting(order: $0) } })) {
-                    ForEach(Sorting.Order.allCases, id: \.self) { Text($0.label).tag($0) }
-                }.pickerStyle(.inline)
-                Picker("Direction", selection: $sorting.reversed) {
-                    ForEach([false, true], id: \.self) { Text(sorting.order.direction(reversed: $0)).tag($0) }
-                }.pickerStyle(.inline).labelsHidden()
-            } label: {
-                HStack(spacing: 4) {
-                    Text(sorting.order.label).font(.system(size: 11))
-                    Image(systemName: sorting.goesUp ? "arrow.up" : "arrow.down").font(.system(size: 8.5, weight: .semibold))
-                }
-                .foregroundStyle(theme.muted).padding(.horizontal, 6).frame(height: 20)
-                .background(hovering ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 5)).contentShape(Rectangle())
+        Menu {
+            Picker("Sort by", selection: Binding(get: { sorting.order }, set: { if $0 != sorting.order { sorting = Sorting(order: $0) } })) {
+                ForEach(Sorting.Order.allCases, id: \.self) { Text($0.label).tag($0) }
+            }.pickerStyle(.inline)
+            Picker("Direction", selection: $sorting.reversed) {
+                ForEach([false, true], id: \.self) { Text(sorting.order.direction(reversed: $0)).tag($0) }
+            }.pickerStyle(.inline).labelsHidden()
+        } label: {
+            HStack(spacing: 4) {
+                Text(sorting.order.label).font(.system(size: 11))
+                Image(systemName: sorting.goesUp ? "arrow.up" : "arrow.down").font(.system(size: 8.5, weight: .semibold))
             }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-            .onHover { hovering = $0 }
-            .help("Sorted by \(sorting.order.label.lowercased()), \(sorting.order.direction(reversed: sorting.reversed)). Click to change.")
-            .accessibilityLabel("Sorted by \(sorting.order.label.lowercased()), \(sorting.order.direction(reversed: sorting.reversed))")
-            Spacer(minLength: 0)
-        }.padding(.horizontal, 10).padding(.top, 6).frame(height: Self.height)
+            .foregroundStyle(theme.muted).padding(.horizontal, 8).frame(height: 20)
+            .background(hovering ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 5)).contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .onHover { hovering = $0 }
+        .help("Sorted by \(sorting.order.label.lowercased()), \(sorting.order.direction(reversed: sorting.reversed)). Click to change.")
+        .accessibilityLabel("Sorted by \(sorting.order.label.lowercased()), \(sorting.order.direction(reversed: sorting.reversed))")
     }
-    static let height: CGFloat = 26
 }
 
 struct SidebarRow: View {
@@ -343,6 +367,6 @@ struct ItemOptions: View {
         if !fresh.isEmpty, fresh != item.name { name = item.name; workspace.rename(item.ref, to: fresh) }
     }
     private func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
-        Button { workspace.options = nil; run() } label: { Label(title, systemImage: symbol).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }.buttonStyle(.plain)
+        Button { workspace.options = nil; run() } label: { Label(title, systemImage: symbol).labelStyle(ListedLabel()).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }.buttonStyle(.plain)
     }
 }

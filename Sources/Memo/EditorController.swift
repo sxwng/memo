@@ -47,6 +47,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         web.configuration.userContentController.add(WeakHandler(self), name: "memo")
         web.navigationDelegate = self
         web.uiDelegate = self
+        web.setValue(false, forKey: "drawsBackground") // until the page has loaded, the window's own color shows, not another grey
         web.isInspectable = ProcessInfo.processInfo.environment["MEMO_INSPECT"] != nil
         web.accepts = { [weak self] in self?.accepts($0) ?? false }
         web.dropped = { [weak self] in self?.drop($0, at: $1) ?? false }

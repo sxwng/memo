@@ -212,6 +212,8 @@ private let course = "# Limits\nThe kernel is here.\n## One-sided $x \\to 0^+$\n
         await t.key("l", 37, [.command, .option]); await t.pause(200)
         t.equal(await texts(t, editor, ".panel-term .card-names"), ["Image", "Kernel, k", "σ", "Table word"], "from A to Z")
         t.equal(await texts(t, editor, ".panel-term .panel-from"), ["This note", "MATH › Terms", "MATH › Terms", "MATH › Terms"])
+        let edges = await t.js(editor, "const s = document.querySelector('.panel-order'), right = () => s.getBoundingClientRect().right, a = [right(), s.offsetWidth]; s.value = 'note'; const b = [right(), s.offsetWidth]; s.value = 'name'; return [a[0], b[0], document.querySelector('.panel-add').getBoundingClientRect().right, b[1] - a[1]]") as? [Double] ?? []
+        t.expect(edges.count == 4 && edges[0] == edges[1] && edges[0] == edges[2] && edges[3] > 20, "the order ends at the right, however long its name: \(edges)")
         await t.js(editor, "const s = document.querySelector('.panel-order'); s.value = 'note'; s.dispatchEvent(new Event('change'))")
         t.equal(await texts(t, editor, ".panel-term .card-names"), ["Kernel, k", "σ", "Image", "Table word"], "or in the order of the note")
         t.equal(t.w.panelSort, "note")
