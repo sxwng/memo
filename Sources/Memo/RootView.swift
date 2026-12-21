@@ -69,6 +69,16 @@ struct RootView: View {
     }
 }
 
+/// The other choice beside an AccentButton: the same size, without the color.
+struct OutlineButton: ButtonStyle {
+    var theme: Theme
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.system(size: 13, weight: .medium)).foregroundStyle(theme.text).padding(.horizontal, 14).padding(.vertical, 6)
+            .background(configuration.isPressed ? theme.selected : theme.hover, in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(theme.line))
+    }
+}
+
 struct AccentButton: ButtonStyle {
     var theme: Theme
     func makeBody(configuration: Configuration) -> some View {

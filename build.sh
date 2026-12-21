@@ -21,6 +21,8 @@ APP=build/Memo.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/Memo "$APP/Contents/MacOS/Memo"
+# The connector the Claude Mac app starts to read notes (Settings → Claude).
+cp .build/release/MemoConnector "$APP/Contents/MacOS/memo-connector"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp -R Resources/web Resources/kernels "$APP/Contents/Resources/"
 
@@ -50,6 +52,7 @@ if [[ -f .signing-identity ]]; then
   IDENTITY=$(security find-certificate -c "$(<.signing-identity)" -Z 2>/dev/null | awk '/SHA-1/ {print $3; exit}')
 fi
 BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" Resources/Info.plist)
+codesign --force --sign "${IDENTITY:--}" --identifier "$BUNDLE_ID.connector" "$APP/Contents/MacOS/memo-connector"
 codesign --force --sign "${IDENTITY:--}" --identifier "$BUNDLE_ID" "$APP"
 echo "Built $APP"
 

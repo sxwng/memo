@@ -311,7 +311,7 @@ import SwiftUI
         t.equal(Hotkey("\t", [.control, .shift]).label, "⌃⇧⇥")
     },
     test("Settings", "each category's page opens") { t in
-        t.equal(SettingsView.Page.allCases.map(\.rawValue), ["Appearance", "Editor", "Replacements", "Code", "Date & Time", "Shortcuts", "Storage"])
+        t.equal(SettingsView.Page.allCases.map(\.rawValue), ["Appearance", "Editor", "Replacements", "Code", "Date & Time", "Shortcuts", "Storage", "Claude"])
         var seen = Set<Data>()
         for page in SettingsView.Page.allCases {
             let view = NSHostingView(rootView: SettingsView(page: page).environmentObject(t.w).environmentObject(t.w.settings))

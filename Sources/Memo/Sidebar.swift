@@ -120,6 +120,9 @@ struct SidebarRow: View {
                 .foregroundStyle(ref.isFolder ? color.map { Color(hex: $0) } ?? theme.accent : theme.muted).frame(width: 17)
             Text(item.name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).foregroundStyle(theme.text)
             Spacer(minLength: 0)
+            if ref.isFolder, workspace.library.secrets.contains(ref.path) {
+                Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(theme.muted).help("Secret: the Claude app can't see this folder")
+            }
         }
         .padding(.leading, CGFloat(depth) * 15 + 4).padding(.trailing, 6).frame(height: 26)
         .background(current ? theme.selected : hovering || workspace.selection == ref ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 6))
@@ -147,6 +150,15 @@ struct SidebarRow: View {
             Divider()
             Button(ref.isFolder ? "Rename or Change Color…" : "Rename…") { workspace.options = ref }
             Button("Show in Finder") { workspace.showInFinder(ref) }
+            if ref.isFolder {
+                Divider()
+                let library = workspace.library, own = library.secrets.contains(ref.path)
+                Button(own ? "Make Public" : "Make Secret") { library.setSecret(ref.path, !own) }.disabled(!own && library.isSecret(ref.path))
+                Button("Copy Instructions for a Claude Project") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(ClaudeLink.projectInstructions(for: ref.path), forType: .string)
+                }.disabled(library.isSecret(ref.path))
+            }
             Divider()
             Button("Move to Trash") { workspace.trash(ref) }
         }

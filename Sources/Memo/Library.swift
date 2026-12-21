@@ -1,5 +1,6 @@
 import AppKit
 import CoreServices
+import MemoShared
 
 /// One row of the sidebar's tree.
 struct Item: Identifiable, Equatable {
@@ -20,6 +21,8 @@ final class Library: ObservableObject {
     @Published private(set) var problem: String?
     /// Folder icon colors by folder path.
     @Published private(set) var colors: [String: String] = [:]
+    /// Folders made Secret, which the Claude app can't see (see ClaudeLink). Folders inside them are Secret too.
+    @Published private(set) var secrets: Set<String> = []
     var changed: (() -> Void)?
 
     private let files = FileManager.default
@@ -52,6 +55,7 @@ final class Library: ObservableObject {
         }
         colors = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: colorsFile))) ?? [:]
         items = Self.scan(root, path: "")
+        secrets = findSecrets()
         watch()
     }
 
@@ -87,6 +91,25 @@ final class Library: ObservableObject {
     func refresh() {
         let fresh = Self.scan(root, path: "")
         if fresh != items { items = fresh; changed?() }
+        let secret = findSecrets()
+        if secret != secrets { secrets = secret }
+    }
+
+    // MARK: Secret folders
+
+    /// The marker is a file inside the folder, so it goes wherever the folder goes.
+    private func findSecrets() -> Set<String> {
+        Set(folders.filter { files.fileExists(atPath: url(.folder($0)).appendingPathComponent(ClaudeFiles.secretMarker).path) })
+    }
+    func isSecret(_ path: String) -> Bool {
+        secrets.contains { path == $0 || path.hasPrefix($0 + "/") }
+    }
+    func setSecret(_ folder: String, _ on: Bool) {
+        guard !folder.isEmpty else { return }
+        let marker = url(.folder(folder)).appendingPathComponent(ClaudeFiles.secretMarker)
+        if on { try? "This folder is Secret in Memo: the Claude app can't see it or anything in it. Deleting this file makes it Public.\n".write(to: marker, atomically: true, encoding: .utf8) }
+        else { try? files.removeItem(at: marker) }
+        secrets = findSecrets()
     }
 
     private func flat(_ items: [Item]) -> [Item] { items.flatMap { [$0] + flat($0.children) } }

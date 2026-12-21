@@ -15,7 +15,7 @@ struct TestFailure: Error { var message: String }
 /// `Memo --tests <folder> [--only text] [--from n]`, in builds made by test.sh. Each test gets its own empty Memos
 /// folder and window inside <folder>. The window is off screen and never takes the keyboard.
 @MainActor enum TestRun {
-    static let all = organizationTests + writingTests + codeTests + imageTests + exportTests + settingsTests + layoutTests + searchTests + safetyTests + terminalTests + graphTests + diagramTests + historyTests + pictureTests + setupTests
+    static let all = organizationTests + writingTests + codeTests + imageTests + exportTests + settingsTests + layoutTests + searchTests + safetyTests + terminalTests + graphTests + diagramTests + historyTests + pictureTests + setupTests + claudeTests
 
     static func start(_ app: AppDelegate) {
         func argument(_ name: String) -> String? {
@@ -26,6 +26,7 @@ struct TestFailure: Error { var message: String }
         let out = URL(fileURLWithPath: folder, isDirectory: true).resolvingSymlinksInPath()
         let only = argument("--only")?.lowercased(), from = Int(argument("--from") ?? "") ?? 0
         Packages.shared.root = out.appendingPathComponent("packages", isDirectory: true) // never the real ones
+        ClaudeLink.shared = ClaudeLink.testing(out.appendingPathComponent("claude", isDirectory: true)) // nor the Claude app's
         Replacements.mac = { [:] }
         NotesFolder.defaults = UserDefaults(suiteName: "memo-tests")! // never the choices of a Memo in use
         NotesFolder.defaults.removePersistentDomain(forName: "memo-tests")
@@ -70,6 +71,8 @@ final class TestWindow: NSWindow {
     init(_ app: AppDelegate, _ folder: URL, pictures: URL) {
         self.app = app; self.folder = folder; self.pictures = pictures
         try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Like ~/Library/Memo/claude, outside the notes and the test's own folder.
+        ClaudeLink.shared = ClaudeLink.testing(pictures.appendingPathComponent("claude/\(folder.lastPathComponent)", isDirectory: true))
         launch()
     }
 

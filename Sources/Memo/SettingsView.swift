@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     enum Page: String, CaseIterable {
-        case appearance = "Appearance", editor = "Editor", replace = "Replacements", code = "Code", time = "Date & Time", shortcuts = "Shortcuts", storage = "Storage"
+        case appearance = "Appearance", editor = "Editor", replace = "Replacements", code = "Code", time = "Date & Time", shortcuts = "Shortcuts", storage = "Storage", claude = "Claude"
         var symbol: String {
             switch self {
             case .appearance: "paintpalette"
@@ -12,6 +12,7 @@ struct SettingsView: View {
             case .time: "clock"
             case .shortcuts: "keyboard"
             case .storage: "internaldrive"
+            case .claude: "sparkle"
             }
         }
     }
@@ -117,6 +118,7 @@ struct SettingsView: View {
                 Divider()
                 VersionSettings(theme: theme)
             }
+        case .claude: ClaudeSettings(library: workspace.library, theme: theme)
         }
     }
 

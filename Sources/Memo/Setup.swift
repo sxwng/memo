@@ -163,7 +163,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
 
 final class SetupModel: ObservableObject {
     enum Place: Equatable { case mac, iCloud, other(URL) }
-    static let pages = ["Welcome", "Look", "Writing", "Code"]
+    static let pages = ["Welcome", "Look", "Writing", "Code", "Claude"]
 
     unowned let app: AppDelegate
     let firstTime: Bool
@@ -243,7 +243,8 @@ private struct SetupPages: View {
                 case 0: welcome(theme)
                 case 1: look(theme)
                 case 2: writing(theme)
-                default: SetupCode(model: model, settings: settings, theme: theme)
+                case 3: SetupCode(model: model, settings: settings, theme: theme)
+                default: claude(theme)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -357,6 +358,16 @@ private struct SetupPages: View {
         }
     }
 
+    private func claude(_ theme: Theme) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            heading("Claude (optional)", "Let the Claude Mac app read your notes when you ask it about a course or project, so its answers can use them. It can't change your notes. Memo works the same without it, and this can be set up later in Settings → Claude.", theme)
+            ClaudeSettings(library: model.workspace.library, theme: theme, compact: true).environmentObject(model.workspace)
+            if model.firstTime {
+                Toggle("Add a Welcome note with things to try", isOn: $model.addWelcome).toggleStyle(.checkbox).font(.system(size: 13)).padding(.top, 12)
+            }
+        }
+    }
+
     private func row(_ label: String, @ViewBuilder _ content: () -> some View) -> some View {
         HStack { Text(label).font(.system(size: 13)).frame(width: 110, alignment: .leading); content(); Spacer(minLength: 0) }
     }
@@ -403,9 +414,6 @@ private struct SetupCode: View {
                 Button("Check Again") { round += 1 }.controlSize(.small)
                 Spacer()
             }.padding(.top, 2)
-            if model.firstTime {
-                Toggle("Add a Welcome note with things to try", isOn: $model.addWelcome).toggleStyle(.checkbox).font(.system(size: 13)).padding(.top, 10)
-            }
         }
         .task(id: round) {
             found = [:]

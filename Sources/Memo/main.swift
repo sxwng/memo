@@ -97,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// Shows the notes in `root` in the window, with the settings kept there.
     private func attach(_ root: URL) {
         let library = Library(root: root)
+        ClaudeLink.shared.useNotes(root)
         let settings = SettingsStore(file: library.dataFolder.appendingPathComponent("settings.json"))
         settings.noteSystemAppearance(NSApp.effectiveAppearance)
         workspace = Workspace(library: library, settings: settings, resources: Bundle.main.resourceURL!)
