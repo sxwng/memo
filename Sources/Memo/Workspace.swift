@@ -18,7 +18,7 @@ final class Workspace: ObservableObject {
     private struct Saved: Codable { var tabs: [String] = []; var active: Int?; var expanded: [String] = []; var sidebar = true; var width = 250.0
         // Not in files from before there was a choice.
         var order: String?; var reversed: Bool?
-        var panel: String?; var panelWidth: Int?
+        var panel: String?; var panelWidth: Int?; var panelSort: String?; var view: String?
     }
 
     let library: Library
@@ -33,14 +33,23 @@ final class Workspace: ObservableObject {
     /// Asking for the name of a version to save.
     @Published var savingVersion = false
     @Published var expanded: Set<String> = [] { didSet { remember() } }
-    @Published var sidebarVisible = true { didSet { remember() } }
+    @Published var sidebarVisible = true { didSet { if sidebarVisible != oldValue { sidebarChanged() } } }
+    /// What the sidebar shows: the notes, or the open note's outline, which its page sends.
+    enum SidebarView: String { case notes, outline }
+    @Published var sidebarView = SidebarView.notes { didSet { if sidebarView != oldValue { sidebarChanged() } } }
+    var showsOutline: Bool { sidebarVisible && sidebarView == .outline }
+    private func sidebarChanged() {
+        remember()
+        editors.values.forEach { $0.sendOutline() }
+    }
     @Published var sidebarWidth = 250.0
-    /// What shows beside the note, on its right. The page draws it: see panel.js.
-    enum Panel: String { case outline, definitions }
-    @Published var panel: Panel? { didSet { if panel != oldValue { panelChanged() } } }
+    /// The panel on the right of the note, which lists what its terms mean. The page draws it: see panel.js.
+    @Published var showsDefinitions = false { didSet { if showsDefinitions != oldValue { panelChanged() } } }
     var panelWidth = 280 { didSet { if panelWidth != oldValue { panelChanged() } } }
-    /// Without definitions there is only the outline.
-    var shownPanel: Panel? { panel == .definitions && !settings.value.definitions ? .outline : panel }
+    /// How it lists a note's terms: from A to Z, or as the note uses them.
+    var panelSort = "name" { didSet { if panelSort != oldValue { panelChanged() } } }
+    /// Only while definitions are turned on.
+    var definitionsShown: Bool { showsDefinitions && settings.value.definitions }
     private func panelChanged() {
         remember()
         editors.values.forEach { $0.sendPanel() }
@@ -97,7 +106,9 @@ final class Workspace: ObservableObject {
         sidebarVisible = saved.sidebar
         sidebarWidth = min(480, max(190, saved.width))
         sorting = Sorting(order: saved.order.flatMap(Sorting.Order.init) ?? .name, reversed: saved.reversed ?? false)
-        panel = saved.panel.flatMap(Panel.init)
+        showsDefinitions = saved.panel == "definitions"
+        panelSort = saved.panelSort == "note" ? "note" : "name"
+        sidebarView = saved.view.flatMap(SidebarView.init) ?? .notes
         panelWidth = min(480, max(200, saved.panelWidth ?? panelWidth))
         for path in saved.tabs where library.exists(.note(path)) { add(path, focus: nil) }
         if let i = saved.active, tabs.indices.contains(i) { activeID = tabs[i].id } else { activeID = tabs.last?.id }
@@ -129,7 +140,7 @@ final class Workspace: ObservableObject {
 
     func remember() {
         guard !restoring, library.problem == nil else { return }
-        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth, order: sorting.order.rawValue, reversed: sorting.reversed, panel: panel?.rawValue, panelWidth: panelWidth)
+        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth, order: sorting.order.rawValue, reversed: sorting.reversed, panel: showsDefinitions ? "definitions" : nil, panelWidth: panelWidth, panelSort: panelSort, view: sidebarView.rawValue)
         try? JSONEncoder().encode(saved).write(to: stateFile, options: .atomic)
     }
 
@@ -327,6 +338,7 @@ final class Workspace: ObservableObject {
     /// Lists the notes that have a tag.
     func showTag(_ tag: String) {
         if !sidebarVisible { sidebarVisible = true }
+        sidebarView = .notes
         search.clear()
         search.query = "#" + tag
     }
@@ -393,8 +405,23 @@ final class Workspace: ObservableObject {
         return (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true ? url : nil
     }
 
-    func exportPDF(done: ((URL?) -> Void)? = nil) {
-        guard let editor = active, editor.isReady else { return }
+    /// Exports a note, which is opened first if it isn't, or else the open one.
+    func exportPDF(_ path: String? = nil, done: ((URL?) -> Void)? = nil) {
+        if let path, active?.path != path {
+            if !tabs.contains(where: { $0.path == path }) { open(path, newTab: false, focus: nil) } else if let tab = tabs.first(where: { $0.path == path }) { activate(tab.id) }
+            guard let editor = active, editor.path == path else { done?(nil); return }
+            // Once its page has loaded.
+            var tries = 0
+            func wait() {
+                guard editor.isReady else { tries += 1; if tries < 100 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: wait) } else { done?(nil) }; return }
+                export(editor, done: done)
+            }
+            return wait()
+        }
+        guard let editor = active, editor.isReady else { done?(nil); return }
+        export(editor, done: done)
+    }
+    private func export(_ editor: EditorController, done: ((URL?) -> Void)?) {
         let title = editor.title
         editor.flush { [self] in
             editor.call("memo.exportHTML()") { [self] html in
@@ -417,7 +444,8 @@ final class Workspace: ObservableObject {
         case .stop: active?.isRunning ?? false
         case .restart: !(active?.languages.isEmpty ?? true)
         case .definition where !settings.value.definitions, .definitions where !settings.value.definitions: false
-        case .outline, .definitions: active != nil && history == nil
+        case .definitions: active != nil && history == nil
+        case .outline: true
         case _ where command.isEditing: active != nil && history == nil // the history is only for looking
         default: !command.needsNote || active != nil
         }
@@ -442,10 +470,10 @@ final class Workspace: ObservableObject {
         case .exportPDF: exportPDF()
         case .history: if history == nil { showHistory() } else { closeHistory() }
         case .saveVersion: savingVersion = true
-        case .search: sidebarVisible = true; searchFocus += 1
+        case .search: sidebarVisible = true; sidebarView = .notes; searchFocus += 1
         case .toggleSidebar: withAnimation(.easeOut(duration: 0.16)) { sidebarVisible.toggle() }
-        case .outline: panel = shownPanel == .outline ? nil : .outline
-        case .definitions: panel = shownPanel == .definitions ? nil : .definitions
+        case .outline: if showsOutline { sidebarView = .notes } else { sidebarView = .outline; if !sidebarVisible { withAnimation(.easeOut(duration: 0.16)) { sidebarVisible = true } } }
+        case .definitions: showsDefinitions = !definitionsShown
         case .settings: showSettings.toggle()
         case .stop: active?.session.stop()
         case .restart: active?.session.end(); notify("Code session restarted. Imports and variables were cleared.")

@@ -50,7 +50,7 @@ for example to iCloud Drive; settings and versions go along.
 - Settings → Appearance has the font, text size, line spacing and page width.
 - The line above the notes in the sidebar says how they are sorted: by name, last modified or date created. Click it to
   change that. Folders come first.
-- Notes export to PDF. Settings → PDF has the folder, text size and margins, and whether the dates show.
+- Notes export to PDF from the File menu, or by right-clicking the note or its tab. Settings → PDF has the folder, text size and margins, and whether the dates show.
 
 **Definitions.** `::` with a space after it gives a word, phrase, symbol or equation its meaning; `std::vector` stays text.
 Rest the pointer on the term in any note to see it, and click the note's name to go there.
@@ -73,17 +73,20 @@ follows when equations are added, moved or removed. Rest the pointer on it to se
 - The rows of `align`, `gather` and the like all have numbers, except with `\notag`. `\tag{A}` sets one by hand.
 - Changing a label doesn't change the references to it.
 
-**Beside the note.** The two buttons at the right end of the bar open a panel, whose edge can be dragged.
+**Outline and definitions.**
 
-- The outline (⌥⌘O) has the note's headings and marks the one you are at. Click one to go there.
-- Definitions (⌥⌘L) lists the terms this note uses or defines with their meanings, or those of all notes, by course. It can
-  be searched, and + defines the word at the cursor.
+- Outline at the top of the sidebar (⌥⌘O) lists the open note's headings and marks the one you are at. Click one to go
+  there. Equations in headings show as plain text.
+- The book at the right end of the bar (⌥⌘L) opens a panel with the terms this note uses or defines and their meanings,
+  from A to Z or in the order of the note, or those of all notes, by course. It can be searched, its edge dragged, and +
+  defines the word at the cursor.
 
 **Version history.** Memo saves versions as you edit, shows what changed, and restores any of them. Settings → Storage sets
 how often and how many. Past the limit, versions close together go first; ones you saved yourself stay. Versions hold text
 only and are in the notes folder, so they are no backup.
 
-**Code blocks.** Python, Java, C++, JavaScript (Node), R, HTML and CSS. Each note has one session per language, so variables
+**Code blocks.** Python, Java, C++, JavaScript (Node), R, HTML and CSS. Code, terminal, graph and diagram blocks are in
+the bar's block menu. In a note with code, the menu at the bottom of the window runs all of it or restarts the session. Each note has one session per language, so variables
 carry from block to block (in C++, only includes, types and functions). Results last while the note is open; a PDF keeps
 them. Code runs with your full permissions, so only run code you trust. Settings → Code sets line numbers, text size, whether long
 lines wrap or scroll, the language of new blocks, and when a

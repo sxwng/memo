@@ -162,39 +162,44 @@ private let physics = """
 private let course = "# Limits\nThe kernel is here.\n## One-sided $x \\to 0^+$\ntext\n#### Deep ==🟢part==\n" + String(repeating: "line\n", count: 80) + "# Next [Other]\n" + String(repeating: "line\n", count: 80) + "## Last\nend"
 
 @MainActor let panelTests: [TestCase] = [
-    test("Panel", "the outline has every heading, goes to one, and marks where you are") { t in
+    test("Outline", "the sidebar lists the headings, goes to one, and marks where you are") { t in
         try t.put("Other.md", "x")
         let editor = try await t.open("N", course)
-        t.equal(await t.count(editor, "#panel[hidden]"), 1, "closed at first")
-        let wide = await t.js(editor, "return document.getElementById('scroll').clientWidth") as? Int ?? 0
-        await t.key("o", 31, [.command, .option]); await t.pause(200)
-        t.equal(t.w.panel, .outline)
-        t.equal(await texts(t, editor, ".panel-heading"), ["Limits", "One-sided x→0+", "Deep part", "Next Other", "Last"])
-        t.equal(await t.js(editor, "return [...document.querySelectorAll('.panel-heading')].map((e) => e.style.getPropertyValue('--level')).join('')") as? String, "01201")
-        t.equal(await t.js(editor, "return document.getElementById('scroll').clientWidth") as? Int, wide - 280, "beside the note, not over it")
-        await t.click(editor, "document.querySelectorAll('.panel-heading')[3]")
+        t.equal(t.w.sidebarView, .notes, "the notes at first")
+        await t.key("o", 31, [.command, .option])
+        try await t.wait("the outline") { editor.outline.count == 5 }
+        t.equal(t.w.sidebarView, .outline)
+        t.equal(editor.outline.map(\.title), ["Limits", "One-sided x→0⁺", "Deep part", "Next Other", "Last"])
+        t.equal(editor.outline.map(\.depth), [1, 2, 4, 1, 2])
+        if let window = t.windowPicture() { t.save(window, "outline") }
+        editor.goToHeading(3); await t.pause(250)
         let at = await t.js(editor, "const h = v.state.selection.main.head, c = v.coordsAtPos(h); return v.state.doc.lineAt(h).text + (c.top >= 0 && c.top < 120)") as? String
         t.equal(at, "# Next [Other]true")
-        t.equal(await texts(t, editor, ".panel-heading.on"), ["Next Other"])
+        t.equal(editor.outlineAt, 3)
         await t.js(editor, "document.getElementById('scroll').scrollTo(0, 1e6); await new Promise((r) => setTimeout(r, 300))")
-        t.expect(["Last", "Next Other"].contains((await texts(t, editor, ".panel-heading.on")).first ?? ""), "")
+        t.expect([3, 4].contains(editor.outlineAt), "\(editor.outlineAt)")
         await t.js(editor, "document.getElementById('scroll').scrollTo(0, 0); await new Promise((r) => setTimeout(r, 300))")
-        t.equal(await texts(t, editor, ".panel-heading.on"), ["Limits"], "follows scrolling when the cursor is out of sight")
+        t.equal(editor.outlineAt, 0, "follows scrolling when the cursor is out of sight")
         await t.js(editor, "v.dispatch({changes: {from: 0, insert: '# New\\n'}, userEvent: 'input.type'})")
-        try await t.wait("the new heading") { await texts(t, editor, ".panel-heading").first == "New" }
-        await t.click(editor, "document.querySelector('.panel-close')")
-        t.equal(t.w.panel, nil)
-        t.equal(await t.count(editor, "#panel[hidden]"), 1)
+        try await t.wait("the new heading") { editor.outline.first?.title == "New" }
+        let other = try await t.open("M", "no headings")
+        await t.pause(200)
+        t.equal(other.outline, [])
+        await t.key("o", 31, [.command, .option])
+        t.equal(t.w.sidebarView, .notes, "the shortcut goes back to the notes")
+        t.w.perform(.toggleSidebar); t.w.perform(.outline)
+        t.expect(t.w.showsOutline, "and brings back a hidden sidebar")
+        await t.quit(); t.launch()
+        t.equal(t.w.sidebarView, .outline, "kept through a relaunch")
     },
-    test("Panel", "a heading in a collapsed section is shown, and an empty outline says what to do") { t in
+    test("Outline", "a heading in a collapsed section is shown") { t in
         let editor = try await t.open("N", "# A\n## B\ntext\n# C\nend")
         t.w.perform(.outline)
+        try await t.wait("the outline") { editor.outline.count == 3 }
         await t.js(editor, "memo.command('foldAll')"); await t.pause(100)
-        await t.click(editor, "document.querySelectorAll('.panel-heading')[1]")
+        editor.goToHeading(1); await t.pause(200)
         t.expect(await t.visible(editor).contains("B"), "")
         t.equal(await t.js(editor, "return v.state.doc.lineAt(v.state.selection.main.head).text") as? String, "## B")
-        let empty = try await t.open("M", "no headings"); await t.pause(100)
-        t.equal(await t.count(empty, ".panel-empty"), 1, "open in the next note too")
     },
     test("Panel", "definitions: the terms on the page, then all of them, and a search") { t in
         try t.put("MATH/Terms.md", "Kernel, $k$:: what is sent to **zero**\nUnused:: not on the page\n$\\sigma$:: a permutation\nTable word:: in a cell\n")
@@ -202,10 +207,14 @@ private let course = "# Limits\nThe kernel is here.\n## One-sided $x \\to 0^+$\n
         let editor = try await t.open("MATH/N", "# The kernel\nOne kernel, $\\sigma + 1$.\nImage:: what comes out\n\n| table word |\n| --- |\n\nend")
         try await t.wait("the definitions") { await t.count(editor, ".md-term") > 1 }
         await t.key("l", 37, [.command, .option]); await t.pause(200)
-        t.equal(await texts(t, editor, ".panel-term .card-names"), ["Kernel, k", "σ", "Image", "Table word"], "in the order of the page")
-        t.equal(await texts(t, editor, ".panel-term .panel-from"), ["MATH › Terms", "MATH › Terms", "This note", "MATH › Terms"])
+        t.equal(await texts(t, editor, ".panel-term .card-names"), ["Image", "Kernel, k", "σ", "Table word"], "from A to Z")
+        t.equal(await texts(t, editor, ".panel-term .panel-from"), ["This note", "MATH › Terms", "MATH › Terms", "MATH › Terms"])
+        await t.js(editor, "const s = document.querySelector('.panel-order'); s.value = 'note'; s.dispatchEvent(new Event('change'))")
+        t.equal(await texts(t, editor, ".panel-term .card-names"), ["Kernel, k", "σ", "Image", "Table word"], "or in the order of the note")
+        t.equal(t.w.panelSort, "note")
         if let page = await t.pagePicture(editor) { t.save(page, "panel-definitions") }
         await t.click(editor, "document.querySelectorAll('.panel-scope button')[1]")
+        t.equal(await t.js(editor, "return document.querySelector('.panel-order').offsetWidth") as? Int, 0, "all notes are always by course")
         t.equal(await texts(t, editor, ".panel-course"), ["MATH", "BIO"], "this course first")
         t.equal(await texts(t, editor, ".panel-term .card-names"), ["Image", "Kernel, k", "σ", "Table word", "Unused", "Énzyme"])
         await t.click(editor, "document.querySelector('.panel-filter')")
@@ -232,10 +241,12 @@ private let course = "# Limits\nThe kernel is here.\n## One-sided $x \\to 0^+$\n
         t.equal(await t.text(editor), "a kernel\nKernel:: sent to zero\n\nend")
         try await t.wait("it in the panel") { await texts(t, editor, ".panel-term .panel-meaning") == ["sent to zero"] }
         try t.put("Other.md", "End:: the last line")
-        try await t.wait("one from another note") { await texts(t, editor, ".panel-term .card-names") == ["Kernel", "End"] }
+        try await t.wait("one from another note") { await texts(t, editor, ".panel-term .card-names") == ["End", "Kernel"] }
         t.w.settings.value.definitions = false; await t.pause(200)
-        t.equal(t.w.shownPanel, .outline); t.expect(!t.w.canPerform(.definitions), "")
-        t.equal(await t.js(editor, "return [...document.querySelectorAll('.panel-tabs button')].map((b) => b.offsetWidth > 0)") as? [Bool], [true, false])
+        t.expect(!t.w.definitionsShown && !t.w.canPerform(.definitions), "")
+        t.equal(await t.count(editor, "#panel[hidden]"), 1, "the panel goes away")
+        t.w.settings.value.definitions = true; await t.pause(200)
+        t.equal(await t.count(editor, "#panel[hidden]"), 0, "and comes back")
     },
     test("Panel", "long meanings are cut short, and many terms come in parts") { t in
         try t.put("Terms.md", (0..<150).map { "Word\(["a", "b", "c"][$0 % 3])x\($0):: meaning \($0)" }.joined(separator: "\n") + "\nLong one:: " + String(repeating: "word ", count: 400) + "\nNumbered::\n$$x \\label{a}$$\n")
@@ -259,17 +270,18 @@ private let course = "# Limits\nThe kernel is here.\n## One-sided $x \\to 0^+$\n
         try await t.wait("the terms", 20) { await t.count(editor, ".md-term") > 5 }
         let type = "const n = 20, t = performance.now(); for (let i = 0; i < n; i++) v.dispatch({changes: {from: 100, insert: 'x'}, userEvent: 'input.type'}); return (performance.now() - t) / n"
         let closed = await t.js(editor, type) as? Double ?? 999
-        for panel in [Command.outline, .definitions] {
+        for (panel, redraw) in [(Command.outline, "memo.setOutline(false); memo.setOutline(true)"), (.definitions, "memo.setPanel({kind: ''}); memo.setPanel({kind: 'definitions'})")] {
             t.w.perform(panel); await t.pause(400)
             let open = await t.js(editor, type) as? Double ?? 999
-            let drawing = await t.js(editor, "const t = performance.now(); memo.setPanel({kind: ''}); memo.setPanel({kind: k}); return performance.now() - t", ["k": panel.rawValue]) as? Double ?? 999
+            let drawing = await t.js(editor, "const t = performance.now(); \(redraw); return performance.now() - t") as? Double ?? 999
             print("note\ta key in 3000 lines: \(closed) ms, with the \(panel.rawValue) \(open) ms, and drawing that \(drawing) ms")
             t.expect(open < closed + 20 && drawing < 400, "\(panel.rawValue): a key took \(open) ms, and \(closed) ms with the panel closed; drawing it \(drawing) ms")
         }
     },
     test("Panel", "it stays as wide and as open as it was, through a relaunch") { t in
-        var editor = try await t.open("N", "# A\n\nend")
-        t.w.perform(.outline); await t.pause(150)
+        var editor = try await t.open("N", "# A\nKernel:: k\nend")
+        t.w.perform(.definitions); await t.pause(150)
+        await t.js(editor, "const s = document.querySelector('.panel-order'); s.value = 'note'; s.dispatchEvent(new Event('change'))")
         await t.js(editor, "const g = document.querySelector('.panel-grip'); g.setPointerCapture = () => {}; const x = g.getBoundingClientRect().left; for (const [n, d] of [['down', 0], ['move', -60], ['up', -60]]) g.dispatchEvent(new PointerEvent('pointer' + n, {clientX: x + d, pointerId: 1, bubbles: true}))")
         await t.pause(100)
         t.equal(t.w.panelWidth, 340)
@@ -277,19 +289,22 @@ private let course = "# Limits\nThe kernel is here.\n## One-sided $x \\to 0^+$\n
         editor = t.w.active!
         try await t.wait("the editor") { editor.isReady }
         await t.pause(150)
-        t.equal(t.w.panel, .outline)
-        t.equal(await t.js(editor, "return [document.getElementById('panel').offsetWidth, document.querySelectorAll('.panel-heading').length]") as? [Int], [340, 1])
+        t.expect(t.w.showsDefinitions, "open")
+        t.equal(await t.js(editor, "return [String(document.getElementById('panel').offsetWidth), document.querySelector('.panel-order').value]") as? [String], ["340", "note"])
     },
     test("Panel", "it looks right, light and dark, and in a narrow window") { t in
         try t.put("PHYS/Terms.md", "Work, $W$:: the energy a force moves, $W = \\int F \\cdot dx$\nMomentum, $p$::\n$$\np = mv\n$$\n")
         let editor = try await t.open("PHYS/Energy", "# Energy\nThe **work** done on a body changes its momentum $p$, by [#kinetic].\n\n$$\nK = \\frac{1}{2} m v^2 \\label{kinetic}\n$$\n\n## Potential energy\nNear the ground, $U = mgh$.\n\n$$\n\\begin{align}\nE &= K + U \\label{total} \\\\\n  &= \\frac{p^2}{2m} + mgh\n\\end{align}\n$$\n\n### Springs\nAs in [#total], the total stays the same.\n\n# Power\nPower:: work per unit of time\n\nend")
         try await t.wait("the definitions") { await t.count(editor, ".md-term") > 1 }
         await t.blur(editor)
-        for (panel, dark) in [(Command.outline, false), (.definitions, false), (.outline, true), (.definitions, true)] {
+        t.w.perform(.outline); t.w.perform(.definitions)
+        await t.pause(300)
+        let sizes = await t.js(editor, "const p = document.getElementById('panel').getBoundingClientRect(); return [...document.querySelectorAll('#panel *')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.right > p.right + 0.5 || r.left < p.left - 4.5); }).map((e) => e.className + ' ' + e.getBoundingClientRect().width + ' ' + getComputedStyle(e).minWidth)") as? [String] ?? ["?"]
+        t.equal(sizes, [], "everything in the panel fits in it")
+        for dark in [false, true] {
             t.w.settings.value.appearance = dark ? .dark : .light
-            if t.w.panel?.rawValue != panel.rawValue { t.w.perform(panel) }
-            await t.pause(250)
-            if let window = t.windowPicture() { t.save(window, "panel-\(panel.rawValue)-\(dark ? "dark" : "light")") }
+            await t.pause(300)
+            if let window = t.windowPicture() { t.save(window, "panel-\(dark ? "dark" : "light")") }
         }
         t.window.setContentSize(NSSize(width: 620, height: 500)); await t.pause(300)
         t.w.panelWidth = 480; await t.pause(150)

@@ -1,8 +1,6 @@
-// The panel beside the note: its outline, and what its terms mean.
-import { EditorView } from "@codemirror/view";
-import { headingsOf } from "./links.js";
+// The panel beside the note, which says what its terms mean.
 import { renderInline, renderNote } from "./render.js";
-import { showLine, usesHere } from "./preview.js";
+import { usesHere } from "./preview.js";
 import { definitionsOnPage, termsOf } from "./uses.js";
 import { defining } from "./terms.js";
 import { context } from "./context.js";
@@ -18,31 +16,32 @@ const plain = (name) => fold(name.replace(/[$\\{}*_=`~]/g, "")).trim();
 const shownPath = (path) => path.replaceAll("/", " › ");
 
 /**
- * `view()` gives the editor and `scroller` what the note scrolls in. `go(definition)` opens a definition, `follow(link, folder)`
+ * `view()` gives the editor. `go(definition)` opens a definition, `follow(link, folder)`
  * a link in one, `define()` starts one at the cursor, and `figure` draws graphs and diagrams.
  */
-export function makePanel({ root, scroller, view, figure, go, follow, define }) {
-  let kind = "", everywhere = false, timer = 0, drawn = "", headings = [], limit = AT_ONCE;
+export function makePanel({ root, view, figure, go, follow, define }) {
+  let open = false, everywhere = false, byName = true, timer = 0, drawn = "", limit = AT_ONCE;
   const opened = new Set(), bodies = new Map();
 
-  const grip = make(root, "div", "panel-grip"), top = make(root, "div", "panel-top"), tabs = make(top, "div", "panel-tabs");
-  tabs.setAttribute("role", "tablist");
-  const choose = (next) => { set({ kind: next }); send("panel", { kind: next }); };
-  const buttons = Object.fromEntries([["outline", "Outline"], ["definitions", "Definitions"]].map(([id, label]) => {
-    const button = tool(tabs, label, "", () => choose(id));
-    button.setAttribute("role", "tab");
-    return [id, button];
-  }));
-  const shut = tool(top, "×", "Close", () => choose(""), "panel-close");
+  const grip = make(root, "div", "panel-grip"), top = make(root, "div", "panel-top");
+  make(top, "div", "panel-title", "Definitions");
+  const shut = tool(top, "×", "Close", () => { set({ kind: "" }); send("panel", { kind: "" }); }, "panel-close");
   shut.setAttribute("aria-label", "Close panel");
 
   const tools = make(root, "div", "panel-tools"), scope = make(tools, "div", "panel-scope");
   const here = tool(scope, "This note", "Terms this note uses or defines", () => show(false)), all = tool(scope, "All notes", "Every term with a definition", () => show(true));
   tool(tools, "+", "New definition, of the word at the cursor", define, "panel-add").setAttribute("aria-label", "New definition");
-  const filter = make(tools, "input", "panel-filter");
+  const find = make(tools, "div", "panel-find"), filter = make(find, "input", "panel-filter");
   Object.assign(filter, { type: "search", placeholder: "Find a term", spellcheck: false });
   filter.setAttribute("aria-label", "Find a term");
   filter.addEventListener("input", () => { limit = AT_ONCE; draw(); });
+  // How the terms of this note are listed. All notes' are always by course, then from A to Z.
+  const order = make(find, "select", "panel-order");
+  order.title = "Sort the terms";
+  order.setAttribute("aria-label", "Sort the terms");
+  order.add(new Option("A–Z", "name"));
+  order.add(new Option("Order in note", "note"));
+  order.addEventListener("change", () => { byName = order.value == "name"; send("panel", { sort: order.value }); draw(); });
   filter.addEventListener("keydown", (e) => {
     if (e.key != "Escape") return;
     e.preventDefault();
@@ -51,48 +50,17 @@ export function makePanel({ root, scroller, view, figure, go, follow, define }) 
   const list = make(root, "div", "panel-list");
   function show(everything) { everywhere = everything; limit = AT_ONCE; draw(); list.scrollTop = 0; }
 
-  /** Shows a part of the panel, or with kind "" none of it. */
-  function set({ kind: next = kind, width }) {
+  /** Shows the panel ("definitions") or hides it (""), and sets its width and order. */
+  function set({ kind, width, sort }) {
     if (width) document.documentElement.style.setProperty("--panel", width + "px");
-    if (next == kind) return;
-    kind = next;
-    root.hidden = !kind;
+    if (sort && (sort == "name") != byName) { byName = sort == "name"; order.value = sort; drawn = ""; draw(); }
+    if (kind == null || !!kind == open) return;
+    open = !!kind;
+    root.hidden = !open;
     drawn = "";
     draw();
     list.scrollTop = 0;
     view().requestMeasure();
-  }
-
-  // MARK: outline
-
-  function drawOutline() {
-    headings = headingsOf(view().state.doc.toString());
-    const above = [];
-    let html = "";
-    headings.forEach(({ text, depth }, i) => {
-      while (above.length && above[above.length - 1] >= depth) above.pop();
-      html += `<button type="button" class="panel-heading" data-at="${i}" style="--level:${above.length}">${renderInline(text, { folder: context.folder, index: context.index })}</button>`;
-      above.push(depth);
-    });
-    put(html || '<div class="panel-empty">The headings of this note show here. Start a line with # and a space to make one.</div>');
-    follows();
-  }
-  /** Marks the heading the cursor is under, or when the cursor has been scrolled away, the one at the top of the page. */
-  function follows() {
-    if (kind != "outline" || !headings.length) return;
-    const v = view(), { head } = v.state.selection.main, box = scroller.getBoundingClientRect(), block = v.lineBlockAt(head), y = v.documentTop + block.top;
-    const pos = y + block.height > box.top && y < box.bottom ? head : v.lineBlockAtHeight(box.top + 40 - v.documentTop).from;
-    let at = -1;
-    while (at + 1 < headings.length && headings[at + 1].from <= pos) at++;
-    const old = list.querySelector(".on"), now = list.children[at];
-    if (old == now) return;
-    old?.classList.remove("on");
-    old?.removeAttribute("aria-current");
-    if (!now?.dataset.at) return;
-    now.classList.add("on");
-    now.setAttribute("aria-current", "true");
-    if (now.offsetTop < list.scrollTop) list.scrollTop = now.offsetTop - 6;
-    else if (now.offsetTop + now.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = now.offsetTop + now.offsetHeight - list.clientHeight + 6;
   }
 
   // MARK: definitions
@@ -114,6 +82,7 @@ export function makePanel({ root, scroller, view, figure, go, follow, define }) 
   function drawDefinitions() {
     const { doc } = view().state, wanted = plain(filter.value);
     here.classList.toggle("on", !everywhere);
+    order.hidden = everywhere;
     all.classList.toggle("on", everywhere);
     const found = (d) => !wanted || d.names.some((n) => plain(n).includes(wanted)) || fold(d.body).includes(wanted);
     const every = termsOf(doc).definitions, mine = everywhere ? every : definitionsOnPage(doc, usesHere(doc));
@@ -128,7 +97,10 @@ export function makePanel({ root, scroller, view, figure, go, follow, define }) 
         if (top(d) != course) { course = top(d); html += `<div class="panel-course">${escapeHTML(course || "Not in a folder")}</div>`; }
         html += row(d);
       }
-    } else html = some.slice(0, limit).map(row).join("");
+    } else {
+      if (byName) some = some.map((d) => [plain(d.names[0]), d]).sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([, d]) => d);
+      html = some.slice(0, limit).map(row).join("");
+    }
     if (count > limit) html += `<button type="button" class="panel-more">Show ${Math.min(AT_ONCE, count - limit)} more of ${count - limit}</button>`;
     if (!count) html = `<div class="panel-empty">${wanted ? "No term matches." : everywhere ? "Nothing has a definition yet. Write a term, :: and a space, and then what it means." : "This note uses no terms with a definition. Write a term, :: and a space, and then what it means."}</div>`
       + (!everywhere && every.some(found) ? `<button type="button" class="panel-more" data-all>${wanted ? "Look in all notes" : "Show all notes’ terms"}</button>` : "");
@@ -160,29 +132,19 @@ export function makePanel({ root, scroller, view, figure, go, follow, define }) 
   function draw() {
     clearTimeout(timer);
     timer = 0;
-    if (!kind) return;
-    buttons.definitions.hidden = !defining.on;
-    for (const [id, button] of Object.entries(buttons)) { button.classList.toggle("on", id == kind); button.setAttribute("aria-selected", String(id == kind)); }
-    tools.hidden = kind != "definitions";
-    if (kind == "outline") drawOutline(); else drawDefinitions();
+    if (open && defining.on) drawDefinitions();
   }
-  const soon = () => { if (kind && !timer) timer = setTimeout(draw, WAIT); };
+  const soon = () => { if (open && !timer) timer = setTimeout(draw, WAIT); };
 
   list.addEventListener("mousedown", (e) => { if (e.target.closest("button, .md-link")) e.preventDefault(); }); // the keyboard stays where it is
   list.addEventListener("click", (e) => {
-    const heading = e.target.closest(".panel-heading"), term = e.target.closest(".panel-term"), more = e.target.closest(".panel-more"), d = term && shown[term.dataset.at];
-    if (heading) {
-      const i = Number(heading.dataset.at);
-      if (timer) draw(); // where headings are may have changed since
-      if (headings[i]) { showLine(view(), headings[i].from); follows(); }
-    } else if (more) { if (more.dataset.all != null) show(true); else { limit += AT_ONCE; draw(); } }
+    const term = e.target.closest(".panel-term"), more = e.target.closest(".panel-more"), d = term && shown[term.dataset.at];
+    if (more) { if (more.dataset.all != null) show(true); else { limit += AT_ONCE; draw(); } }
     else if (!d) return;
     else if (e.target.closest(".panel-from")) go(d);
     else if (e.target.closest(".panel-rest")) { if (!opened.delete(keyOf(d))) opened.add(keyOf(d)); term.classList.toggle("open"); shorten(); }
     else { const link = e.target.closest(".md-link"); if (link) { e.preventDefault(); follow(link.dataset.link || link.getAttribute("href"), folderOf(d)); } }
   });
-  let waiting = false;
-  scroller.addEventListener("scroll", () => { if (!waiting) { waiting = true; requestAnimationFrame(() => { waiting = false; follows(); }); } }, { passive: true });
 
   grip.addEventListener("pointerdown", (e) => {
     e.preventDefault();
@@ -194,5 +156,5 @@ export function makePanel({ root, scroller, view, figure, go, follow, define }) 
     grip.addEventListener("pointerup", up);
   });
 
-  return { set, draw, soon, watch: EditorView.updateListener.of((update) => { if (update.docChanged) soon(); else if (update.selectionSet) follows(); }) };
+  return { set, draw, soon };
 }

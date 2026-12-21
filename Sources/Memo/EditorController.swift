@@ -2,7 +2,9 @@ import AppKit
 import WebKit
 import UniformTypeIdentifiers
 
-struct NoteStats: Equatable { var words = 0, characters = 0; var selectedWords: Int?, selectedCharacters: Int? }
+struct NoteStats: Equatable { var words = 0, characters = 0; var selectedWords: Int?, selectedCharacters: Int?; var hasCode = false }
+/// A heading in the note's outline, as plain text, and its level: 1 for #, 2 for ## and so on.
+struct OutlineItem: Equatable { var title: String, depth: Int }
 
 /// Somewhere in a note to go to: the first time some words appear, a heading, or a line, counted from 1.
 enum Place { case words(String), heading(String), line(Int) }
@@ -10,6 +12,9 @@ enum Place { case words(String), heading(String), line(Int) }
 /// One open note: its page, its saving, and its code session.
 final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     @Published private(set) var stats = NoteStats()
+    /// The note's headings, and which one the cursor or page is at (-1 for above the first), while the sidebar shows them.
+    @Published private(set) var outline: [OutlineItem] = []
+    @Published private(set) var outlineAt = -1
     @Published private(set) var languages: [String] = []
     @Published private(set) var isRunning = false
     @Published private(set) var isReady = false
@@ -96,7 +101,10 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         case "stats":
             let selected = body["selected"] as? [String: Any]
             stats = NoteStats(words: body["words"] as? Int ?? 0, characters: body["characters"] as? Int ?? 0,
-                              selectedWords: selected?["words"] as? Int, selectedCharacters: selected?["characters"] as? Int)
+                              selectedWords: selected?["words"] as? Int, selectedCharacters: selected?["characters"] as? Int, hasCode: body["code"] as? Bool ?? false)
+        case "outline":
+            outline = (body["items"] as? [[String: Any]] ?? []).map { OutlineItem(title: $0["title"] as? String ?? "", depth: $0["depth"] as? Int ?? 1) }
+        case "outlineAt": outlineAt = body["at"] as? Int ?? -1
         case "run":
             guard let cell = body["cell"] as? String, let language = body["lang"] as? String, let code = body["code"] as? String else { return }
             touched = true
@@ -115,8 +123,9 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
             let scan = NoteScan(library.notes.contains(path) ? (try? library.read(path)) ?? "" : "")
             call("memo.headings(path, found)", ["path": path, "found": ["headings": scan.headings, "labels": scan.labels]])
         case "panel":
-            if let kind = body["kind"] as? String { workspace.panel = .init(rawValue: kind) }
+            if let kind = body["kind"] as? String { workspace.showsDefinitions = kind == "definitions" }
             if let width = body["width"] as? Int { workspace.panelWidth = width }
+            if let sort = body["sort"] as? String { workspace.panelSort = sort }
         case "pasteImage": paste(fallback: text)
         case "picture":
             guard let hash = body["hash"] as? String, let kind = body["kind"] as? String, let encoded = body["data"] as? String, let data = Data(base64Encoded: encoded) else { break }
@@ -134,6 +143,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         do { savedText = try library.read(path) } catch { workspace.show(error); savedText = "" }
         sendSettings()
         sendPanel()
+        sendOutline()
         let info = info()
         sentDefinitions = workspace.links.definitions
         call("memo.load(note)", ["note": ["text": savedText, "title": title, "path": path, "folder": folder, "notes": library.notes, "tags": tagNames, "definitions": sentDefinitions.map(\.message),
@@ -162,7 +172,13 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     }
     func sendTags() { call("memo.setTags(tags)", ["tags": tagNames]) }
     func sendNotes() { call("memo.setNotes(notes)", ["notes": library.notes]) }
-    func sendPanel() { call("memo.setPanel(look)", ["look": ["kind": workspace.shownPanel?.rawValue ?? "", "width": workspace.panelWidth]]) }
+    func sendPanel() { call("memo.setPanel(look)", ["look": ["kind": workspace.definitionsShown ? "definitions" : "", "width": workspace.panelWidth, "sort": workspace.panelSort]]) }
+    func sendOutline() { call("memo.setOutline(on)", ["on": workspace.showsOutline]) }
+    /// Goes to the heading that is number `i` in the outline.
+    func goToHeading(_ i: Int) {
+        call("memo.goToHeading(i)", ["i": i])
+        web.window?.makeFirstResponder(web)
+    }
     func sendSettings() {
         let s = workspace.settings.value, theme = workspace.settings.theme
         session.idleMinutes = s.codeIdleMinutes

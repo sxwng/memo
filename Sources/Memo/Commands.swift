@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// A key with modifiers, such as ⇧⌘F.
 struct Hotkey: Codable, Equatable, Hashable {
@@ -30,6 +31,20 @@ struct Hotkey: Codable, Equatable, Hashable {
         guard !flags.isDisjoint(with: [.command, .control, .option]),
               let key = event.characters(byApplyingModifiers: [])?.lowercased(), !key.isEmpty else { return nil }
         self.init(key, flags)
+    }
+}
+
+extension Hotkey {
+    /// The same for SwiftUI, which shows it in a menu of its own, such as those in the formatting bar.
+    var shortcut: KeyboardShortcut? {
+        guard let character = key.first else { return nil }
+        let names: [Character: KeyEquivalent] = ["\r": .return, "\t": .tab, "\u{1b}": .escape, " ": .space, "\u{7f}": .delete, "\u{f700}": .upArrow, "\u{f701}": .downArrow, "\u{f702}": .leftArrow, "\u{f703}": .rightArrow]
+        var modifiers: EventModifiers = []
+        if flags.contains(.command) { modifiers.insert(.command) }
+        if flags.contains(.shift) { modifiers.insert(.shift) }
+        if flags.contains(.option) { modifiers.insert(.option) }
+        if flags.contains(.control) { modifiers.insert(.control) }
+        return KeyboardShortcut(names[character] ?? KeyEquivalent(character), modifiers: modifiers)
     }
 }
 
@@ -68,8 +83,8 @@ enum Command: String, CaseIterable {
         case .search: "Search Notes"
         case .find: "Find in Note"
         case .toggleSidebar: "Show or Hide Sidebar"
-        case .outline: "Outline"
-        case .definitions: "Definitions"
+        case .outline: "Show or Hide Outline"
+        case .definitions: "Show or Hide Definitions"
         case .settings: "Settings…"
         case .bold: "Bold"
         case .italic: "Italic"
@@ -156,5 +171,5 @@ enum Command: String, CaseIterable {
         default: self == .find || self == .runBlock || self == .runAll
         }
     }
-    var needsNote: Bool { isEditing || [.closeTab, .nextTab, .previousTab, .exportPDF, .saveVersion, .history, .outline, .definitions, .stop, .restart].contains(self) }
+    var needsNote: Bool { isEditing || [.closeTab, .nextTab, .previousTab, .exportPDF, .saveVersion, .history, .definitions, .stop, .restart].contains(self) }
 }

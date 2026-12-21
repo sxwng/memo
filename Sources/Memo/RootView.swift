@@ -116,6 +116,7 @@ struct TabButton: View {
             Button("Close Tab") { workspace.close(tab.id) }
             Button("Close Other Tabs") { workspace.tabs.filter { $0.id != tab.id }.forEach { workspace.close($0.id) } }
             Divider()
+            Button("Export as PDF") { workspace.exportPDF(tab.path) }
             Button("Show in Finder") { workspace.showInFinder(.note(tab.path)) }
         }
         .accessibilityElement(children: .contain)
@@ -131,17 +132,18 @@ struct FormatBar: View {
     var theme: Theme
     @State private var choosingColor = false
 
-    private static let headings: [Command] = [.heading1, .heading2, .heading3, .body]
+    private static let headings: [Command] = [.body, .heading1, .heading2, .heading3, .quote]
+    private static let blocks: [Command] = [.codeBlock, .terminal, .graph, .diagram]
     private static let groups: [[(Command, String)]] = [
         [(.bold, "bold"), (.italic, "italic"), (.underline, "underline"), (.highlight, "highlighter"), (.strike, "strikethrough")],
-        [(.bullets, "list.bullet"), (.numbers, "list.number"), (.checkbox, "checkmark.square"), (.quote, "text.quote")],
-        [(.link, "link"), (.table, "tablecells"), (.math, "function"), (.codeBlock, "curlybraces"), (.terminal, "apple.terminal"), (.graph, "chart.xyaxis.line"), (.diagram, "point.3.connected.trianglepath.dotted")],
+        [(.bullets, "list.bullet"), (.numbers, "list.number"), (.checkbox, "checkmark.square")],
+        [(.link, "link"), (.table, "tablecells"), (.math, "function")],
     ]
 
     var body: some View {
         HStack(spacing: 1) {
             Menu {
-                ForEach([Command.body, .heading1, .heading2, .heading3], id: \.self) { command in Button(command.title) { workspace.perform(command) } }
+                ForEach(Self.headings, id: \.self, content: menuItem)
                 Divider()
                 ForEach([Command.fold, .foldAll], id: \.self) { command in Button(command.title) { workspace.perform(command) } }
             } label: { Image(systemName: "textformat.size").font(.system(size: 13)) }
@@ -154,15 +156,16 @@ struct FormatBar: View {
                     if command == .highlight { highlightColors }
                 }
             }
+            // Code, terminals, graphs and diagrams: blocks of their own, in one menu.
+            Menu { ForEach(Self.blocks, id: \.self, content: menuItem) } label: { Image(systemName: "square.stack.3d.up").font(.system(size: 12.5)) }
+                .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Insert a block").padding(.horizontal, 4)
+                .disabled(!workspace.canPerform(.codeBlock))
+                .tip("blocks", Self.blocks.map { TipLine($0, settings) }, tips)
             Spacer(minLength: 8)
             if editor.isRunning { button(.stop, "stop.fill", on: true) }
             button(.history, "clock.arrow.circlepath")
-            button(.runAll, "play")
-            button(.exportPDF, "arrow.down.doc")
-            Rectangle().fill(theme.line).frame(width: 1, height: 16).padding(.horizontal, 5)
-            // These open the panel below them.
-            if settings.value.definitions { button(.definitions, "character.book.closed", on: workspace.shownPanel == .definitions) }
-            button(.outline, "list.bullet.indent", on: workspace.shownPanel == .outline)
+            // It opens the panel below it.
+            if settings.value.definitions { button(.definitions, "character.book.closed", on: workspace.definitionsShown) }
         }
         .padding(.horizontal, 10).frame(height: 34)
         .ruled(.bottom, theme)
@@ -177,6 +180,11 @@ struct FormatBar: View {
             .popover(isPresented: $choosingColor, arrowEdge: .bottom) {
                 HighlightColors(theme: theme, current: settings.value.highlightColor) { choosingColor = false; workspace.highlight($0) }
             }
+    }
+    /// A command in one of the bar's menus, with its shortcut.
+    private func menuItem(_ command: Command) -> some View {
+        Button(command.title) { workspace.perform(command) }
+            .keyboardShortcut(settings.hotkey(command).shortcut)
     }
     private func button(_ command: Command, _ symbol: String, on: Bool = false) -> some View {
         IconButton(symbol: symbol, help: command.title, theme: theme, size: 12.5, on: on, systemTip: false) { tips.dismiss(); workspace.perform(command) }
@@ -193,11 +201,13 @@ struct StatusBar: View {
     var body: some View {
         let stats = editor.stats, s = settings.value
         HStack(spacing: 12) {
-            if !editor.languages.isEmpty {
+            if !editor.languages.isEmpty || stats.hasCode {
                 Menu {
-                    Button("Restart Code Session") { workspace.perform(.restart) }
+                    Button(Command.runAll.title) { workspace.perform(.runAll) }
+                        .keyboardShortcut(settings.hotkey(.runAll).shortcut)
+                    Button("Restart Code Session") { workspace.perform(.restart) }.disabled(editor.languages.isEmpty)
                 } label: {
-                    Text("\(editor.languages.joined(separator: ", ")) \(editor.isRunning ? "running" : "ready")").font(.system(size: 11))
+                    Text(editor.languages.isEmpty ? "Code" : "\(editor.languages.joined(separator: ", ")) \(editor.isRunning ? "running" : "ready")").font(.system(size: 11))
                 }.menuStyle(.borderlessButton).fixedSize().help("Imports and variables are kept until this note is closed\(Settings.idleTime(s.codeIdleMinutes).map { " or left alone for \($0)" } ?? "")")
             }
             LinkedFrom(links: workspace.links, path: editor.path, theme: theme)

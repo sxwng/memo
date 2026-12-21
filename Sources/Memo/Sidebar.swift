@@ -22,7 +22,19 @@ struct Sidebar: View {
                 IconButton(symbol: "square.and.pencil", help: "New note", theme: theme) { workspace.perform(.newNote) }
                 IconButton(symbol: "sidebar.left", help: "Hide sidebar", theme: theme) { workspace.perform(.toggleSidebar) }
             }.frame(height: 38).padding(.trailing, 8)
+            SidebarViews(theme: theme)
+            if workspace.sidebarView == .outline { OutlineList(theme: theme) } else { notes(theme) }
 
+            HStack {
+                IconButton(symbol: "gearshape", help: "Settings", theme: theme, size: 13) { workspace.showSettings = true }
+                Spacer()
+            }.padding(.horizontal, 8).padding(.vertical, 6)
+        }
+        .background(theme.side)
+        .onChange(of: workspace.searchFocus) { searching = true }
+    }
+
+    @ViewBuilder private func notes(_ theme: Theme) -> some View {
             HStack(spacing: 5) {
                 Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(theme.muted)
                 TextField("Search", text: $search.query, prompt: Text("")).textFieldStyle(.plain).font(.system(size: 13)).focused($searching)
@@ -44,14 +56,6 @@ struct Sidebar: View {
                 SortMenu(sorting: $workspace.sorting, theme: theme)
                 tree(theme)
             }
-
-            HStack {
-                IconButton(symbol: "gearshape", help: "Settings", theme: theme, size: 13) { workspace.showSettings = true }
-                Spacer()
-            }.padding(.horizontal, 8).padding(.vertical, 6)
-        }
-        .background(theme.side)
-        .onChange(of: workspace.searchFocus) { searching = true }
     }
 
     private func tree(_ theme: Theme) -> some View {
@@ -77,6 +81,84 @@ struct Sidebar: View {
                 .padding(8)
             }
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(theme.accent, lineWidth: rootTargeted ? 2 : 0).padding(4).allowsHitTesting(false))
+        }
+    }
+}
+
+/// Switches the sidebar between the notes and the open note's outline.
+struct SidebarViews: View {
+    @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var settings: SettingsStore
+    var theme: Theme
+    static let height: CGFloat = 32
+
+    var body: some View {
+        HStack(spacing: 2) {
+            tab(.notes, "Notes", "Your notes and folders")
+            tab(.outline, "Outline", "The headings of the open note (\(settings.hotkey(.outline).label))")
+            Spacer(minLength: 0)
+        }.padding(.horizontal, 10).frame(height: Self.height).padding(.bottom, 4)
+    }
+    private func tab(_ view: Workspace.SidebarView, _ label: String, _ help: String) -> some View {
+        let on = workspace.sidebarView == view
+        return Button { workspace.sidebarView = view } label: {
+            Text(label).font(.system(size: 12.5, weight: on ? .semibold : .regular)).foregroundStyle(on ? theme.text : theme.muted)
+                .padding(.horizontal, 9).frame(height: 24).background(on ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(help).accessibilityAddTraits(on ? [.isSelected, .isHeader] : [])
+    }
+}
+
+/// The open note's headings. A click goes to one; the one you are at is marked.
+struct OutlineList: View {
+    @EnvironmentObject var workspace: Workspace
+    var theme: Theme
+
+    var body: some View {
+        if let editor = workspace.active, workspace.history == nil { Headings(editor: editor, theme: theme) } else {
+            Text("Open a note to see its headings.").note(theme).padding(.horizontal, 20).padding(.vertical, 8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private struct Headings: View {
+        @ObservedObject var editor: EditorController
+        var theme: Theme
+        var body: some View {
+            let items = editor.outline
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 1) {
+                        // Each level is indented once below the nearest heading above it of a higher level.
+                        ForEach(Array(levels(items).enumerated()), id: \.offset) { i, level in
+                            HeadingRow(title: items[i].title, level: level, on: i == editor.outlineAt, theme: theme) { editor.goToHeading(i) }.id(i)
+                        }
+                        if items.isEmpty {
+                            Text("This note has no headings yet. Start a line with # and a space to make one.").note(theme).padding(.horizontal, 12).padding(.vertical, 4)
+                        }
+                    }.padding(8)
+                }
+                .onChange(of: editor.outlineAt) { if editor.outlineAt >= 0 { withAnimation(.easeOut(duration: 0.12)) { scroll.scrollTo(editor.outlineAt) } } }
+            }
+        }
+        private func levels(_ items: [OutlineItem]) -> [Int] {
+            var above: [Int] = []
+            return items.map { item in
+                while let last = above.last, last >= item.depth { above.removeLast() }
+                defer { above.append(item.depth) }
+                return above.count
+            }
+        }
+    }
+
+    private struct HeadingRow: View {
+        var title: String, level: Int, on: Bool, theme: Theme, go: () -> Void
+        @State private var hovering = false
+        var body: some View {
+            Button(action: go) {
+                Text(title).font(.system(size: 13, weight: level == 0 ? .medium : .regular)).foregroundStyle(on ? theme.accentWords : level == 0 ? theme.text : theme.muted)
+                    .lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, CGFloat(level) * 14 + 8).padding(.trailing, 6).padding(.vertical, 4)
+                    .background(on ? theme.selected : hovering ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
+            }.buttonStyle(.plain).onHover { hovering = $0 }.accessibilityAddTraits(on ? .isSelected : [])
         }
     }
 }
@@ -157,7 +239,10 @@ struct SidebarRow: View {
             if ref.isFolder {
                 Button("New Note Here") { workspace.newNote(in: ref.path) }
                 Button("New Folder Here") { workspace.newFolder(in: ref.path) }
-            } else { Button("Open in New Tab") { workspace.open(ref.path, newTab: true) } }
+            } else {
+                Button("Open in New Tab") { workspace.open(ref.path, newTab: true) }
+                Button("Export as PDF") { workspace.exportPDF(ref.path) }
+            }
             Divider()
             Button(ref.isFolder ? "Rename or Change Color…" : "Rename…") { workspace.options = ref }
             Button("Show in Finder") { workspace.showInFinder(ref) }

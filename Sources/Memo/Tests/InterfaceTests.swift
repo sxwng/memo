@@ -483,10 +483,10 @@ import SwiftUI
         tips.enter("headings")
         let headings = span(await under("headings"))
         t.expect((headings?.lowerBound ?? -1) >= 0 && headings?.contains(32) == true, "the first button's: \(String(describing: headings))")
-        tips.enter("exportPDF")
+        tips.enter("definitions")
         let pdf = span(await under("pdf"))
         t.expect((pdf?.upperBound ?? 9999) < t.window.frame.width && pdf?.contains(1097) == true, "the last button's stays inside the window: \(String(describing: pdf))")
-        for (groupStart, id) in [(80, "bold"), (225, "bullets"), (343, "link"), (502, "diagram"), (1071, "runAll")] {
+        for (groupStart, id) in [(80, "bold"), (225, "bullets"), (330, "link"), (430, "blocks"), (1071, "history")] {
             tips.enter(id)
             let found = span(await under(id))
             t.expect(found?.contains(CGFloat(groupStart)) == true, "\(id): \(String(describing: found))")

@@ -28,6 +28,7 @@ import { termsOf, readDefinitions } from "./uses.js";
 import { definitionAt, defining } from "./terms.js";
 import { makeCard } from "./card.js";
 import { makePanel } from "./panel.js";
+import { makeOutline } from "./outline.js";
 import { labelKey, freshLabel } from "./equations.js";
 import { send } from "./bridge.js";
 import { smallestChange } from "./text.js";
@@ -310,6 +311,12 @@ function run(node) {
   return true;
 }
 
+/** Whether the note has a block that runs, for the code menu at the bottom of the window. */
+const coded = new WeakMap();
+function hasCode(doc) {
+  if (!coded.has(doc)) coded.set(doc, /^\s*(`{3,}|~{3,})/m.test(doc.toString()) && runnableBlocks().length > 0);
+  return coded.get(doc);
+}
 const runnableBlocks = () => blocksIn(view.state).filter((n) => n.name == "FencedCode" && runnable(readFence(n, slice).info));
 
 function runHere(advance) {
@@ -354,7 +361,7 @@ function sendStats() {
   clearTimeout(statTimer);
   const { state } = view;
   const selected = state.selection.ranges.map((r) => state.sliceDoc(r.from, r.to)).join("\n");
-  send("stats", { ...counts(state.doc.toString()), selected: selected.trim() ? counts(selected) : null });
+  send("stats", { ...counts(state.doc.toString()), selected: selected.trim() ? counts(selected) : null, code: hasCode(state.doc) });
 }
 
 const watch = EditorView.updateListener.of((update) => {
@@ -407,7 +414,7 @@ function makeState(text) {
       spellcheck.of(spellAttributes()),
       EditorView.domEventHandlers({ paste: onPaste, keydown: () => { activity(); } }),
       watch,
-      panel.watch,
+      EditorView.updateListener.of((update) => { if (update.docChanged) { panel.soon(); outline.changed(); } else if (update.selectionSet) outline.follow(); }),
       pictures,
     ],
   });
@@ -527,6 +534,7 @@ window.memo = {
     else if (focus == "text" && !text) view.focus(); // otherwise the cursor would show the first line's symbols
     else $("scroll").focus({ preventScroll: true }); // so that the keys that scroll do
     panel.draw();
+    outline.set(outlineOn);
   },
   setInfo({ title, created, modified }) {
     if (title != null && document.activeElement != $("title")) $("title").textContent = title;
@@ -537,9 +545,13 @@ window.memo = {
     context.path = path; context.folder = folder;
     view.dispatch({ effects: redraw.of(null) });
   },
-  setNotes(notes) { if (setNotes(notes)) { view.dispatch({ effects: redraw.of(null) }); panel.soon(); } },
-  /** What the panel beside the note shows ("outline", "definitions" or "") and how wide it is. */
+  setNotes(notes) { if (setNotes(notes)) { view.dispatch({ effects: redraw.of(null) }); panel.soon(); outline.changed(); } },
+  /** Whether the panel beside the note shows ("definitions" or ""), how wide it is, and how it sorts ("name" or "note"). */
   setPanel(look) { panel.set(look); },
+  /** Whether the sidebar shows this note's outline, which the page then sends it. */
+  setOutline(on) { outlineOn = on; outline.set(on); },
+  /** Goes to the heading that is number `i` in the outline. */
+  goToHeading(i) { return outline.go(i); },
   /** The tags in use in all notes, to suggest. */
   setTags(tags) { context.tags = tags; },
   /** What is defined in all notes: {path, line, source, created}. This note's own are read as they are typed. */
@@ -661,7 +673,9 @@ function equationCard(label) {
   const row = ownEquations(view.state.doc).labels.get(labelKey(label));
   return row ? [{ names: [`Equation ${row.number}`], body: `$$${row.eq.shown}$$`, path: context.path, line: row.eq.line }] : [];
 }
-const panel = makePanel({ root: $("panel"), scroller: $("scroll"), view: () => view, figure, go, follow, define: () => { definition(view); view.focus(); } });
+let outlineOn = false;
+const outline = makeOutline({ view: () => view, scroller: $("scroll") });
+const panel = makePanel({ root: $("panel"), view: () => view, figure, go, follow, define: () => { definition(view); view.focus(); } });
 view = new EditorView({ state: makeState(""), parent: $("editor") });
 const card = makeCard({ area: $("editor"), figure, find: (id) => (id[0] == "=" ? equationCard(id.slice(1)) : termsOf(view.state.doc).get(id)), go, follow });
 // Equations change size once their fonts arrive: measure again, so clicks keep landing on the line under the pointer.

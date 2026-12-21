@@ -30,7 +30,7 @@ Derivative, $f'$:: how fast a function changes at each point
 
 Then rest the pointer on it anywhere, in this note or another: the derivative of $f(x) = x^2$ is $f'(x) = 2x$.
 
-The two buttons at the right end of the bar above open a panel beside the note: the book lists the terms this note uses and what they mean, and the other shows its headings.
+The book at the right end of the bar above lists the terms this note uses and what they mean. For the headings of a note, choose Outline at the top of the sidebar.
 
 Paste or drag in an image and it is saved in the `imgs` folder.
 

@@ -239,7 +239,7 @@ final class TestWindow: NSWindow {
     func row(_ ref: Ref) -> NSPoint {
         func shown(_ items: [Item]) -> [Ref] { w.sorting.sort(items).flatMap { [$0.ref] + (w.expanded.contains($0.ref.path) && $0.ref.isFolder ? shown($0.children) : []) } }
         let i = shown(library.items).firstIndex(of: ref) ?? 500
-        return NSPoint(x: 120, y: window.contentView!.bounds.height - (38 + 28 + SortMenu.height + 8 + 13 + CGFloat(i) * 27))
+        return NSPoint(x: 120, y: window.contentView!.bounds.height - (38 + SidebarViews.height + 4 + 28 + SortMenu.height + 8 + 13 + CGFloat(i) * 27))
     }
     var middleOfPage: NSPoint { let f = w.active!.web.convert(w.active!.web.bounds, to: nil); return NSPoint(x: f.midX, y: f.midY) }
 
