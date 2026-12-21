@@ -259,6 +259,22 @@ math-field.graph-field::part(content) { padding: 0 3px 0 0; }
 li[aria-selected] .cm-completionDetail { color: inherit; }
 .cm-completionMatchedText { text-decoration: none !important; font-weight: 650; }
 
+/* Definitions: the term in a line like "Eigenvalue:: …", its uses, and the card that says what they mean */
+.md-defined { font-weight: 680; }
+.md-term[data-first] { text-decoration: underline dotted var(--faint) 1.5px; text-underline-offset: 4px; }
+.katex [data-term][data-first]:not(.mtight), .katex[data-first] { background: radial-gradient(circle, var(--faint) 0.75px, transparent 1px) left bottom / 4px 2px repeat-x; }
+.katex[data-term], .katex [data-term] { cursor: help; }
+#card { position: fixed; z-index: 50; width: max-content; max-width: min(440px, calc(100vw - 16px)); padding: 11px 14px 9px; font-size: calc(var(--font-size) * 0.9); line-height: 1.5;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.2); cursor: auto; animation: card-in 0.1s ease-out; }
+@keyframes card-in { from { opacity: 0; } }
+.card-names { font-weight: 680; margin-bottom: 2px; }
+/* The meaning scrolls, and where it is from stays. A height of its own, as WebKit doesn't wrap text again for a scroll bar that comes from a flexible one. */
+.card-body { max-height: min(260px, calc(100vh - 130px)); overflow-y: auto; overflow-wrap: anywhere; } .card-body .md-link { cursor: pointer; } .card-body .md-image { max-height: 200px; }
+.card-empty { color: var(--muted); }
+.card-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--line); font: 12px/1.5 -apple-system, sans-serif; color: var(--muted); }
+.card-foot button { font: inherit; color: var(--accent-ink); background: none; border: none; padding: 0; cursor: pointer; text-align: left; }
+.card-foot button:hover { text-decoration: underline; text-underline-offset: 3px; }
+
 /* PDF pages */
 .print body { font-size: 11pt; line-height: 1.5; }
 .print #page { display: block; max-width: none; padding: 0; min-height: 0; }

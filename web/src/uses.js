@@ -1,0 +1,40 @@
+// Which definitions the open note sees, and where it uses them. Worked out again only when its text or they change.
+import { definitionsIn, Terms, usesIn } from "./terms.js";
+import { context } from "./context.js";
+
+const owns = new WeakMap(), uses = new WeakMap();
+let current = null; // {terms, own, key, others}
+
+/** Reads what the app knows of the definitions in all notes: {path, line, source, created}. */
+export function readDefinitions(list) {
+  return list.flatMap(({ path, line, source, created }) => {
+    const [first] = definitionsIn(source);
+    return first?.line == 1 ? [{ path, created, names: first.names, body: first.body, line, last: line + first.last - 1 }] : [];
+  });
+}
+
+/** The definitions this note can see, its own as they are being typed. */
+export function termsOf(doc) {
+  let own = owns.get(doc);
+  if (!own) owns.set(doc, (own = definitionsIn(doc.toString())));
+  // What its own say only matters here when it is an equation, which then stands for it.
+  const key = context.path + "\n" + own.map((d) => d.names.join(",") + (d.body[0] == "$" ? "=" + d.body : "")).join("\n");
+  if (current && current.key == key && current.others == context.definitions) {
+    if (current.doc != doc) own.forEach((d, i) => Object.assign(current.own[i], d));
+  } else {
+    const mine = own.map((d) => ({ ...d, path: context.path, created: 0 }));
+    const terms = new Terms([...mine, ...context.definitions.filter((d) => d.path != context.path)], context.path);
+    current = { terms, own: mine, key, others: context.definitions };
+  }
+  current.doc = doc;
+  return current.terms;
+}
+
+/** Where the note uses them, by line number (see usesIn). */
+export function usesOf(doc, isLink) {
+  const terms = termsOf(doc), old = uses.get(doc);
+  if (old && old.terms == terms && old.index == context.index) return old.found;
+  const found = usesIn(doc.iterLines(), terms, current.own, isLink);
+  uses.set(doc, { terms, index: context.index, found });
+  return found;
+}

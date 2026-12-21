@@ -21,6 +21,12 @@ Link to another note by putting its name in brackets, like [Welcome to Memo]. Ad
 
 Type # and a word for a tag, like #tutorial. Click it to find every note that has it.
 
+Put two colons after a word or symbol to say what it means:
+
+Derivative, $f'$:: how fast a function changes at each point
+
+Then rest the pointer on it anywhere, in this note or another: the derivative of $f(x) = x^2$ is $f'(x) = 2x$.
+
 Paste or drag in an image and it is saved in the `imgs` folder.
 
 | Shortcut | Does |

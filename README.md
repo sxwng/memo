@@ -31,6 +31,7 @@ for example to iCloud Drive; settings and versions go along.
 | `[Folder/Note]`, `[text](address)` | link to a note or website |
 | `[Note#Heading]`, `[#Heading]` | link to a heading, in another note or this one |
 | `#tag`, `#math/calculus` | tag, which may have levels |
+| `Eigenvalue, $\lambda$:: a number …` | definition: the meaning shows wherever the term is used |
 | `$x^2$`, or `$$` on lines of their own | LaTeX equation |
 | `` `code` ``, or ```` ``` ```` and a language | code |
 | `\| a \| b \|`, `> `, `---` | table, quote, divider |
@@ -44,6 +45,18 @@ for example to iCloud Drive; settings and versions go along.
   search box, tags and words can be combined.
 - Pasted images are copied to `imgs` and dragged ones moved there, named after the note: `bio_week_1_img1.png`.
 - Notes export to PDF.
+
+**Definitions.** `::` with a space after it gives a word, phrase, symbol or equation its meaning; `std::vector` stays text.
+Rest the pointer on the term in any note to see it, and click the note's name to go there.
+
+- Commas separate names for one thing. What is indented below, and an equation, graph, table, code or image right below,
+  belongs to the meaning.
+- ⇧⌘D shows what the term at the cursor means, or starts a definition if it has none.
+- Plurals and capitals don't matter, except in abbreviations (SET isn't set). The longest term wins. Nothing in code or links
+  counts. A single letter is a symbol, which only equations use.
+- With several definitions, the nearest is shown: this note's, its folder's, the rest of the course (top folder), then the
+  others, the oldest first. Symbols only have meanings from their own course.
+- The first use under each heading has a dotted underline.
 
 **Version history.** Memo saves versions as you edit, shows what changed, and restores any of them. Settings → Storage sets
 how often and how many. Past the limit, versions close together go first; ones you saved yourself stay. Versions hold text
@@ -84,3 +97,5 @@ website and phone app can't reach them.
 - `Resources/kernels`: the programs that run code blocks; `PROTOCOL.md` explains how Memo talks to them.
 - `findNote` and `findPlace` in `web/src/links.js` and `NoteIndex` in `Links.swift` must agree on what a link means, and
   `headingsOf` and `readTag` in `web/src` and `NoteScan` in `NoteLinks.swift` on what a heading and a tag are.
+- `web/src/terms.js` reads definitions and finds where terms are used; `card.js` shows them. `NoteScan` only collects the
+  lines that may define something.

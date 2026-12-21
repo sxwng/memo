@@ -7,8 +7,8 @@ import { history, isolateHistory, defaultKeymap, historyKeymap, undo, redo, sele
 import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 import { memoMarkdown, readFence, readTag, dedent, runnable, embedded, counts } from "./syntax.js";
-import { preview, blocksIn, placeCell, dropCell, cellPlaces, commitCell, showLine, showHeading } from "./preview.js";
-import { findPlace, headingsOf, headingText, headingKey } from "./links.js";
+import { preview, blocksIn, placeCell, dropCell, cellPlaces, commitCell, showLine, showHeading, usesHere } from "./preview.js";
+import { findPlace, resolveLink, headingsOf, headingText, headingKey } from "./links.js";
 import { cells, newCellId, resetCell, applyEvent, sessionCSS, restylePages, outputHTML, setFrameTheme } from "./output.js";
 import { context, setNotes, redraw } from "./context.js";
 import { renderNote } from "./render.js";
@@ -22,6 +22,9 @@ import { embedHTML, focusWhenShown, leaveBlock } from "./embed.js";
 import { pictures, setDrawers, resetPictures, setPicturesOn, pictureSaved } from "./pictures.js";
 import { graphPicture, setGraphTyping } from "./graph.js";
 import { diagramPicture } from "./diagram-model.js";
+import { termsOf, readDefinitions } from "./uses.js";
+import { splitDefinition } from "./terms.js";
+import { makeCard } from "./card.js";
 import { send } from "./bridge.js";
 import { smallestChange } from "./text.js";
 import * as command from "./commands.js";
@@ -172,6 +175,62 @@ function downPastEnd(v) {
   return true;
 }
 const endsInBlock = (state) => state.doc.length > 0 && blocksIn(state, Math.max(0, state.doc.length - 1)).some((n) => n.to >= state.doc.length);
+
+// MARK: definitions
+
+/** The equation around [from, to] in the text, with where its LaTeX starts, or null. */
+function equationAt(state, from, to) {
+  for (const side of [1, -1]) for (let n = syntaxTree(state).resolveInner(from, side); n; n = n.parent) {
+    if (n.name != "InlineMath" && n.name != "BlockMath") continue;
+    if (to > n.to) return null;
+    const source = state.sliceDoc(n.from, n.to), width = source.startsWith("$$") ? 2 : 1;
+    return { node: n, start: n.from + width, tex: source.slice(width, -width) };
+  }
+  return null;
+}
+/** The term at the cursor or in the selection, as {id, from}, or null. */
+function termHere(state) {
+  const { from, to } = state.selection.main, line = state.doc.lineAt(from), a = from - line.from, b = to - line.from;
+  const word = usesHere(state.doc).get(line.number)?.words.find((w) => a >= w.from && b <= w.to);
+  if (word) return { id: word.id, from: line.from + word.from };
+  const math = equationAt(state, from, to);
+  if (!math) return null;
+  const { parts, whole } = termsOf(state.doc).inMath(math.tex), all = from <= math.start && to >= math.start + math.tex.length;
+  const part = all ? null : parts.find((p) => from >= math.start + p.from && to <= math.start + p.to);
+  const id = part?.id || (from == to || all ? whole || (parts.length == 1 && parts[0].id) : 0);
+  return id ? { id, from: part ? math.start + part.from : math.node.from } : null;
+}
+/** Shows what the term at the cursor means. If it has no meaning yet, starts a definition of it below the paragraph. */
+function definition(v) {
+  const { state } = v, { doc } = state, { main } = state.selection, line = doc.lineAt(main.from);
+  if (command.fenceAt(state, main.from)) return false;
+  const head = splitDefinition(line.text);
+  if (head && main.to <= line.from + head.at + 2) { v.dispatch({ selection: { anchor: line.from + head.body } }); return true; }
+  const term = termHere(state);
+  if (term) {
+    v.dispatch({ effects: EditorView.scrollIntoView(term.from, { y: "nearest", yMargin: 40 }) });
+    v.requestMeasure({ read: () => v.coordsAtPos(term.from, 1), write: (rect) => { if (rect) card.open(term.id, rect); } });
+    return true;
+  }
+  const math = equationAt(state, main.from, main.to), word = main.empty && !math ? state.wordAt(main.head) : main;
+  let name = math ? (main.empty ? math.tex : state.sliceDoc(main.from, main.to).replace(/^\$+|\$+$/g, "")) : word ? state.sliceDoc(word.from, word.to) : "";
+  name = name.trim();
+  if (/\n|::/.test(name)) name = "";
+  if (name) name = math ? `$${name}$` : name[0].toUpperCase() + name.slice(1);
+  // Below everything that goes with this line: a definition takes in what is indented or drawn right under it.
+  const blocks = blocksIn(state);
+  let last = line.number;
+  while (last < doc.lines) {
+    const block = blocks.find((b) => b.from <= doc.line(last).to && b.to > doc.line(last).to);
+    if (block) last = doc.lineAt(block.to).number;
+    else if (doc.line(last + 1).text.trim() && !/^#{1,6}[ \t]/.test(doc.line(last + 1).text)) last++;
+    else break;
+  }
+  const at = doc.line(last), text = (at.length ? "\n" : "") + name + ":: ";
+  v.dispatch({ changes: { from: at.to, insert: text }, selection: { anchor: at.to + text.length - (name ? 0 : 3) }, userEvent: "input.format", scrollIntoView: true });
+  v.focus();
+  return true;
+}
 
 // MARK: running code
 
@@ -378,7 +437,7 @@ const COMMANDS = {
   heading1: command.heading(1), heading2: command.heading(2), heading3: command.heading(3), body: command.heading(0),
   bullets: command.list("bullet"), numbers: command.list("number"), checkbox: command.list("check"), quote: command.quote,
   fold: foldHere, foldAll,
-  table: command.insertTable, codeBlock: command.insertCode("python"), terminal: command.insertCode("terminal"), graph: insertEmbed("graph"), diagram: insertEmbed("diagram"),
+  table: command.insertTable, codeBlock: command.insertCode("python"), terminal: command.insertCode("terminal"), graph: insertEmbed("graph"), diagram: insertEmbed("diagram"), definition,
   runBlock: () => runHere(false), runAll,
   find: (v) => { openSearchPanel(v); return true; },
   undo, redo, selectAll,
@@ -395,8 +454,9 @@ function replaceText(text, annotations = [external.of(true), Transaction.addToHi
 
 window.memo = {
   /** Opens a note in this page. */
-  load({ text, title, path, folder, notes, tags, created, modified, focus, pictures: known }) {
+  load({ text, title, path, folder, notes, tags, definitions, created, modified, focus, pictures: known }) {
     context.path = path; context.folder = folder; context.tags = tags;
+    context.definitions = readDefinitions(definitions);
     resetPictures(known);
     setNotes(notes);
     setFrameTheme({ base: "memo://files/" + folder.split("/").filter(Boolean).map((p) => encodeURIComponent(p) + "/").join("") });
@@ -418,6 +478,8 @@ window.memo = {
   setNotes(notes) { if (setNotes(notes)) view.dispatch({ effects: redraw.of(null) }); },
   /** The tags in use in all notes, to suggest. */
   setTags(tags) { context.tags = tags; },
+  /** What is defined in all notes: {path, line, source, created}. This note's own are read as they are typed. */
+  setDefinitions(list) { context.definitions = readDefinitions(list); view.dispatch({ effects: redraw.of(null) }); },
   /** The headings of another note, which askHeadings asked for. */
   headings(path, list) { asked.get(path)?.(list); asked.delete(path); },
   setText(text) { replaceText(text); },
@@ -454,6 +516,7 @@ window.memo = {
     view.requestMeasure();
   },
   command(name) {
+    card.close();
     const block = document.activeElement?.closest?.(".memo-embed")?.memoBlock, writing = document.activeElement?.tagName == "TEXTAREA";
     if (block && !writing) {
       const answer = block.command?.(name);
@@ -463,7 +526,7 @@ window.memo = {
     if (typingElsewhere()) {
       if (name == "undo" || name == "redo") { document.execCommand(name); return true; }
       if (name == "selectAll") { const el = document.activeElement; if (el.select) el.select(); else getSelection().selectAllChildren(el); return true; }
-      if (["bold", "italic", "underline", "highlight", "strike", "code"].includes(name)) return false;
+      if (["bold", "italic", "underline", "highlight", "strike", "code", "definition"].includes(name)) return false;
     }
     commitCell();
     return COMMANDS[name]?.(view) ?? false;
@@ -508,12 +571,18 @@ window.memo = {
     return renderNote(view.state.doc.toString(), context, outputs, figure);
   },
   // For the app's tests.
-  test: { get view() { return view; }, cells, run, runAll, blocksIn, cellPlaces, folds },
+  test: { get view() { return view; }, cells, run, runAll, blocksIn, cellPlaces, folds, definitions: () => termsOf(view.state.doc).definitions },
 };
 
 setupPage();
 setDrawers({ graph: graphPicture, diagram: diagramPicture });
 view = new EditorView({ state: makeState(""), parent: $("editor") });
+const card = makeCard({
+  area: $("editor"), figure,
+  find: (id) => termsOf(view.state.doc).get(id),
+  go(d) { if (d.path == context.path) showLine(view, view.state.doc.line(Math.min(d.line, view.state.doc.lines)).from, "center"); else send("open", { kind: "note", target: d.path, line: d.line }); },
+  follow(text, folder) { const link = resolveLink(text, folder, context.index); if (link && link.kind != "heading") send("open", link); },
+});
 // Equations change size once their fonts arrive: measure again, so clicks keep landing on the line under the pointer.
 document.fonts?.addEventListener?.("loadingdone", () => view.requestMeasure());
 window.addEventListener("error", (e) => send("problem", { text: `${e.message} (${e.filename}:${e.lineno})` }));

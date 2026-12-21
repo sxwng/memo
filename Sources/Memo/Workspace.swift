@@ -63,7 +63,7 @@ final class Workspace: ObservableObject {
         library.changed = { [weak self] in self?.filesChanged() }
         links.changed = { [weak self] in
             guard let self else { return }
-            editors.values.forEach { $0.sendTags() }
+            editors.values.forEach { $0.sendTags(); $0.sendDefinitions() }
             if !search.query.isEmpty { search.refresh() }
         }
         restore()

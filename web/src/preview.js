@@ -12,6 +12,9 @@ import { cells, drawOutput } from "./output.js";
 import { EmbedWidget, readEmbed, leaveBlock } from "./embed.js";
 import { pictureAfter } from "./pictures.js";
 import { context, redraw } from "./context.js";
+import { termsOf, usesOf } from "./uses.js";
+import { splitDefinition } from "./terms.js";
+import { escapeHTML } from "./text.js";
 import { send } from "./bridge.js";
 import { make, tool } from "./dom.js";
 
@@ -72,13 +75,21 @@ export const cellPlaces = StateField.define({
 // MARK: widgets
 
 class MathWidget extends WidgetType {
-  constructor(tex, display, editing = false) { super(); this.tex = tex; this.display = display; this.editing = editing; }
-  eq(o) { return o.tex == this.tex && o.display == this.display && o.editing == this.editing; }
+  /** `marked` is the equation with its defined symbols marked, from drawMath. `first` has those used here first. */
+  constructor(tex, display, editing = false, marked = null, first = null) {
+    super(); this.tex = tex; this.display = display; this.editing = editing;
+    this.whole = marked?.whole || 0;
+    this.html = marked?.html;
+    for (const id of first || []) this.html = this.html?.replace(`data-term="${id}"`, `data-term="${id}" data-first`);
+    this.isFirst = !!first?.has(this.whole);
+  }
+  eq(o) { return o.tex == this.tex && o.display == this.display && o.editing == this.editing && o.html == this.html && o.whole == this.whole && o.isFirst == this.isFirst; }
   toDOM(view) {
     const dom = document.createElement(this.display ? "div" : "span");
     dom.className = this.display ? "md-math-block" : "md-math";
     const problem = this.editing && mathProblem(this.tex, this.display);
-    if (problem) { dom.classList.add("md-math-problem"); dom.textContent = problem.message; } else dom.innerHTML = renderMath(this.tex, this.display) || "";
+    if (problem) { dom.classList.add("md-math-problem"); dom.textContent = problem.message; } else dom.innerHTML = this.html ?? (renderMath(this.tex, this.display) || "");
+    if (this.whole && !problem) { const box = dom.querySelector(".katex") || dom; box.dataset.term = this.whole; if (this.isFirst) box.dataset.first = ""; }
     dom.addEventListener("mousedown", (e) => {
       e.preventDefault();
       const pos = view.posAtDOM(dom);
@@ -256,12 +267,12 @@ let focusCell = null; // {from, row, column}: the cell to focus once its table h
 export let commitCell = () => {};
 
 class TableWidget extends WidgetType {
-  /** `links` and `headings` are what its links were found in; with either different, it is drawn again. */
-  constructor(source, links, headings) { super(); this.source = source; this.links = links; this.headings = headings; }
-  eq(o) { return o.source == this.source && o.links == this.links && o.headings == this.headings; }
+  /** `links` and `headings` are what its links were found in, and `terms` the definitions; with any different, it is drawn again. */
+  constructor(source, links, headings, terms) { super(); this.source = source; this.links = links; this.headings = headings; this.terms = terms; }
+  eq(o) { return o.source == this.source && o.links == this.links && o.headings == this.headings && o.terms == this.terms; }
   toDOM(view) {
     const table = parseTable(this.source);
-    const inline = (text) => renderInline(text, { ...context, headings: ownHeadings(view.state.doc) });
+    const inline = (text) => renderInline(text, { ...context, headings: ownHeadings(view.state.doc), ...marking(this.terms) });
     const wrap = document.createElement("div");
     wrap.className = "md-table-wrap";
     const dom = document.createElement("table");
@@ -403,6 +414,18 @@ function tableEnd(view, pos) {
 
 // MARK: links
 
+/** How a table's words and equations are drawn, with the terms in them marked. */
+const marking = (terms) => (terms.empty ? {} : {
+  mark(text) {
+    let out = "", at = 0;
+    for (const { from, to, id } of terms.inText(text)) { out += escapeHTML(text.slice(at, from)) + `<span class="md-term" data-term="${id}">${escapeHTML(text.slice(from, to))}</span>`; at = to; }
+    return out + escapeHTML(text.slice(at));
+  },
+  math(tex, display) { const { html, whole } = terms.drawMath(tex, display); return whole ? `<span data-term="${whole}">${html}</span>` : html; },
+});
+/** Where the note uses what is defined, by line. */
+export const usesHere = (doc) => usesOf(doc, (text) => !!resolve(text, doc));
+
 /** The keys of the headings in the note being edited, kept for as long as its text stays the same. */
 const headingCache = new WeakMap();
 function ownHeadings(doc) {
@@ -432,8 +455,8 @@ export function showHeading(view, heading) {
   return !!found;
 }
 
-/** Stands in for the # in a link to a heading. */
-class HeadingSignWidget extends WidgetType {
+/** Stands in for symbols that show as something shorter: the # in a link to a heading, and the :: after a term. */
+class SignWidget extends WidgetType {
   constructor(sign) { super(); this.sign = sign; }
   eq(o) { return o.sign == this.sign; }
   toDOM() { const dom = document.createElement("span"); dom.textContent = this.sign; return dom; }
@@ -474,16 +497,16 @@ const atom = Decoration.mark({});
 /** The block decorations, and the picture lines under graphs and diagrams, which are hidden and skipped over. */
 function buildBlocks(state) {
   const shown = state.field(reveal), places = state.field(cellPlaces), doc = state.doc;
-  const decorations = [], atoms = [];
+  const decorations = [], atoms = [], terms = termsOf(doc), uses = usesHere(doc);
   for (const node of blocksIn(state)) {
     const first = doc.lineAt(node.from), last = doc.lineAt(node.to);
     if (node.name == "Table") {
       if (touches(shown, first.from, last.to) || node.from != first.from) continue;
       const source = doc.sliceString(node.from, node.to), headings = /[[(]#/.test(source) ? [...ownHeadings(doc)()].join("\n") : "";
-      decorations.push(Decoration.replace({ widget: new TableWidget(source, context.index, headings), block: true }).range(node.from, node.to));
+      decorations.push(Decoration.replace({ widget: new TableWidget(source, context.index, headings, terms), block: true }).range(node.from, node.to));
     } else if (node.name == "BlockMath") {
       const tex = doc.sliceString(node.from, node.to).replace(/^\$\$|\$\$\s*$/g, "");
-      const widget = new MathWidget(tex, true);
+      const widget = new MathWidget(tex, true, false, terms.drawMath(tex, true), uses.get(first.number)?.math.values().next().value);
       if (touches(shown, first.from, last.to)) decorations.push(Decoration.widget({ widget: new MathWidget(tex, true, true), block: true, side: 1 }).range(last.to));
       else decorations.push(Decoration.replace({ widget, block: true }).range(first.from, last.to));
     } else {
@@ -536,7 +559,7 @@ const mathSource = Decoration.mark({ class: "md-math-source", attributes: { spel
 
 function buildInline(view) {
   const { state } = view, doc = state.doc, shown = state.field(reveal), places = state.field(cellPlaces);
-  const out = [], seen = new Set(), blockLines = new Map();
+  const out = [], seen = new Set(), blockLines = new Map(), terms = termsOf(doc), uses = usesHere(doc);
   const slice = (a, b) => doc.sliceString(a, b);
   const add = (decoration, from, to) => { if (to > from) out.push(decoration.range(from, to)); };
   const line = (number, spec) => out.push(Decoration.line(spec).range(doc.line(number).from));
@@ -576,7 +599,8 @@ function buildInline(view) {
           if (touches(shown, ref.from, ref.to)) { add(mathSource, ref.from, ref.to); badMath(ref.from, ref.to, false); return false; }
           const source = slice(ref.from, ref.to);
           if (source.includes("\n")) return false;
-          add(Decoration.replace({ widget: new MathWidget(source.replace(/^\$+|\$+$/g, ""), false) }), ref.from, ref.to);
+          const tex = source.replace(/^\$+|\$+$/g, ""), at = doc.lineAt(ref.from);
+          add(Decoration.replace({ widget: new MathWidget(tex, false, false, terms.drawMath(tex, false), uses.get(at.number)?.math.get(ref.from - at.from)) }), ref.from, ref.to);
           return false;
         }
         if (name == "Image") {
@@ -613,7 +637,7 @@ function buildInline(view) {
           add(open ? dim : hide, ref.from, bodyFrom);
           add(open ? dim : hide, bodyTo, ref.to);
           const mark = name == "NoteLink" && !open ? headingMark(target, link) : -1;
-          if (mark >= 0) add(Decoration.replace({ widget: new HeadingSignWidget(headingSign(link)) }), bodyFrom + mark, bodyFrom + mark + 1);
+          if (mark >= 0) add(Decoration.replace({ widget: new SignWidget(headingSign(link)) }), bodyFrom + mark, bodyFrom + mark + 1);
           return name == "Link" ? undefined : false;
         }
         if (name == "URL" && ref.node.parent?.name != "Link" && ref.node.parent?.name != "Image") {
@@ -670,6 +694,14 @@ function buildInline(view) {
       if (on && l.text.includes("$")) {
         const { head } = state.selection.main, start = head >= l.from && head <= l.to ? unfinishedMath(l.text.slice(0, head - l.from)) : -1;
         if (start >= 0 && !seen.has("InlineMath" + (l.from + start))) add(mathSource, l.from + start, head);
+      }
+      for (const u of uses.get(n)?.words || []) add(Decoration.mark({ class: "md-term", attributes: { "data-term": String(u.id), ...(u.first ? { "data-first": "" } : {}) } }), l.from + u.from, l.from + u.to);
+      const head = splitDefinition(l.text);
+      if (head) {
+        // Eigenvalue:: shows as a bold name and one colon, until the cursor is there.
+        add(Decoration.mark({ class: "md-defined" }), l.from + head.from, l.from + head.to);
+        if (touches(shown, l.from + head.from, l.from + head.at + 2)) add(dim, l.from + head.at, l.from + head.at + 2);
+        else add(Decoration.replace({ widget: new SignWidget(":") }), l.from + head.to, l.from + head.at + 2);
       }
       if (info.kind == "heading") {
         line(n, { class: `md-h${info.depth}` });

@@ -39,7 +39,7 @@ enum Command: String, CaseIterable {
     case search, find, toggleSidebar, settings
     case bold, italic, underline, highlight, strike, code, link
     case heading1, heading2, heading3, body, bullets, numbers, checkbox, quote, fold, foldAll
-    case table, math, codeBlock, terminal, graph, diagram
+    case table, math, codeBlock, terminal, graph, diagram, definition
     case runBlock, runAll, stop, restart
 
     enum Group: String, CaseIterable { case notes = "Notes", find = "Find and view", format = "Format text", lines = "Headings and lists", insert = "Insert", code = "Code" }
@@ -50,7 +50,7 @@ enum Command: String, CaseIterable {
         case .search, .find, .toggleSidebar, .settings: .find
         case .bold, .italic, .underline, .highlight, .strike, .code, .link: .format
         case .heading1, .heading2, .heading3, .body, .bullets, .numbers, .checkbox, .quote, .fold, .foldAll: .lines
-        case .table, .math, .codeBlock, .terminal, .graph, .diagram: .insert
+        case .table, .math, .codeBlock, .terminal, .graph, .diagram, .definition: .insert
         case .runBlock, .runAll, .stop, .restart: .code
         }
     }
@@ -92,6 +92,7 @@ enum Command: String, CaseIterable {
         case .terminal: "Terminal"
         case .graph: "Graph"
         case .diagram: "Diagram"
+        case .definition: "Define or Show Meaning"
         case .runBlock: "Run Code Block"
         case .runAll: "Run All Code Blocks"
         case .stop: "Stop Running Code"
@@ -136,6 +137,7 @@ enum Command: String, CaseIterable {
         case .terminal: Hotkey("t", [.command, .control])
         case .graph: Hotkey("g", [.command, .control])
         case .diagram: Hotkey("b", [.command, .control])
+        case .definition: Hotkey("d", [.command, .shift])
         case .runBlock: Hotkey("\r")
         case .runAll: Hotkey("\r", [.command, .shift])
         case .stop: Hotkey(".")

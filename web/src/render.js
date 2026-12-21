@@ -4,6 +4,7 @@ import { parser, parseLine, parseTable, readFence, dedent, codeLanguage, runnabl
 import { resolveLink, headingsOf, headingKey } from "./links.js";
 import { renderMath } from "./math.js";
 import { escapeHTML } from "./text.js";
+import { splitDefinition } from "./terms.js";
 
 const TAGS = {
   Emphasis: ["em", ""], StrongEmphasis: ["strong", ""], Underline: ["span", "md-underline"],
@@ -53,12 +54,16 @@ function inline(tree, slice, from, to, context) {
     for (let child = node.firstChild; child; child = child.nextSibling) {
       if (child.to <= start || child.from >= end) continue;
       const a = Math.max(child.from, start), b = Math.min(child.to, end);
-      if (a > pos) out += escapeHTML(slice(pos, a));
+      if (a > pos) out += words(slice(pos, a));
       out += one(child, a, b);
       pos = b;
     }
-    return out + (pos < end ? escapeHTML(slice(pos, end)) : "");
+    return out + (pos < end ? words(slice(pos, end)) : "");
   };
+  // In the editor, terms are marked, except in links and code (see TableWidget).
+  let quiet = 0;
+  const words = (text) => (context.mark && !quiet ? context.mark(text) : escapeHTML(text));
+  const quietly = (run) => { quiet++; try { return run(); } finally { quiet--; } };
   const resolve = (text) => resolveLink(text, context.folder, context.index, context.headings);
   const anchor = (link, text, body) => (link.kind == "web" ? `<a class="md-link" href="${escapeHTML(link.target)}">${body}</a>` : `<span class="md-link" data-link="${escapeHTML(text)}">${body}</span>`);
   const one = (node, a, b) => {
@@ -66,9 +71,9 @@ function inline(tree, slice, from, to, context) {
     if (HIDDEN.has(name)) return "";
     if (TAGS[name]) {
       const [tag, cls] = TAGS[name];
-      return `<${tag}${cls ? ` class="${cls}"` : ""}>${render(node, a, b)}</${tag}>`;
+      return `<${tag}${cls ? ` class="${cls}"` : ""}>${name == "InlineCode" ? quietly(() => render(node, a, b)) : render(node, a, b)}</${tag}>`;
     }
-    if (name == "InlineMath") return renderMath(slice(node.from, node.to).replace(/^\$+|\$+$/g, ""), slice(node.from, node.from + 2) == "$$");
+    if (name == "InlineMath") return (context.math || renderMath)(slice(node.from, node.to).replace(/^\$+|\$+$/g, ""), slice(node.from, node.from + 2) == "$$");
     if (name == "Escape") return escapeHTML(slice(node.from + 1, node.to));
     if (name == "Image") {
       const image = readImage(node, slice);
@@ -84,7 +89,7 @@ function inline(tree, slice, from, to, context) {
       const url = node.getChild("URL");
       if (!url) return escapeHTML(slice(a, b));
       const marks = node.getChildren("LinkMark");
-      const body = render(node, marks[0].to, marks[1].from);
+      const body = quietly(() => render(node, marks[0].to, marks[1].from));
       const address = slice(url.from, url.to), link = resolve(address);
       return link ? anchor(link, address, body) : body;
     }
@@ -173,7 +178,9 @@ export function renderPieces(text, context, outputs = new Map(), figures = () =>
       continue;
     }
     const line = text.slice(pos, end), info = parseLine(line);
-    const body = inline(tree, slice, pos + info.markTo, end, context) || "&#8203;";
+    const head = splitDefinition(line), start = pos + info.markTo;
+    const body = head ? `<span class="md-defined">${inline(tree, slice, start, pos + head.to, context)}</span>: ${inline(tree, slice, pos + head.body, end, context)}`
+      : inline(tree, slice, start, end, context) || "&#8203;";
     const pad = `style="--level:${info.level}"`;
     const item = (cls, marker) => [`<div class="md-line md-item${cls}" ${pad}><span class="md-marker">${marker}</span><span>`, "</span></div>"];
     const [open, close] = info.kind == "heading" ? [`<div class="md-line md-h${info.depth}">`, "</div>"]

@@ -106,7 +106,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         case "stdin": session.input(text)
         case "copy": NSPasteboard.put(text)
         case "rename": workspace.rename(.note(path), to: body["title"] as? String ?? "") { [weak self] in self?.sendInfo() }
-        case "open": open(kind: body["kind"] as? String ?? "", target: body["target"] as? String ?? "", heading: body["heading"] as? String)
+        case "open": open(kind: body["kind"] as? String ?? "", target: body["target"] as? String ?? "", place: (body["heading"] as? String).map(Place.heading) ?? (body["line"] as? Int).map(Place.line))
         case "tag": if let tag = body["tag"] as? String { workspace.showTag(tag) }
         case "headings":
             guard let path = body["path"] as? String else { break }
@@ -129,7 +129,8 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         do { savedText = try library.read(path) } catch { workspace.show(error); savedText = "" }
         sendSettings()
         let info = info()
-        call("memo.load(note)", ["note": ["text": savedText, "title": title, "path": path, "folder": folder, "notes": library.notes, "tags": tagNames,
+        sentDefinitions = workspace.links.definitions
+        call("memo.load(note)", ["note": ["text": savedText, "title": title, "path": path, "folder": folder, "notes": library.notes, "tags": tagNames, "definitions": sentDefinitions.map(\.message),
                                           "created": info["created"]!, "modified": info["modified"]!, "focus": focus ?? "", "pictures": library.pictures]]) { [weak self] _ in
             guard let self else { return }
             isReady = true
@@ -145,6 +146,14 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     }
     func sendInfo() { call("memo.setInfo(info)", ["info": info()]) }
     private var tagNames: [String] { workspace.links.tags.map(\.name) }
+    /// The definitions the page has, so that they are only sent when they changed.
+    private var sentDefinitions: [NoteLinks.Definition] = []
+    func sendDefinitions() {
+        let fresh = workspace.links.definitions
+        guard pageReady, fresh != sentDefinitions else { return }
+        sentDefinitions = fresh
+        call("memo.setDefinitions(list)", ["list": fresh.map(\.message)])
+    }
     func sendTags() { call("memo.setTags(tags)", ["tags": tagNames]) }
     func sendNotes() { call("memo.setNotes(notes)", ["notes": library.notes]) }
     func sendSettings() {
@@ -254,9 +263,9 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
 
     // MARK: links
 
-    private func open(kind: String, target: String, heading: String?) {
+    private func open(kind: String, target: String, place: Place?) {
         switch kind {
-        case "note": workspace.open(target, newTab: true, at: heading.map(Place.heading))
+        case "note": workspace.open(target, newTab: true, at: place)
         case "web": if let url = URL(string: target), url.isWebLink { workspace.openInBrowser(url) }
         case "file":
             let url = URL(fileURLWithPath: (target as NSString).expandingTildeInPath)

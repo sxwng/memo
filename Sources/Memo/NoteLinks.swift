@@ -20,6 +20,10 @@ struct NoteScan {
             return text.count > 100 ? text.prefix(100) + "…" : text
         }
     }
+    /// A line that may define something, "Eigenvalue:: a number …", with what follows that may be part of the meaning.
+    /// The page decides exactly: see splitDefinition and definitionsIn in web/src/terms.js.
+    struct Definition: Equatable { var line: Int, source: String }
+    private(set) var definitions: [Definition] = []
     /// As written, without the #s in front.
     private(set) var headings: [String] = []
     private(set) var links: [Link] = []
@@ -30,6 +34,7 @@ struct NoteScan {
     private static func pattern(_ text: String) -> NSRegularExpression { try! NSRegularExpression(pattern: text) }
     private static let heading = pattern(#"^#{1,6}[ \t]+(.*?)(?:(?:^|\s+)#+)?\s*$"#)
     private static let fenceMark = pattern(#"^(?:~{3,}|`{3,}(?!.*`))"#)
+    private static let defines = pattern(#"[^\s:]\s*::(?=\s|$)"#)
     private static let code = pattern("`+[^`]*`+"), equation = pattern(#"\$\$?(?!\s)[^$]*[^\s$]\$\$?(?!\d)"#), address = pattern(#"(?:https?://|www\.)\S+"#)
     private static let bracket = pattern(#"(!?)\[([^\[\]]*)\](?:(\(([^()]+)\)))?"#)
     private static let marker = pattern(#"^(?:[xX-]|\d+)$"#) // [x], [-] and [1] are a checkbox's or a list's
@@ -44,7 +49,7 @@ struct NoteScan {
         var fence: String?, math = false, seen = Set<String>(), lines: [(number: Int, text: String)] = []
         let all = text.components(separatedBy: "\n")
         for (i, line) in all.enumerated() {
-            guard fence != nil || math || line.utf8.contains(where: { $0 == 35 || $0 == 91 || $0 == 96 || $0 == 126 || $0 == 36 }) else { continue } // # [ ` ~ $
+            guard fence != nil || math || line.utf8.contains(where: { $0 == 35 || $0 == 91 || $0 == 96 || $0 == 126 || $0 == 36 || $0 == 58 }) else { continue } // # [ ` ~ $ :
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if let open = fence {
                 if trimmed.hasPrefix(open), trimmed.allSatisfy({ $0 == open.first }) { fence = nil }
@@ -60,6 +65,7 @@ struct NoteScan {
                 let heading = (line as NSString).substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces)
                 if !heading.isEmpty { headings.append(heading) }
             }
+            if line.contains("::"), !Self.matches(Self.defines, line).isEmpty { definitions.append(Definition(line: i + 1, source: Self.passage(all, from: i))) }
             lines.append((i + 1, line))
         }
         let own = Set(headings.map(Self.headingKey))
@@ -91,6 +97,25 @@ struct NoteScan {
         }
     }
 
+    /// The lines from `start` until an empty line that nothing indented follows, code blocks whole.
+    private static func passage(_ lines: [String], from start: Int) -> String {
+        var end = start, fence: String?, math = false, i = start + 1
+        while i < lines.count, i < start + 400 {
+            let line = lines[i], trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let open = fence { if trimmed.hasPrefix(open), trimmed.allSatisfy({ $0 == open.first }) { fence = nil } }
+            else if math { if trimmed.hasSuffix("$$") { math = false } }
+            else if trimmed.isEmpty { i += 1; continue }
+            else if i > end + 1, line.first?.isWhitespace != true { break }
+            else if let mark = matches(fenceMark, trimmed).first { fence = (trimmed as NSString).substring(with: mark.range) }
+            else if trimmed.hasPrefix("$$"), !trimmed.dropFirst(2).contains("$$") { math = true }
+            // Another definition starts here; it isn't part of this one.
+            else if line.first?.isWhitespace != true, line.contains("::"), !matches(defines, line).isEmpty { break }
+            end = i
+            i += 1
+        }
+        return lines[start...end].joined(separator: "\n")
+    }
+
     static func headingKey(_ text: String) -> String {
         text.filter { !"*_=~`$[]\\".contains($0) }.split(whereSeparator: \.isWhitespace).joined(separator: " ").folded
     }
@@ -112,13 +137,20 @@ final class NoteLinks: ObservableObject {
         var notes: Int
         var id: String { name.folded }
     }
-    private struct Found: Equatable { var sources: [String: [Source]] = [:], tags: [Tag] = [], tagged: [String: Set<String>] = [:] }
+    struct Definition: Equatable {
+        var path: String, line: Int, source: String, created: Date
+        /// How the page gets it.
+        var message: [String: Any] { ["path": path, "line": line, "source": source, "created": created.timeIntervalSince1970] }
+    }
+    private struct Found: Equatable { var definitions: [Definition] = [], sources: [String: [Source]] = [:], tags: [Tag] = [], tagged: [String: Set<String>] = [:] }
 
     @Published private var found = Found()
     /// Every tag in use by name, with the ones above it: #math/calculus is also in #math.
     var tags: [Tag] { found.tags }
     /// The tags of each note that has any, folded, with the ones above them.
     var tagged: [String: Set<String>] { found.tagged }
+    /// What is defined in all notes.
+    var definitions: [Definition] { found.definitions }
     func sources(of path: String) -> [Source] { found.sources[path] ?? [] }
     var changed: (() -> Void)?
 
@@ -131,7 +163,7 @@ final class NoteLinks: ObservableObject {
 
     func refresh() {
         work?.cancel()
-        let notes = library.notes.map { ($0, library.url(.note($0))) }
+        let notes = library.all.filter { !$0.ref.isFolder }.map { ($0.ref.path, library.url($0.ref), $0.created) }
         round += 1
         let id = round
         let fresh = DispatchWorkItem { [weak self] in
@@ -143,9 +175,9 @@ final class NoteLinks: ObservableObject {
         queue.async(execute: fresh)
     }
 
-    private func read(_ notes: [(path: String, url: URL)]) -> Found {
+    private func read(_ notes: [(path: String, url: URL, created: Date)]) -> Found {
         var next: [String: (stamp: Date, scan: NoteScan)] = [:]
-        for (path, url) in notes {
+        for (path, url, _) in notes {
             guard let stamp = Library.stamp(url) else { continue }
             if let old = known[path], old.stamp == stamp { next[path] = old; continue }
             guard let data = try? Data(contentsOf: url) else { continue }
@@ -155,9 +187,10 @@ final class NoteLinks: ObservableObject {
 
         var found = Found(), names: [String: String] = [:], counts: [String: Int] = [:]
         let index = NoteIndex(notes.map(\.path))
-        for (path, _) in notes {
+        for (path, _, created) in notes {
             guard let scan = next[path]?.scan else { continue }
             let folder = Ref.note(path).parent
+            found.definitions += scan.definitions.map { Definition(path: path, line: $0.line, source: $0.source, created: created) }
             var links: [String: [NoteScan.Link]] = [:]
             for link in scan.links { if let target = index.place(link.target, from: folder)?.note, target != path { links[target, default: []].append(link) } }
             for (target, links) in links { found.sources[target, default: []].append(Source(path: path, links: links)) }

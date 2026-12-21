@@ -36,7 +36,7 @@ enum MainMenu {
         menu("Edit", [item("Undo", #selector(AppDelegate.undoTyping(_:)), "z", to: target), item("Redo", #selector(AppDelegate.redoTyping(_:)), "z", [.command, .shift], to: target), line(),
                       item("Cut", #selector(NSText.cut(_:)), "x"), item("Copy", #selector(NSText.copy(_:)), "c"), item("Paste", #selector(NSText.paste(_:)), "v"),
                       item("Select All", #selector(AppDelegate.selectEverything(_:)), "a", to: target), line(), command(.find), command(.search)])
-        let groups: [[Command]] = [[.bold, .italic, .underline, .highlight, .strike, .code, .link], [.body, .heading1, .heading2, .heading3], [.bullets, .numbers, .checkbox, .quote], [.table, .math, .codeBlock, .terminal, .graph, .diagram]]
+        let groups: [[Command]] = [[.bold, .italic, .underline, .highlight, .strike, .code, .link], [.body, .heading1, .heading2, .heading3], [.bullets, .numbers, .checkbox, .quote], [.table, .math, .codeBlock, .terminal, .graph, .diagram], [.definition]]
         menu("Format", Array(groups.map { $0.map(command) + [line()] }.joined().dropLast()))
         menu("Code", [command(.runBlock), command(.runAll), line(), command(.stop), command(.restart)])
         menu("View", [command(.toggleSidebar), line(), command(.fold), command(.foldAll), line(), item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])])
