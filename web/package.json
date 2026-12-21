@@ -25,7 +25,8 @@
     "@lezer/common": "1.5.7",
     "@lezer/highlight": "1.2.5",
     "@lezer/markdown": "1.8.3",
-    "katex": "0.19.1"
+    "katex": "0.19.1",
+    "mathlive": "0.111.4"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

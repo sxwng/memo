@@ -134,6 +134,11 @@ A `graph` block is a list of expressions beside their graph. 2D or 3D is chosen 
 | `z = x y`, `(cos t, sin t, t/5)`, `(u, v, u v)` | surfaces and curves in space |
 | `y = x {0 < x < 3}` | only where a condition holds |
 
+Lines are typed as math, as in Desmos: `/` starts a fraction, `^` a power, `sqrt` a root, `sin`, `ln` and the rest become
+functions, `pi` and `theta` become π and θ, and brackets close themselves (unless Settings → Writing turns closing
+brackets off). → steps out of a fraction or a power, ↑ and ↓ go between lines, and a line that starts with `"` is a note.
+The note itself keeps each line as plain text, like `y = (x + 1)/2`, so it reads the same in other apps.
+
 Drag to move or turn it, pinch or ⌘-scroll to zoom, and point at a curve to read its values. Click a line's dot for its
 color or to hide it.
 
@@ -155,6 +160,7 @@ Graphs and diagrams change the note as you work on them, so ⌘Z undoes it. They
   `EditorController` one open note, `History` the earlier versions of notes, `CodeSession` its running code, `CppProgram` how C++ blocks build on each other,
   `Packages` where terminal blocks install things.
 - `web/src`: the editor page, built on CodeMirror and KaTeX. `syntax.js` is the Markdown dialect, `preview.js` the live
-  formatting, `render.js` the PDF version, `compare.js` what changed between two versions, `embed.js` what graphs and diagrams share. `npm run build` bundles it into `Resources/web`.
+  formatting, `render.js` the PDF version, `compare.js` what changed between two versions, `embed.js` what graphs and diagrams share, `graph-tex.js` how graph lines turn into math and back. Graph lines are typed
+  in MathLive fields (`mathfield.js`), bundled apart into `mathlive.js` and loaded only by notes with a graph. `npm run build` bundles it into `Resources/web`.
 - `Resources/kernels`: the program behind each language's session; `PROTOCOL.md` there explains how Memo talks to them.
 - `findNote` in `web/src/links.js` and `NoteIndex` in `Links.swift` must agree on what a link means.

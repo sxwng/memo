@@ -201,6 +201,7 @@ final class TestWindow: NSWindow {
         await pause(25)
     }
     func type(_ text: String) async { for c in text { if c == "\n" { await key("\r", 36) } else { await key(String(c)) } } }
+    static let right = ("\u{f703}", UInt16(124)), left = ("\u{f702}", UInt16(123))
     static let tab = ("\t", UInt16(48)), escape = ("\u{1b}", UInt16(53)), delete = ("\u{7f}", UInt16(51)), up = ("\u{f700}", UInt16(126)), down = ("\u{f701}", UInt16(125))
     func press(_ key: (String, UInt16), _ flags: NSEvent.ModifierFlags = []) async { await self.key(key.0, key.1, flags) }
 

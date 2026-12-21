@@ -43,7 +43,7 @@ Python, Java, C++, JavaScript, R, HTML and terminal blocks all run here. If one 
 
 ## Graphs
 
-Drag the slider, drag the graph to move it, and pinch to zoom.
+Lines are typed as math: `/` starts a fraction, `^` a power, and → steps out of it. Drag the slider, drag the graph to move it, and pinch to zoom.
 
 ```graph
 a = 1 [0, 3]

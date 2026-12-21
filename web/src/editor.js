@@ -19,7 +19,7 @@ import { replaced, replacementBefore, setReplacements } from "./replace.js";
 import { folds, foldHere, foldAll } from "./folds.js";
 import { embedHTML, focusWhenShown, leaveBlock } from "./embed.js";
 import { pictures, setDrawers, resetPictures, setPicturesOn, pictureSaved } from "./pictures.js";
-import { graphPicture } from "./graph.js";
+import { graphPicture, setGraphTyping } from "./graph.js";
 import { diagramPicture } from "./diagram-model.js";
 import { send } from "./bridge.js";
 import * as command from "./commands.js";
@@ -406,6 +406,7 @@ window.memo = {
     setFrameTheme({ dark });
     document.dispatchEvent(new Event("memo-theme"));
     pairing = closePairs;
+    setGraphTyping({ closePairs });
     findingMath = math;
     setReplacements(replacements);
     setPicturesOn(drawPictures);

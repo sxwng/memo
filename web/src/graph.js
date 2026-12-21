@@ -2,6 +2,8 @@
 import { readGraph, splitGraph, joinGraph, splitTags, tickStep, defaultView, COLORS } from "./graph-math.js";
 import { frame, draw2D, draw3D, buildScene, freeScene, nearest, mark, fitHeights, colorOf, ink } from "./graph-draw.js";
 import { escapeHTML } from "./html.js";
+import { toTex, fromTex } from "./graph-tex.js";
+import { renderMath } from "./math.js";
 
 const isDark = () => document.documentElement.dataset.theme == "dark";
 const make = (parent, tag, className, text) => {
@@ -18,6 +20,26 @@ export function tool(parent, label, title, action, className = "") {
   return b;
 }
 const tidy = (n) => Number(n.toPrecision(6));
+
+// Lines are typed in math fields (graph-tex.js turns them into the note's text and back). The fields come from
+// mathlive.js, which is loaded once a note shows a graph. Only the line being typed in is a field; the others are
+// drawn with KaTeX, which is much quicker for a note with many graphs.
+let mathLoad = null, closePairs = true;
+export function loadMath() {
+  if (globalThis.memoMath) return Promise.resolve(globalThis.memoMath);
+  return (mathLoad ||= new Promise((done, failed) => {
+    const script = document.createElement("script");
+    script.src = "mathlive.js";
+    script.onload = () => done(globalThis.memoMath);
+    script.onerror = () => { mathLoad = null; failed(new Error("mathlive.js didn't load")); };
+    document.head.appendChild(script);
+  }));
+}
+export function setGraphTyping(options) { closePairs = options.closePairs; }
+/** "a = 1 [0, 5]": the range is shown by the slider, so the field holds only "a = 1". */
+const RANGE = /\s*(\[[^\]]*\])\s*$/;
+const isNote = (text) => /^\s*\/\//.test(text);
+const VALUE = /^\s*[\p{L}]\w*\s*=\s*[-−]?(\d+\.?\d*|\.\d+)\s*$/u;
 
 export class GraphBlock {
   constructor(dom, source, api) {
@@ -48,6 +70,8 @@ export class GraphBlock {
     document.addEventListener("memo-theme", this.onTheme);
     this.watcher = new ResizeObserver(() => this.draw());
     this.watcher.observe(this.stage);
+    // Fields load once the note has settled, so the first click in a line doesn't wait for them.
+    setTimeout(() => { if (!this.gone) loadMath().catch(() => {}); }, 1500);
     this.update(source);
   }
   destroy() {
@@ -59,7 +83,7 @@ export class GraphBlock {
     this.scene = null;
   }
   shown() { this.draw(); }
-  focus() { this.rows[0]?.input.focus(); }
+  focus() { this.editRow(this.rows[0]); }
   /** The view as it is drawn: the saved one, or the usual one. */
   get now() { return this.view || defaultView(this.graph?.mode || "2d"); }
 
@@ -101,40 +125,142 @@ export class GraphBlock {
     const dom = make(this.list, "div", "graph-row"), main = make(dom, "div", "graph-row-main");
     const row = { dom, index };
     row.dot = tool(main, "", "Color, and show or hide", () => this.toggleColors(row), "graph-dot");
-    row.input = make(main, "input", "block-input");
-    Object.assign(row.input, { type: "text", spellcheck: false, autocomplete: "off" });
-    row.input.setAttribute("autocorrect", "off"); row.input.setAttribute("autocapitalize", "off");
-    row.input.setAttribute("aria-label", "Expression");
+    row.box = make(main, "div", "graph-line");
     tool(main, "×", "Remove this expression", () => this.removeLine(row.index), "graph-remove");
-    row.input.addEventListener("input", () => {
-      const line = this.lines[row.index], typed = splitTags(row.input.value);
-      line.text = row.input.value;
-      if (typed.color || typed.hidden) Object.assign(line, typed);
-      this.stop();
-      this.save("graph.type");
-      this.read();
-    });
-    row.input.addEventListener("keydown", (e) => {
-      const n = row.index, go = (to) => { const other = this.rows[to]; if (other) { e.preventDefault(); other.input.focus(); } };
-      if (e.isComposing) return;
-      if (e.key == "Enter") { e.preventDefault(); this.addLine(n + 1); }
-      else if (e.key == "Backspace" && !row.input.value && this.lines.length > 1) { e.preventDefault(); this.removeLine(n); this.rows[Math.max(0, n - 1)]?.input.focus(); }
-      else if (e.key == "ArrowUp") go(n - 1);
-      else if (e.key == "ArrowDown") go(n + 1);
-      else if (e.key == "Escape") { e.preventDefault(); this.api.leave(); }
-    });
     row.extra = make(dom, "div", "graph-extra");
     return row;
   }
+  /** Keys that move between lines, the same in a field and in a note's plain text. */
+  lineKey(row, e, empty) {
+    const n = row.index;
+    if (e.key == "Enter" && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); this.addLine(n + 1); }
+    else if (e.key == "Backspace" && empty && this.lines.length > 1) { e.preventDefault(); e.stopPropagation(); this.removeLine(n); this.editRow(this.rows[Math.max(0, n - 1)]); }
+    else if (e.key == "Escape") { e.preventDefault(); e.stopPropagation(); this.api.leave(); }
+    else return false;
+    return true;
+  }
+  /** The line's text changed by typing in it. */
+  typed(row, text) {
+    const line = this.lines[row.index], tags = splitTags(text);
+    line.text = text;
+    if (tags.color || tags.hidden) Object.assign(line, tags);
+    row.held = line.text;
+    this.stop();
+    this.save("graph.type");
+    this.read();
+  }
+  /** A note's line ("// …") is plain text. */
+  makeNote(row) {
+    row.box.replaceChildren();
+    row.kind = "note";
+    const input = (row.input = make(row.box, "input", "block-input graph-note"));
+    Object.assign(input, { type: "text", spellcheck: true, autocomplete: "off" });
+    input.setAttribute("aria-label", "Note");
+    input.addEventListener("input", () => this.typed(row, "// " + input.value.replace(/^\s*\/\/\s?/, "")));
+    input.addEventListener("keydown", (e) => {
+      if (e.isComposing || this.lineKey(row, e, !input.value)) return;
+      const go = (to) => { if (this.rows[to]) { e.preventDefault(); this.editRow(this.rows[to]); } };
+      if (e.key == "ArrowUp") go(row.index - 1);
+      else if (e.key == "ArrowDown") go(row.index + 1);
+    });
+  }
+  /** Any other line is math, drawn until it is clicked. */
+  makeMath(row) {
+    row.box.replaceChildren();
+    row.kind = "math";
+    row.input = null; row.field = null; row.drawn = null;
+    const shown = (row.shown = make(row.box, "div", "block-input graph-tex"));
+    shown.tabIndex = 0;
+    shown.setAttribute("role", "textbox");
+    shown.setAttribute("aria-label", "Expression");
+    shown.addEventListener("mousedown", (e) => { if (e.button) return; e.preventDefault(); this.editRow(row, { x: e.clientX, y: e.clientY }); });
+    shown.addEventListener("focus", () => this.editRow(row));
+  }
+  /** Draws a math line that isn't being typed in. */
+  drawMath(row, text) {
+    const shown = text.replace(RANGE, "");
+    if (row.drawn === shown) return;
+    row.drawn = shown;
+    row.shown.classList.toggle("empty", !shown.trim());
+    if (!shown.trim()) { row.shown.textContent = row.index ? "" : "y = …"; return; }
+    row.shown.innerHTML = renderMath("\\displaystyle " + toTex(shown, this.names()), false); // full-size fractions, as in the field
+  }
+  /** Names this graph gives values to, so that "ab = 2" is one name and not a times b. */
+  names() {
+    return this.lines.map((l) => /^\s*([\p{L}]\w+)\s*(?:\([^()]*\))?\s*=(?!=)/u.exec(l.text)?.[1]).filter((n) => n && !/^[xyzrt]{2}$/.test(n));
+  }
+  /** Puts the keyboard in a line: a math field (made now) or a note's text. `at` is where it was clicked. */
+  async editRow(row, at = null) {
+    if (!row || this.gone) return;
+    if (row.kind == "note") { row.input.focus(); return; }
+    if (row.field) { (row.field.shadowRoot?.querySelector(".ML__keyboard-sink") || row.field).focus(); return; }
+    const want = (this.wanted = row);
+    let math;
+    try { math = await loadMath(); } catch (e) { console.error(e); return; }
+    if (this.wanted != want || this.gone || !row.dom.isConnected || row.kind != "math" || row.field) return;
+    row.shown.hidden = true;
+    const field = (row.field = math.makeField(row.box, { closePairs }));
+    const text = this.lines[row.index].text;
+    field.classList.add("block-input", "graph-field");
+    field.setAttribute("aria-label", "Expression");
+    field.placeholder = row.index ? "" : "y=\\ldots";
+    field.value = toTex(text.replace(RANGE, ""), this.names());
+    row.held = text;
+    row.range = RANGE.exec(text)?.[1];
+    field.addEventListener("input", () => {
+      const now = this.lines[row.index].text;
+      let typed = fromTex(field.getValue("latex-unstyled"));
+      if (row.range && VALUE.test(typed)) typed += " " + row.range; // kept while the value is retyped
+      if (typed != now) this.typed(row, typed);
+    });
+    field.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      const empty = !field.value.trim();
+      if (this.lineKey(row, e, empty)) return;
+      if (e.key == '"' && empty) { // as in Desmos: a line that starts with " is a note
+        e.preventDefault(); e.stopPropagation();
+        this.lines[row.index].text = "// ";
+        this.save("graph.type"); this.read();
+        this.editRow(this.rows[row.index]);
+      }
+    }, { capture: true });
+    field.addEventListener("move-out", (e) => {
+      const to = e.detail.direction == "upward" ? row.index - 1 : e.detail.direction == "downward" ? row.index + 1 : null;
+      if (to != null && this.rows[to]) { e.preventDefault(); this.editRow(this.rows[to]); }
+    });
+    field.addEventListener("focusout", () => setTimeout(() => { if (row.field == field && document.activeElement != field) this.closeField(row); }, 0));
+    // The field's own focus() waits a moment before keys go to it; its keyboard sink takes them at once, so nothing
+    // typed straight after Return lands in the line before.
+    const sink = field.shadowRoot?.querySelector(".ML__keyboard-sink");
+    if (sink) sink.focus(); else field.focus();
+    if (at) { const offset = field.getOffsetFromPoint(at.x, at.y); if (offset >= 0) field.position = offset; }
+    else field.position = field.lastOffset;
+  }
+  /** Back to drawing the line, once the keyboard has left it. */
+  closeField(row) {
+    const field = row.field;
+    if (!field) return;
+    row.field = null;
+    field.remove();
+    row.shown.hidden = false;
+    row.drawn = null;
+    if (this.rows[row.index] == row) this.drawMath(row, this.lines[row.index].text);
+  }
   showRow(row, index) {
-    const line = this.lines[index], item = this.graph.items[index], focused = document.activeElement == row.input;
+    const line = this.lines[index], item = this.graph.items[index], focused = !!row.field || (!!row.input && document.activeElement == row.input);
     row.index = index;
-    if (row.input.value != line.text) {
-      const at = row.input.selectionStart;
-      row.input.value = line.text;
-      if (focused) row.input.setSelectionRange(Math.min(at, line.text.length), Math.min(at, line.text.length));
+    const kind = isNote(line.text) ? "note" : "math";
+    if (row.kind != kind) {
+      if (kind == "note") this.makeNote(row); else this.makeMath(row);
     }
-    row.input.placeholder = index ? "" : "y = …";
+    if (row.kind == "note") {
+      const text = line.text.replace(/^\s*\/\/\s?/, "");
+      if (row.input.value != text) row.input.value = text;
+      row.input.placeholder = "Note";
+    } else if (row.field) {
+      // Changed from somewhere else (undo, a slider): the field follows.
+      if (line.text != row.held) { row.held = line.text; row.range = RANGE.exec(line.text)?.[1]; row.field.setValue(toTex(line.text.replace(RANGE, ""), this.names()), { silenceNotifications: true }); }
+    } else this.drawMath(row, line.text);
     const drawn = !!item.draws;
     row.dot.style.setProperty("--dot", drawn ? ink(isDark())[colorOf(item)] : "transparent");
     row.dot.classList.toggle("off", !!item.hidden);
@@ -165,7 +291,7 @@ export class GraphBlock {
   addLine(at) {
     this.lines.splice(at, 0, { text: "", color: null, hidden: false });
     this.read();
-    this.rows[at].input.focus();
+    this.editRow(this.rows[at]);
   }
   removeLine(at) {
     this.stop();

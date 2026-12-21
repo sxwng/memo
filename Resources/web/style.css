@@ -186,6 +186,17 @@ body { font: var(--font-size)/1.6 -apple-system, BlinkMacSystemFont, "Helvetica 
 .graph-row input { font: 13px var(--mono); color: var(--fg); background: transparent; border: none; outline: none; min-width: 0; }
 .graph-row .block-input { flex: 1; padding: 5px 0; user-select: text; -webkit-user-select: text; cursor: text; }
 .graph-row .block-input::placeholder { color: var(--faint); }
+.graph-line { flex: 1; min-width: 0; }
+.graph-tex { padding: 5px 0; min-height: 20px; font-size: 14px; white-space: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; outline: none; user-select: none !important; -webkit-user-select: none !important; }
+.graph-tex .katex { font-size: 1.1em; }
+.graph-tex.empty { color: var(--faint); font: 13px var(--mono); }
+math-field.graph-field { display: block; width: 100%; box-sizing: border-box; padding: 5px 0; font-size: 15.4px; border: none; outline: none; background: transparent; color: var(--fg);
+  --caret-color: var(--accent); --selection-background-color: color-mix(in srgb, var(--accent) 28%, transparent); --selection-color: var(--fg);
+  --contains-highlight-background-color: transparent; --placeholder-color: var(--faint); --smart-fence-color: var(--muted); --primary-color: var(--accent); --text-font-family: inherit; }
+math-field.graph-field::part(virtual-keyboard-toggle), math-field.graph-field::part(menu-toggle) { display: none; }
+math-field.graph-field::part(container) { padding: 0; min-height: 0; }
+math-field.graph-field::part(content) { padding: 0 3px 0 0; }
+.graph-row input.graph-note { font: 13px -apple-system, sans-serif; color: var(--muted); padding: 5px 0; }
 .graph-dot { flex: 0 0 auto; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--dot); background: var(--dot); padding: 0; cursor: pointer; }
 .graph-dot.off { background: transparent; } .graph-dot.none { visibility: hidden; }
 .graph-remove { border: none; background: none; color: var(--muted); font-size: 15px; padding: 0 5px; cursor: pointer; opacity: 0; }

@@ -143,6 +143,9 @@ import PDFKit
     },
 ]
 
+/// Puts the keyboard at the end of the graph line being typed in.
+let graphEnd = "await new Promise((r) => setTimeout(r, 30)); const f = document.activeElement; f.position = f.lastOffset"
+
 /// Graph blocks. What they understand and compute is tested in web/test/graph.test.js.
 @MainActor let graphTests: [TestCase] = [
     test("Graph", "a block shows as a graph, and typing in it writes the note") { t in
@@ -150,8 +153,8 @@ import PDFKit
         await t.blur(editor)
         try await t.wait("the curve") { await t.inked(editor) > 200 }
         t.expect(!(await t.visible(editor)).contains("```"), "its text is hidden")
-        await t.click(editor, "document.querySelector('.graph-row .block-input')")
-        await t.js(editor, "document.activeElement.setSelectionRange(99, 99)")
+        await t.click(editor, "document.querySelector('.graph-row .graph-line')")
+        await t.js(editor, graphEnd)
         await t.type(" + 1\na = 2\ny = a x")
         t.equal(await t.text(editor), "before\n\n```graph\ny = x^2 + 1\na = 2\ny = a x\n```\n\nafter")
         t.equal(await t.count(editor, ".graph-row"), 3)
@@ -160,16 +163,85 @@ import PDFKit
         await t.press(TestApp.escape)
         t.equal(await t.js(editor, "return v.hasFocus && v.state.sliceDoc(v.state.selection.main.head)") as? String, "\nafter", "Escape goes on after it")
     },
+    test("Graph", "lines are typed as math: / makes a fraction, ^ a power, words become functions, brackets close") { t in
+        let editor = try await t.open("N", "```graph\ny = (x+1)/2\na = 1 [0, 5]\n// a note\n```\n\nend")
+        await t.blur(editor)
+        t.equal(await t.count(editor, ".graph-tex .mfrac"), 1, "a fraction in the text shows as one")
+        t.equal(await t.js(editor, "return document.querySelectorAll('.graph-tex annotation')[1].textContent") as? String, "\\displaystyle a=1", "a slider's range is shown by the slider")
+        t.equal(await t.js(editor, "return document.querySelector('.graph-note').value") as? String, "a note", "a note's line is plain text")
+        t.equal(await t.count(editor, "math-field"), 0, "no line is a field until it is typed in")
+        await t.click(editor, "document.querySelectorAll('.graph-line')[2]")
+        await t.type("\ny=1/x")
+        await t.press(TestApp.right)
+        await t.type("+x^2+1\ny=sqrtx")
+        await t.press(TestApp.right)
+        await t.type("+2(x+1\nr=sintheta\ny=pi")
+        t.equal(await t.text(editor), "```graph\ny = (x+1)/2\na = 1 [0, 5]\n// a note\ny = 1/x + x^2 + 1\ny = sqrt(x) + 2(x + 1)\nr = sin θ\ny = π\n```\n\nend")
+        if let p = await t.pagePicture(editor) { t.save(p, "graph-typing") }
+        await t.press(TestApp.up)
+        await t.press(TestApp.up)
+        t.equal(await t.js(editor, "return document.activeElement.getValue('latex-unstyled')") as? String, "y=\\sqrt{x}+2\\left(x+1\\right)", "↑ goes to the line above")
+        await t.press(TestApp.up)
+        t.equal(await t.js(editor, "return document.activeElement.getValue('latex-unstyled')") as? String, "y=\\frac{1}{x}+x^2+1")
+        t.equal(await t.count(editor, "math-field"), 1, "only the line being typed in is a field")
+        await t.js(editor, "document.documentElement.dataset.theme = 'dark'; document.dispatchEvent(new Event('memo-theme'))")
+        await t.pause(100)
+        if let p = await t.pagePicture(editor) { t.save(p, "graph-typing-dark") }
+        await t.js(editor, "document.documentElement.dataset.theme = 'light'; document.dispatchEvent(new Event('memo-theme'))")
+        await t.press(TestApp.up)
+        t.equal(await t.js(editor, "return document.activeElement.className") as? String, "block-input graph-note", "and on up to the note")
+        // A slider's line keeps its range when its value is typed.
+        await t.click(editor, "document.querySelectorAll('.graph-line')[1]")
+        await t.js(editor, graphEnd)
+        await t.press(TestApp.delete)
+        await t.type("3")
+        var now = await t.text(editor)
+        t.expect(now.contains("\na = 3 [0, 5]\n"), now)
+        // " in an empty line starts a note, as in Desmos.
+        await t.click(editor, "document.querySelectorAll('.graph-line')[6]")
+        await t.type("\n\"why")
+        now = await t.text(editor)
+        t.expect(now.contains("\ny = π\n// why\n```"), now)
+        t.w.settings.value.closePairs = false
+        await t.pause(120)
+        await t.click(editor, "document.querySelectorAll('.graph-line')[0]")
+        await t.js(editor, graphEnd)
+        await t.type("+(x")
+        now = await t.text(editor)
+        t.expect(now.contains("\ny = (x + 1)/2 + (x\n"), "with closing brackets off, ( stays alone: \(now)")
+        t.w.settings.value.closePairs = true
+    },
+    test("Graph", "notes with many graphs open and type as quickly as before") { t in
+        let plain = try await t.open("P", "just text")
+        await t.blur(plain)
+        t.equal(await t.js(plain, "return typeof memoMath") as? String, "undefined", "a note without graphs never loads the math fields")
+        let lines = ["a = 1 [0, 3]", "y = a sin(x)/2", "y = (x^2 + 1)/(x - 2)", "f(x) = e^(-x^2/2)", "r = 1 + cos(θ)"].joined(separator: "\n")
+        let note = (1...12).map { "## Part \($0)\n\nSome words.\n\n```graph\n\(lines)\n```\n" }.joined(separator: "\n")
+        let began = Date()
+        let editor = try await t.open("N", note)
+        try await t.wait("the first graphs") { await t.count(editor, ".graph-tex .mfrac") >= 4 }
+        let opened = Date().timeIntervalSince(began)
+        t.expect(opened < 1.5, "opened in \(opened) s")
+        await t.blur(editor)
+        await t.click(editor, "document.querySelectorAll('.graph-line')[1]")
+        try await t.wait("a field") { await t.count(editor, "math-field") == 1 }
+        await t.js(editor, graphEnd)
+        let typing = Date()
+        await t.type("+x+x+x+x+x+x+x+x+x+x")
+        let typed = Date().timeIntervalSince(typing) / 20
+        t.expect((await t.text(editor)).contains("y = a sin(x)/2 + x + x + x + x + x + x + x + x + x + x\n"), "every key arrived")
+        t.expect(typed < 0.06, "\(Int(typed * 1000)) ms a key, of which the test waits 25")
+    },
     test("Graph", "undo, removing lines, and mistakes") { t in
         let editor = try await t.open("N", "```graph\ny = x\n```\n\nend")
         await t.blur(editor)
-        await t.click(editor, "document.querySelector('.graph-row .block-input')")
+        await t.click(editor, "document.querySelector('.graph-row .graph-line')")
         await t.type("\ny = q x")
         t.expect((await t.js(editor, "return document.querySelector('.graph-error')?.textContent") as? String ?? "").contains("q has no value yet"), "says what is wrong")
         await t.click(editor, "document.querySelector('.graph-error button')")
         t.equal(await t.text(editor), "```graph\ny = x\ny = q x\nq = 1\n```\n\nend")
         t.equal(await t.count(editor, ".graph-error"), 0)
-        await t.click(editor, "document.querySelectorAll('.graph-row .block-input')[2]")
+        await t.click(editor, "document.querySelectorAll('.graph-row .graph-line')[2]")
         await t.key("z", 6, .command)
         t.equal(await t.text(editor), "```graph\ny = x\ny = q x\n```\n\nend")
         t.equal(await t.count(editor, ".graph-row"), 2, "the list follows undo")
@@ -222,7 +294,7 @@ import PDFKit
         await t.click(editor, "document.querySelector('.graph-dot')")
         await t.click(editor, "document.querySelectorAll('.graph-swatch')[1]")
         await t.wrote(editor, "y = 100x^2 #red")
-        t.equal(await t.js(editor, "return document.querySelector('.block-input').value") as? String, "y = 100x^2")
+        t.equal(await t.js(editor, "return document.querySelector('.graph-tex annotation').textContent") as? String, "\\displaystyle y=100x^{2}", "the line shows without its tags")
         await t.js(editor, "[...document.querySelectorAll('.embed-bar button')].find((b) => b.textContent == 'Fit').click()")
         await t.wrote(editor, "free")
         await t.drag(editor, "document.querySelector('.embed-grip')", by: (0, 60))
@@ -256,8 +328,8 @@ import PDFKit
         let list = try await t.open("L", "- item\n  ```graph\n  y = x\n  ```\n\n```graph\n```\n\nend")
         await t.blur(list)
         t.equal(await t.count(list, ".memo-graph"), 2)
-        await t.click(list, "document.querySelector('.block-input')")
-        await t.js(list, "document.activeElement.setSelectionRange(99, 99)")
+        await t.click(list, "document.querySelector('.graph-line')")
+        await t.js(list, graphEnd)
         await t.type("^2\ny = 1")
         t.equal(await t.text(list), "- item\n  ```graph\n  y = x^2\n  y = 1\n  ```\n\n```graph\n```\n\nend", "inside a list it keeps its indentation")
     },
