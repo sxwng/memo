@@ -129,6 +129,9 @@ final class Library: ObservableObject {
         return (c, m)
     }
 
+    /// Differs after anything wrote to the file, even when its modified date was kept.
+    static func stamp(_ url: URL) -> Date? { try? url.resourceValues(forKeys: [.attributeModificationDateKey]).attributeModificationDate }
+
     // MARK: changing
 
     /// Saving through a temporary file makes a new file each time, so the creation date is carried over by hand.

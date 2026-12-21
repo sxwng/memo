@@ -185,6 +185,7 @@ struct StatusBar: View {
                     Text("\(editor.languages.joined(separator: ", ")) \(editor.isRunning ? "running" : "ready")").font(.system(size: 11))
                 }.menuStyle(.borderlessButton).fixedSize().help("Imports and variables are kept until this note is closed or left alone for 30 minutes")
             }
+            LinkedFrom(links: workspace.links, path: editor.path, theme: theme)
             Spacer()
             if s.showWords { Text(count(stats.words, stats.selectedWords, "word")) }
             if s.showCharacters { Text(count(stats.characters, stats.selectedCharacters, "character")) }

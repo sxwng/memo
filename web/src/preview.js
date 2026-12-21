@@ -3,11 +3,11 @@ import { StateEffect, StateField } from "@codemirror/state";
 import { EditorView, Decoration, ViewPlugin, WidgetType } from "@codemirror/view";
 import { syntaxTree, ensureSyntaxTree } from "@codemirror/language";
 import { parseLine, parseTable, formatTable, readFence, runnable, embedded, RUNNABLE, EMBEDDED } from "./syntax.js";
-import { resolveLink } from "./links.js";
+import { resolveLink, headingsOf, headingKey, decode } from "./links.js";
 import { renderMath, mathProblem, unfinishedMath } from "./math.js";
 import { replaceInCell } from "./replace.js";
 import { folds, sectionOf, ArrowWidget } from "./folds.js";
-import { renderInline, readImage, imageURL } from "./render.js";
+import { renderInline, readImage, imageURL, headingKeys, headingMark, headingSign } from "./render.js";
 import { cells, drawOutput } from "./output.js";
 import { EmbedWidget, readEmbed, leaveBlock } from "./embed.js";
 import { pictureAfter } from "./pictures.js";
@@ -256,10 +256,12 @@ let focusCell = null; // {from, row, column}: the cell to focus once its table h
 export let commitCell = () => {};
 
 class TableWidget extends WidgetType {
-  constructor(source, links) { super(); this.source = source; this.links = links; }
-  eq(o) { return o.source == this.source && o.links == this.links; }
+  /** `links` and `headings` are what its links were found in; with either different, it is drawn again. */
+  constructor(source, links, headings) { super(); this.source = source; this.links = links; this.headings = headings; }
+  eq(o) { return o.source == this.source && o.links == this.links && o.headings == this.headings; }
   toDOM(view) {
     const table = parseTable(this.source);
+    const inline = (text) => renderInline(text, { ...context, headings: ownHeadings(view.state.doc) });
     const wrap = document.createElement("div");
     wrap.className = "md-table-wrap";
     const dom = document.createElement("table");
@@ -305,7 +307,7 @@ class TableWidget extends WidgetType {
       const raw = td.textContent.replace(/[\n\u00a0]+/g, " ").trim();
       const typed = raw.replace(/\\?\|/g, "\\|");
       const before = table.rows[row][column]?.text || "";
-      if (typed == before) { td.innerHTML = renderInline(before, context); return; }
+      if (typed == before) { td.innerHTML = inline(before); return; }
       const cell = table.rows[row][column];
       const start = from();
       if (cell && cell.text) view.dispatch({ changes: { from: start + cell.from, to: start + cell.to, insert: typed }, userEvent: "input.table" });
@@ -338,11 +340,11 @@ class TableWidget extends WidgetType {
       for (let column = 0; column < table.columns; column++) {
         const td = tr.appendChild(document.createElement(row == 0 ? "th" : "td"));
         if (table.align[column]) td.style.textAlign = table.align[column];
-        td.innerHTML = r[column] ? renderInline(r[column].text, context) : "";
+        td.innerHTML = r[column] ? inline(r[column].text) : "";
         td.addEventListener("mousedown", (e) => {
           if (active?.td == td) return;
-          const link = e.target.closest?.(".md-link");
-          if (link) { e.preventDefault(); openLink(link.getAttribute("href") || link.textContent); return; }
+          const link = e.target.closest?.(".md-link"), tag = e.target.closest?.(".md-tag");
+          if (link || tag) { e.preventDefault(); if (link) openLink(view, link.dataset.link || link.getAttribute("href")); else openTag(tag); return; }
           e.preventDefault();
           edit(td, row, column);
         });
@@ -401,18 +403,50 @@ function tableEnd(view, pos) {
 
 // MARK: links
 
-function openLink(text) {
-  const link = resolveLink(text, context.folder, context.index);
-  if (link) send("open", link);
+/** The keys of the headings in the note being edited, kept for as long as its text stays the same. */
+const headingCache = new WeakMap();
+function ownHeadings(doc) {
+  if (!headingCache.has(doc)) headingCache.set(doc, headingKeys(() => doc.toString()));
+  return headingCache.get(doc);
+}
+const resolve = (text, doc) => resolveLink(text, context.folder, context.index, ownHeadings(doc));
+
+function openLink(view, text) {
+  const link = resolve(text, view.state.doc);
+  if (link?.kind == "heading") showHeading(view, link.heading);
+  else if (link) send("open", link);
+}
+const openTag = (dom) => send("tag", { tag: dom.textContent.trim().slice(1) });
+
+/** Goes to a line, opening the sections it is collapsed in. In a table only the page moves: a cursor there shows its text. */
+export function showLine(view, pos, y = "start") {
+  const line = view.state.doc.lineAt(pos), table = blocksIn(view.state, line.from, line.to).some((n) => n.name == "Table");
+  view.dispatch({ ...(table ? {} : { selection: { anchor: line.from } }), effects: EditorView.scrollIntoView(line.from, { y, yMargin: 24 }) });
+  view.focus();
+}
+/** Goes to the first heading called this. false if there is none. */
+export function showHeading(view, heading) {
+  const all = headingsOf(view.state.doc.toString()), find = (key) => all.find((h) => headingKey(h.text) == key);
+  const found = find(headingKey(heading)) || find(headingKey(decode(heading)));
+  if (found) showLine(view, found.from);
+  return !!found;
+}
+
+/** Stands in for the # in a link to a heading. */
+class HeadingSignWidget extends WidgetType {
+  constructor(sign) { super(); this.sign = sign; }
+  eq(o) { return o.sign == this.sign; }
+  toDOM() { const dom = document.createElement("span"); dom.textContent = this.sign; return dom; }
+  ignoreEvent() { return false; }
 }
 
 const linkClicks = EditorView.domEventHandlers({
   mousedown(event, view) {
     if (event.button) return false;
-    const dom = event.target.closest?.("[data-link]");
+    const dom = event.target.closest?.("[data-link], .md-tag.closed");
     if (!dom || !view.contentDOM.contains(dom)) return false;
     event.preventDefault();
-    openLink(dom.dataset.link);
+    if (dom.dataset.link) openLink(view, dom.dataset.link); else openTag(dom);
     return true;
   },
 });
@@ -445,7 +479,8 @@ function buildBlocks(state) {
     const first = doc.lineAt(node.from), last = doc.lineAt(node.to);
     if (node.name == "Table") {
       if (touches(shown, first.from, last.to) || node.from != first.from) continue;
-      decorations.push(Decoration.replace({ widget: new TableWidget(doc.sliceString(node.from, node.to), context.index), block: true }).range(node.from, node.to));
+      const source = doc.sliceString(node.from, node.to), headings = /[[(]#/.test(source) ? [...ownHeadings(doc)()].join("\n") : "";
+      decorations.push(Decoration.replace({ widget: new TableWidget(source, context.index, headings), block: true }).range(node.from, node.to));
     } else if (node.name == "BlockMath") {
       const tex = doc.sliceString(node.from, node.to).replace(/^\$\$|\$\$\s*$/g, "");
       const widget = new MathWidget(tex, true);
@@ -570,21 +605,29 @@ function buildInline(view) {
             [bodyFrom, bodyTo] = [marks[0].to, marks[1].from];
             target = slice(url.from, url.to);
           }
-          if (!resolveLink(target, context.folder, context.index)) return;
+          const link = resolve(target, doc);
+          if (!link) return;
           const open = touches(shown, ref.from, ref.to);
           if (slice(ref.from, ref.to).includes("\n")) return;
           add(Decoration.mark({ class: "md-link", attributes: open ? {} : { "data-link": target } }), bodyFrom, bodyTo);
           add(open ? dim : hide, ref.from, bodyFrom);
           add(open ? dim : hide, bodyTo, ref.to);
+          const mark = name == "NoteLink" && !open ? headingMark(target, link) : -1;
+          if (mark >= 0) add(Decoration.replace({ widget: new HeadingSignWidget(headingSign(link)) }), bodyFrom + mark, bodyFrom + mark + 1);
           return name == "Link" ? undefined : false;
         }
         if (name == "URL" && ref.node.parent?.name != "Link" && ref.node.parent?.name != "Image") {
           if (seen.has(key)) return;
           seen.add(key);
           const text = slice(ref.from, ref.to), target = text.includes("@") && !/^\w+:/.test(text) ? "mailto:" + text : text;
-          if (resolveLink(target, context.folder, context.index)) {
+          if (resolve(target, doc)) {
             add(Decoration.mark({ class: "md-link", attributes: touches(shown, ref.from, ref.to) ? {} : { "data-link": target } }), ref.from, ref.to);
           }
+          return;
+        }
+        if (name == "Tag" && !seen.has(key)) {
+          seen.add(key);
+          add(Decoration.mark({ class: "md-tag" + (touches(shown, ref.from, ref.to) ? "" : " closed") }), ref.from, ref.to);
           return;
         }
         if (name == "Escape" && !seen.has(key)) {

@@ -4,6 +4,9 @@ import UniformTypeIdentifiers
 
 struct NoteStats: Equatable { var words = 0, characters = 0; var selectedWords: Int?, selectedCharacters: Int? }
 
+/// Somewhere in a note to go to: the first time some words appear, a heading, or a line, counted from 1.
+enum Place { case words(String), heading(String), line(Int) }
+
 /// One open note: its page, its saving, and its code session.
 final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     @Published private(set) var stats = NoteStats()
@@ -24,7 +27,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     private var versionTimer: DispatchWorkItem?
     private var dirty = false
     private var focus: String?
-    private var search: String?
+    private var place: Place?
     var title: String { Ref.note(path).name }
     private var folder: String { Ref.note(path).parent }
 
@@ -103,7 +106,12 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         case "stdin": session.input(text)
         case "copy": NSPasteboard.put(text)
         case "rename": workspace.rename(.note(path), to: body["title"] as? String ?? "") { [weak self] in self?.sendInfo() }
-        case "open": open(kind: body["kind"] as? String ?? "", target: body["target"] as? String ?? "")
+        case "open": open(kind: body["kind"] as? String ?? "", target: body["target"] as? String ?? "", heading: body["heading"] as? String)
+        case "tag": if let tag = body["tag"] as? String { workspace.showTag(tag) }
+        case "headings":
+            guard let path = body["path"] as? String else { break }
+            let headings = library.notes.contains(path) ? NoteScan((try? library.read(path)) ?? "").headings : []
+            call("memo.headings(path, headings)", ["path": path, "headings": headings])
         case "pasteImage": paste(fallback: text)
         case "picture":
             guard let hash = body["hash"] as? String, let kind = body["kind"] as? String, let encoded = body["data"] as? String, let data = Data(base64Encoded: encoded) else { break }
@@ -121,11 +129,11 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         do { savedText = try library.read(path) } catch { workspace.show(error); savedText = "" }
         sendSettings()
         let info = info()
-        call("memo.load(note)", ["note": ["text": savedText, "title": title, "path": path, "folder": folder, "notes": library.notes,
+        call("memo.load(note)", ["note": ["text": savedText, "title": title, "path": path, "folder": folder, "notes": library.notes, "tags": tagNames,
                                           "created": info["created"]!, "modified": info["modified"]!, "focus": focus ?? "", "pictures": library.pictures]]) { [weak self] _ in
             guard let self else { return }
             isReady = true
-            if let search { show(search) }
+            if let place { show(place) }
             if focus != nil { web.window?.makeFirstResponder(web) }
         }
     }
@@ -136,6 +144,8 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         return ["title": title, "created": "Created \(settings.dayAndTime(dates.created))", "modified": "Last modified \(settings.dayAndTime(dates.modified))"]
     }
     func sendInfo() { call("memo.setInfo(info)", ["info": info()]) }
+    private var tagNames: [String] { workspace.links.tags.map(\.name) }
+    func sendTags() { call("memo.setTags(tags)", ["tags": tagNames]) }
     func sendNotes() { call("memo.setNotes(notes)", ["notes": library.notes]) }
     func sendSettings() {
         let s = workspace.settings.value, theme = workspace.settings.theme
@@ -145,10 +155,18 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
                                                          "closePairs": s.closePairs, "checkSpelling": s.checkSpelling, "autoMath": s.autoMath,
                                                          "replacements": Replacements.active(s).map { [$0.key, $0.value] }, "pictures": s.savePictures]])
     }
-    func show(_ query: String) {
-        guard isReady else { search = query; return }
-        search = nil
-        call("memo.show(query)", ["query": query])
+    func show(_ target: Place) {
+        guard isReady else { place = target; return }
+        place = nil
+        let request: [String: Any] = switch target {
+        case .words(let words): ["words": words]
+        case .heading(let heading): ["heading": heading]
+        case .line(let line): ["line": line]
+        }
+        call("memo.show(place)", ["place": request]) { [weak self] found in
+            guard let self, case .heading(let heading) = target, found as? Bool == false else { return }
+            workspace.notify("“\(title)” has no heading called “\(heading.removingPercentEncoding ?? heading)”.")
+        }
         web.window?.makeFirstResponder(web)
     }
     func perform(_ command: String) {
@@ -236,9 +254,9 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
 
     // MARK: links
 
-    private func open(kind: String, target: String) {
+    private func open(kind: String, target: String, heading: String?) {
         switch kind {
-        case "note": workspace.open(target, newTab: true)
+        case "note": workspace.open(target, newTab: true, at: heading.map(Place.heading))
         case "web": if let url = URL(string: target), url.isWebLink { workspace.openInBrowser(url) }
         case "file":
             let url = URL(fileURLWithPath: (target as NSString).expandingTildeInPath)

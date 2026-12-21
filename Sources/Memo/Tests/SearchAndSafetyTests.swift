@@ -58,7 +58,7 @@ import AppKit
     test("Search", "results follow edits, and open at the match") { t in
         try t.put("Long.md", String(repeating: "filler\n", count: 400) + "the needle here\n" + String(repeating: "filler\n", count: 50))
         t.equal(await find(t) { $0.query = "needle" }, ["Long"])
-        t.w.open("Long", newTab: false, search: "needle")
+        t.w.open("Long", newTab: false, at: .words("needle"))
         try await t.wait("the page") { t.w.active?.isReady == true }
         await t.pause(400)
         let editor = t.w.active!

@@ -8,7 +8,8 @@ final class SearchModel: ObservableObject {
     struct Result: Identifiable, Equatable {
         var ref: Ref
         var modified: Date
-        var snippet: String?
+        /// What was found in the text, and the line it is on.
+        var found: String?, snippet: String?
         var matches: Int
         var id: Ref { ref }
     }
@@ -22,17 +23,30 @@ final class SearchModel: ObservableObject {
     @Published var showFilters = false
     @Published private(set) var results: [Result] = []
 
-    private let library: Library
+    private let library: Library, links: NoteLinks
     private let queue = DispatchQueue(label: "memo.search", qos: .userInitiated)
     private var round = 0
     private var texts: [String: (Date, String)] = [:] // only touched on `queue`
 
-    init(library: Library) { self.library = library }
+    init(library: Library, links: NoteLinks) { self.library = library; self.links = links }
 
     var isFiltering: Bool { kind != .all || !folder.isEmpty || when != .any }
     var isActive: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty || isFiltering }
     func clear() { query = ""; kind = .all; folder = ""; when = .any }
     func moved(from old: Ref, to new: Ref) { if old.isFolder, !folder.isEmpty { folder = Library.moved(folder, from: old, to: new) } }
+
+    private var words: [String] { query.split(whereSeparator: \.isWhitespace).map(String.init) }
+    /// The tag a word of the search means, if notes have it. Any other word with a # is looked for as text.
+    private func tag(_ word: String) -> NoteLinks.Tag? {
+        guard word.hasPrefix("#") else { return nil }
+        let name = word.dropFirst().trimmingCharacters(in: CharacterSet(charactersIn: "/")).folded
+        return links.tags.first { $0.id == name }
+    }
+    /// The tag among the words, "" for none. Choosing one in the filters writes it there.
+    var tag: String {
+        get { words.lazy.compactMap { self.tag($0)?.name }.first ?? "" }
+        set { query = (words.filter { tag($0) == nil } + (newValue.isEmpty ? [] : ["#" + newValue])).joined(separator: " ") }
+    }
 
     /// The modified dates that count, as [start, end).
     private var range: (Date, Date) {
@@ -52,9 +66,11 @@ final class SearchModel: ObservableObject {
         guard isActive else { if !results.isEmpty { results = [] }; return }
         if !folder.isEmpty, !library.exists(.folder(folder)) { folder = ""; return }
         let id = round, range = range, kind = kind, scope = folder
-        let words = query.split(whereSeparator: \.isWhitespace).map(String.init), phrase = query.trimmingCharacters(in: .whitespaces)
+        let all = self.words, tags = all.compactMap { tag($0)?.id }, tagged = links.tagged
+        let words = all.filter { tag($0) == nil }, phrase = query.trimmingCharacters(in: .whitespaces)
         let items = library.all.filter { item in
             (kind == .all || (kind == .folders) == item.ref.isFolder)
+                && (tags.isEmpty || !item.ref.isFolder && tagged[item.ref.path]?.isSuperset(of: tags) == true)
                 && (scope.isEmpty || item.ref.path.hasPrefix(scope + "/"))
                 && item.modified >= range.0 && item.modified < range.1
         }
@@ -64,14 +80,14 @@ final class SearchModel: ObservableObject {
             let found = items.compactMap { item -> (Result, Int)? in
                 let name = item.name
                 let inName = words.allSatisfy { name.localizedStandardContains($0) }
-                if words.isEmpty { return (Result(ref: item.ref, modified: item.modified, snippet: nil, matches: 0), 0) }
-                if item.ref.isFolder { return inName ? (Result(ref: item.ref, modified: item.modified, snippet: nil, matches: 0), 0) : nil }
+                if words.isEmpty, tags.isEmpty { return (Result(ref: item.ref, modified: item.modified, matches: 0), 0) }
+                if item.ref.isFolder { return inName ? (Result(ref: item.ref, modified: item.modified, matches: 0), 0) : nil }
                 let text = self.text(item, urls[item.ref]!)
                 let inText = words.allSatisfy { name.localizedStandardContains($0) || text.localizedStandardContains($0) }
                 guard inName || inText else { return nil }
-                let best = text.localizedStandardRange(of: phrase) ?? words.lazy.compactMap { text.localizedStandardRange(of: $0) }.first
+                let best = text.localizedStandardRange(of: phrase) ?? all.lazy.compactMap { text.localizedStandardRange(of: $0) }.first
                 let count = best == nil ? 0 : max(1, text.lowercased().components(separatedBy: phrase.lowercased()).count - 1)
-                return (Result(ref: item.ref, modified: item.modified, snippet: best.map { Self.snippet(text, $0) }, matches: count), inName ? 0 : 1)
+                return (Result(ref: item.ref, modified: item.modified, found: best.map { String(text[$0]) }, snippet: best.map { Self.snippet(text, $0) }, matches: count), inName ? 0 : 1)
             }
             // Names first, then the most recently modified.
             let sorted = found.sorted { $0.1 != $1.1 ? $0.1 < $1.1 : $0.0.modified > $1.0.modified }.map(\.0)
@@ -80,9 +96,10 @@ final class SearchModel: ObservableObject {
     }
 
     private func text(_ item: Item, _ url: URL) -> String {
-        if let (date, text) = texts[item.ref.path], date == item.modified { return text }
+        let stamp = Library.stamp(url) ?? item.modified
+        if let (date, text) = texts[item.ref.path], date == stamp { return text }
         let text = (try? String(decoding: Data(contentsOf: url), as: UTF8.self)) ?? ""
-        texts[item.ref.path] = (item.modified, text)
+        texts[item.ref.path] = (stamp, text)
         return text
     }
     private static func snippet(_ text: String, _ match: Range<String.Index>) -> String {
@@ -96,6 +113,7 @@ final class SearchModel: ObservableObject {
 struct SearchFilters: View {
     @ObservedObject var model: SearchModel
     @ObservedObject var library: Library
+    @ObservedObject var links: NoteLinks
     var theme: Theme
 
     var body: some View {
@@ -107,6 +125,14 @@ struct SearchFilters: View {
                     Text("All of Memos").tag("")
                     ForEach(library.folders, id: \.self) { Text($0.replacingOccurrences(of: "/", with: " › ")).tag($0) }
                 }.labelsHidden()
+            }
+            if !links.tags.isEmpty {
+                row("Tag") {
+                    Picker("Tag", selection: $model.tag) {
+                        Text("Any").tag("")
+                        ForEach(links.tags) { Text("#\($0.name) (\($0.notes))").tag($0.name) }
+                    }.labelsHidden()
+                }
             }
             row("Modified") {
                 Picker("Modified", selection: $model.when) { ForEach(SearchModel.When.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.labelsHidden()
@@ -145,8 +171,7 @@ struct SearchResults: View {
             workspace.reveal(result.ref)
             model.clear()
         } else {
-            let phrase = model.query.trimmingCharacters(in: .whitespaces)
-            workspace.open(result.ref.path, newTab: false, search: result.snippet == nil ? nil : phrase)
+            workspace.open(result.ref.path, newTab: false, at: result.found.map(Place.words))
         }
     }
 }

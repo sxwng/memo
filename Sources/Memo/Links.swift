@@ -1,6 +1,6 @@
 import Foundation
 
-/// Finds the note a link's text means. Mirrors findNote in web/src/links.js; keep the two in step.
+/// Finds the note a link's text means. Mirrors findNote and findPlace in web/src/links.js; keep the two in step.
 struct NoteIndex {
     private var byPath: [String: String] = [:]
     private var byName: [String: [String]] = [:]
@@ -25,6 +25,20 @@ struct NoteIndex {
         return hits.count == 1 ? hits[0] : nil
     }
 
+    /// Looks for a note, or for Note#Heading. Names may have a # too, so the longest name that is a note's wins.
+    func place(_ target: String, from folder: String) -> (note: String, heading: String?)? {
+        let target = target.trimmingCharacters(in: .whitespaces)
+        if let note = find(target, from: folder) { return (note, nil) }
+        var end = target.endIndex
+        while let at = target[..<end].lastIndex(of: "#"), at > target.startIndex {
+            end = at
+            let heading = target[target.index(after: at)...]
+            if heading.first?.isWhitespace != false || target[target.index(before: at)].isWhitespace { continue }
+            if let note = find(String(target[..<at]), from: folder) { return (note, String(heading)) }
+        }
+        return nil
+    }
+
     private static func clean(_ path: String) -> String? {
         var out: [Substring] = []
         for part in path.split(separator: "/") where part != "." {
@@ -40,10 +54,11 @@ enum Relinker {
     static func update(_ text: String, oldFolder: String, newFolder: String, old: NoteIndex, new: NoteIndex, moved: (String) -> String) -> String? {
         func target(_ link: String, encoded: Bool) -> String? {
             let plain = encoded ? link.removingPercentEncoding ?? link : link
-            guard let before = old.find(plain, from: oldFolder) else { return nil }
-            let after = moved(before)
-            guard new.find(plain, from: newFolder) != after else { return nil }
-            return encoded ? after.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? after : after
+            guard let before = old.place(plain, from: oldFolder) else { return nil }
+            let after = moved(before.note)
+            if let now = new.place(plain, from: newFolder), now == (after, before.heading) { return nil }
+            let encode = { (text: String) in encoded ? text.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? text : text }
+            return encode(after) + (before.heading.map { "#" + encode($0) } ?? "")
         }
         var changed = false, fence: String?
         let lines = text.components(separatedBy: "\n").map { line -> String in

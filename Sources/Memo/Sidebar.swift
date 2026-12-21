@@ -38,7 +38,7 @@ struct Sidebar: View {
             }
             .padding(.horizontal, 8).padding(.vertical, 6)
             .background(theme.hover, in: RoundedRectangle(cornerRadius: 7)).padding(.horizontal, 10)
-            if search.showFilters { SearchFilters(model: search, library: library, theme: theme).padding(.horizontal, 12).padding(.top, 10) }
+            if search.showFilters { SearchFilters(model: search, library: library, links: workspace.links, theme: theme).padding(.horizontal, 12).padding(.top, 10) }
 
             if search.isActive { SearchResults(model: search) } else { tree(theme) }
 

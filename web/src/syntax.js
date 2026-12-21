@@ -1,4 +1,4 @@
-// Memo's Markdown dialect: the @lezer/markdown parser plus underline, highlight, math and [bracket links].
+// Memo's Markdown dialect: the @lezer/markdown parser plus underline, highlight, math, [bracket links] and #tags.
 // Both the live editor (editor.js) and the PDF renderer (render.js) use what is defined here.
 import { markdown } from "@codemirror/lang-markdown";
 import { StreamLanguage } from "@codemirror/language";
@@ -171,13 +171,35 @@ const NoteLink = {
   }],
 };
 
+/** What a tag may be: words of letters, digits, - and _, with / between levels, as in #math/calculus. TAG_BEFORE is what
+ * may come right before the #. Mirrored by NoteScan in NoteLinks.swift. */
+const WORD = "[\\p{L}\\p{N}\\p{M}_](?:[\\p{L}\\p{N}\\p{M}_-]*[\\p{L}\\p{N}\\p{M}_])?";
+const TAG = new RegExp(`^${WORD}(?:/${WORD})*`, "u");
+const TAG_BEFORE = /^[\s\u200b([{"'“‘«*_=~>|,;—–]?$/u;
+/** The tag that starts with the # at the start of `text`, without the #, or null. #1 is a number, not a tag. */
+export function readTag(text, before = "") {
+  if (text[0] != "#" || !TAG_BEFORE.test(before)) return null;
+  const tag = TAG.exec(text.slice(1))?.[0];
+  return tag && /\p{L}/u.test(tag) ? tag : null;
+}
+const Tag = {
+  defineNodes: [{ name: "Tag" }],
+  parseInline: [{
+    name: "Tag",
+    parse(cx, next, pos) {
+      const tag = next == 35 && readTag(cx.slice(pos, Math.min(cx.end, pos + 200)), cx.slice(pos - 1, pos));
+      return tag ? cx.addElement(cx.elt("Tag", pos, pos + 1 + tag.length)) : -1;
+    },
+  }],
+};
+
 export const memoMarkdown = markdown({
   addKeymap: false,
   completeHTMLTags: false,
   pasteURLAsLink: false,
   codeLanguages: codeLanguage,
   extensions: [
-    Table, Strikethrough, Autolink, Underline, Highlight, MathSyntax, NoteLink,
+    Table, Strikethrough, Autolink, Underline, Highlight, MathSyntax, NoteLink, Tag,
     { remove: ["IndentedCode", "SetextHeading", "LinkReference", "HTMLBlock", "HTMLTag"] },
   ],
 });

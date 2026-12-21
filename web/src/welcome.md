@@ -17,7 +17,11 @@ $$
 \int_0^1 x^2 \, dx = \frac{1}{3}
 $$
 
-Link to another note by putting its name in brackets, like [Welcome to Memo]. Paste or drag in an image and it is saved in the `imgs` folder.
+Link to another note by putting its name in brackets, like [Welcome to Memo]. Add # and a heading to go to one part of a note: [#Graphs] is in this one. When other notes link to the one you're in, the bar at the bottom lists them.
+
+Type # and a word for a tag, like #tutorial. Click it to find every note that has it.
+
+Paste or drag in an image and it is saved in the `imgs` folder.
 
 | Shortcut | Does |
 | --- | --- |

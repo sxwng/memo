@@ -1,7 +1,7 @@
 // Turns a note into static HTML: whole notes for PDF export, and single pieces (table cells) for the editor.
 import { classHighlighter, highlightCode } from "@lezer/highlight";
 import { parser, parseLine, parseTable, readFence, dedent, codeLanguage, runnable, PICTURE } from "./syntax.js";
-import { resolveLink } from "./links.js";
+import { resolveLink, headingsOf, headingKey } from "./links.js";
 import { renderMath } from "./math.js";
 import { escapeHTML } from "./text.js";
 
@@ -31,6 +31,21 @@ export function readImage(node, slice) {
   return { ...imageParts(/^!\[([^\]]*)\]/.exec(source)?.[1] || ""), src: url ? slice(url.from, url.to) : "" };
 }
 
+/** Where the # before a link's heading is in its text, or -1. */
+export const headingMark = (text, link) => (link.heading && text.trimEnd().endsWith("#" + link.heading) ? text.trimEnd().length - link.heading.length - 1 : -1);
+/** What stands in for that #: "Cells#Membrane" shows as "Cells › Membrane", and "#Membrane" as "Membrane". */
+export const headingSign = (link) => (link.kind == "heading" ? "" : " › ");
+function linkLabel(text, link) {
+  const at = headingMark(text, link);
+  return at < 0 ? text : text.slice(0, at) + headingSign(link) + text.slice(at + 1);
+}
+
+/** The keys of a note's headings, worked out when a link first asks for them. */
+export function headingKeys(text) {
+  let keys = null;
+  return () => (keys ||= new Set(headingsOf(text()).map((h) => headingKey(h.text))));
+}
+
 /** Renders the inline content of [from, to), clipped to it, from a parsed tree. */
 function inline(tree, slice, from, to, context) {
   const render = (node, start, end) => {
@@ -44,7 +59,8 @@ function inline(tree, slice, from, to, context) {
     }
     return out + (pos < end ? escapeHTML(slice(pos, end)) : "");
   };
-  const anchor = (link, body) => (link.kind == "web" ? `<a class="md-link" href="${escapeHTML(link.target)}">${body}</a>` : `<span class="md-link">${body}</span>`);
+  const resolve = (text) => resolveLink(text, context.folder, context.index, context.headings);
+  const anchor = (link, text, body) => (link.kind == "web" ? `<a class="md-link" href="${escapeHTML(link.target)}">${body}</a>` : `<span class="md-link" data-link="${escapeHTML(text)}">${body}</span>`);
   const one = (node, a, b) => {
     const name = node.name;
     if (HIDDEN.has(name)) return "";
@@ -60,8 +76,8 @@ function inline(tree, slice, from, to, context) {
     }
     if (name == "NoteLink") {
       const text = slice(node.from, node.to).replace(/^\[+|\]+$/g, "");
-      const link = resolveLink(text, context.folder, context.index);
-      if (link) return anchor(link, escapeHTML(text));
+      const link = resolve(text);
+      if (link) return anchor(link, text, escapeHTML(linkLabel(text, link)));
       return "[" + render(node, a, b) + "]";
     }
     if (name == "Link") {
@@ -69,14 +85,15 @@ function inline(tree, slice, from, to, context) {
       if (!url) return escapeHTML(slice(a, b));
       const marks = node.getChildren("LinkMark");
       const body = render(node, marks[0].to, marks[1].from);
-      const link = resolveLink(slice(url.from, url.to), context.folder, context.index);
-      return link ? anchor(link, body) : body;
+      const address = slice(url.from, url.to), link = resolve(address);
+      return link ? anchor(link, address, body) : body;
     }
     if (name == "URL" || name == "Autolink") {
       const text = slice(node.from, node.to).replace(/^<|>$/g, "");
-      const link = resolveLink(text.includes("@") && !/^\w+:/.test(text) ? "mailto:" + text : text, context.folder, context.index);
-      return link ? anchor(link, escapeHTML(text)) : escapeHTML(text);
+      const link = resolve(text.includes("@") && !/^\w+:/.test(text) ? "mailto:" + text : text);
+      return link ? anchor(link, text, escapeHTML(text)) : escapeHTML(text);
     }
+    if (name == "Tag") return `<span class="md-tag">${escapeHTML(slice(a, b))}</span>`;
     return render(node, a, b);
   };
   return render(tree.topNode, from, to);
@@ -110,6 +127,7 @@ function renderCode(code, info) {
  * can be compared with another version's. `outputs` and `figures` are as for renderNote.
  */
 export function renderPieces(text, context, outputs = new Map(), figures = () => null) {
+  context = { ...context, headings: headingKeys(() => text) };
   const tree = parser.parse(text);
   const slice = (a, b) => text.slice(a, b);
   const blocks = [];

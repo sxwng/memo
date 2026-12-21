@@ -41,8 +41,9 @@ body { font: var(--font-size)/1.6 -apple-system, BlinkMacSystemFont, "Helvetica 
 .md-code { font-family: var(--mono); font-size: 0.87em; background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; }
 .md-symbol, .md-symbol * { color: var(--faint) !important; text-decoration: none; font-weight: 400; }
 .md-link { color: var(--accent-ink); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent); text-underline-offset: 3px; }
-[data-link], td .md-link, th .md-link { cursor: pointer; }
-[data-link]:hover { text-decoration-color: currentColor; }
+.cm-content [data-link], .cm-content .md-tag.closed, .cm-content :is(td, th) :is(.md-link, .md-tag) { cursor: pointer; }
+.cm-content [data-link]:hover { text-decoration-color: currentColor; }
+.md-tag { color: var(--accent-ink); background: var(--hover); border-radius: 5px; padding: 1px 5px; -webkit-box-decoration-break: clone; }
 .md-h1, .md-h2, .md-h3, .md-h4, .md-h5, .md-h6 { font-weight: 680; line-height: 1.3; }
 .cm-line.md-h1, .md-line.md-h1 { font-size: 1.6em; padding-top: 0.55em; padding-bottom: 0.12em; }
 .cm-line.md-h2, .md-line.md-h2 { font-size: 1.32em; padding-top: 0.5em; padding-bottom: 0.1em; }

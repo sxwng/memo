@@ -15,7 +15,7 @@ struct TestFailure: Error { var message: String }
 /// `Memo --tests <folder> [--only text] [--from n] [--part 1/4]`, in builds made by test.sh. Parts run at the same time. Each test gets its own empty Memos
 /// folder and window inside <folder>. The window is off screen and never takes the keyboard.
 @MainActor enum TestRun {
-    static let all = organizationTests + writingTests + codeTests + imageTests + exportTests + settingsTests + layoutTests + searchTests + safetyTests + terminalTests + graphTests + diagramTests + historyTests + pictureTests + setupTests + claudeTests + colorTests
+    static let all = organizationTests + writingTests + codeTests + imageTests + exportTests + settingsTests + layoutTests + searchTests + safetyTests + terminalTests + graphTests + diagramTests + historyTests + pictureTests + setupTests + claudeTests + colorTests + linkTests
 
     /// What this process calls things that all of them can see: the clipboard for tests and the stored choices.
     private(set) static var shared = "memo-tests"

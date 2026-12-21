@@ -29,13 +29,19 @@ for example to iCloud Drive; settings and versions go along.
 | `# ` to `### ` | headings, which collapse |
 | `- `, `1. `, `[-] ` | bulleted list, numbered list, checkbox |
 | `[Folder/Note]`, `[text](address)` | link to a note or website |
+| `[Note#Heading]`, `[#Heading]` | link to a heading, in another note or this one |
+| `#tag`, `#math/calculus` | tag, which may have levels |
 | `$x^2$`, or `$$` on lines of their own | LaTeX equation |
 | `` `code` ``, or ```` ``` ```` and a language | code |
 | `\| a \| b \|`, `> `, `---` | table, quote, divider |
 
 - Settings has switches for closing brackets, spellcheck, text replacements (`-->` becomes →; you can add your own) and
   turning typed math into equations (`3^5`; off at first). None of them change code.
-- Links follow notes that are renamed or moved.
+- Links follow notes that are renamed or moved. Links to a heading don't follow when the heading is reworded; they still
+  open the note.
+- The bar at the bottom shows how many notes link to this one, and lists them with the lines the links are in.
+- Click a tag to find every note with it, or choose one in the search's filters. `#math` also finds `#math/calculus`. In the
+  search box, tags and words can be combined.
 - Pasted images are copied to `imgs` and dragged ones moved there, named after the note: `bio_week_1_img1.png`.
 - Notes export to PDF.
 
@@ -76,4 +82,5 @@ website and phone app can't reach them.
 - `Sources/MemoConnector`: the MCP server that the Claude app starts. `Sources/MemoShared` is what it shares with Memo.
 - `web/src`: the editor page (CodeMirror, KaTeX, MathLive), bundled into `Resources/web`. Its tests are in `web/test`.
 - `Resources/kernels`: the programs that run code blocks; `PROTOCOL.md` explains how Memo talks to them.
-- `findNote` in `web/src/links.js` and `NoteIndex` in `Links.swift` must agree on what a link means.
+- `findNote` and `findPlace` in `web/src/links.js` and `NoteIndex` in `Links.swift` must agree on what a link means, and
+  `headingsOf` and `readTag` in `web/src` and `NoteScan` in `NoteLinks.swift` on what a heading and a tag are.

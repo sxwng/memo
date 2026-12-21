@@ -19,10 +19,11 @@ final class Workspace: ObservableObject {
 
     let library: Library
     let settings: SettingsStore
+    let links: NoteLinks
     let search: SearchModel
     let resources: URL
     @Published private(set) var tabs: [Tab] = []
-    @Published private(set) var activeID: UUID? { didSet { if activeID != oldValue { history = nil } } }
+    @Published private(set) var activeID: UUID? { didSet { if activeID != oldValue { history = nil; showsLinkedFrom = false } } }
     /// The open note's version history, while it shows in place of the editor.
     @Published private(set) var history: HistoryModel?
     /// Asking for the name of a version to save.
@@ -34,6 +35,8 @@ final class Workspace: ObservableObject {
     /// The row whose options are showing.
     @Published var options: Ref?
     @Published var showSettings = false
+    /// The list of notes that link to the open one.
+    @Published var showsLinkedFrom = false
     /// Which button of the formatting bar has its label showing.
     let tips = Tips()
     @Published var notice: Notice?
@@ -55,9 +58,16 @@ final class Workspace: ObservableObject {
         self.library = library
         self.settings = settings
         self.resources = resources
-        search = SearchModel(library: library)
+        links = NoteLinks(library: library)
+        search = SearchModel(library: library, links: links)
         library.changed = { [weak self] in self?.filesChanged() }
+        links.changed = { [weak self] in
+            guard let self else { return }
+            editors.values.forEach { $0.sendTags() }
+            if !search.query.isEmpty { search.refresh() }
+        }
         restore()
+        links.refresh()
     }
 
     var active: EditorController? { activeID.flatMap { editors[$0] } }
@@ -134,7 +144,7 @@ final class Workspace: ObservableObject {
 
     /// Opens a note. A click in the sidebar reuses the current tab if nothing was edited or run in it;
     /// otherwise the note gets a tab of its own. A note that is already open is shown where it is.
-    func open(_ path: String, newTab: Bool, focus: String? = "text", search: String? = nil) {
+    func open(_ path: String, newTab: Bool, focus: String? = "text", at place: Place? = nil) {
         guard library.exists(.note(path)) else { return show(MemoError("“\(Ref.note(path).name)” no longer exists.")) }
         selection = .note(path)
         if let tab = tabs.first(where: { $0.path == path }) {
@@ -156,7 +166,7 @@ final class Workspace: ObservableObject {
         } else {
             activeID = add(path, focus: focus).id
         }
-        if let search { active?.show(search) }
+        if let place { active?.show(place) }
         remember()
     }
 
@@ -197,6 +207,7 @@ final class Workspace: ObservableObject {
     private func filesChanged() {
         guard !moving else { return }
         for editor in editors.values { editor.sendNotes(); editor.reloadIfChanged() }
+        links.refresh()
         search.refresh()
         let missing = tabs.filter { !library.exists(.note($0.path)) }
         guard !missing.isEmpty else { return }
@@ -275,6 +286,7 @@ final class Workspace: ObservableObject {
                 editors.values.forEach { $0.sendNotes() }
                 reveal(new)
                 remember()
+                links.refresh()
                 search.refresh()
             } catch { show(error) }
             done()
@@ -293,6 +305,13 @@ final class Workspace: ObservableObject {
         }
     }
     func showInFinder(_ ref: Ref) { selectInFinder(library.url(ref)) }
+
+    /// Lists the notes that have a tag.
+    func showTag(_ tag: String) {
+        if !sidebarVisible { sidebarVisible = true }
+        search.clear()
+        search.query = "#" + tag
+    }
 
     // MARK: versions
 

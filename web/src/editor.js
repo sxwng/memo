@@ -6,8 +6,9 @@ import { classHighlighter } from "@lezer/highlight";
 import { history, isolateHistory, defaultKeymap, historyKeymap, undo, redo, selectAll, insertNewlineAndIndent } from "@codemirror/commands";
 import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
-import { memoMarkdown, readFence, dedent, runnable, embedded, counts } from "./syntax.js";
-import { preview, blocksIn, placeCell, dropCell, cellPlaces, commitCell } from "./preview.js";
+import { memoMarkdown, readFence, readTag, dedent, runnable, embedded, counts } from "./syntax.js";
+import { preview, blocksIn, placeCell, dropCell, cellPlaces, commitCell, showLine, showHeading } from "./preview.js";
+import { findPlace, headingsOf, headingText, headingKey } from "./links.js";
 import { cells, newCellId, resetCell, applyEvent, sessionCSS, restylePages, outputHTML, setFrameTheme } from "./output.js";
 import { context, setNotes, redraw } from "./context.js";
 import { renderNote } from "./render.js";
@@ -111,22 +112,56 @@ function noteLinks(ctx) {
   const typed = ctx.matchBefore(/\[\[?[^[\]\n]*$/);
   if (!typed) return null;
   const open = typed.text.startsWith("[[") ? 2 : 1;
+  const close = "]".repeat(open), from = typed.from + open;
+  const headings = headingNames(ctx.state, typed.text.slice(open), from, close);
+  if (headings) return headings;
   if (open == 1 && !/[\p{L}]/u.test(typed.text)) return null;
-  const close = "]".repeat(open);
   return {
-    from: typed.from + open,
+    from,
     options: context.index.notes.filter((n) => n != context.path).map((path) => {
       const cut = path.lastIndexOf("/");
       return {
         label: path.slice(cut + 1), detail: cut < 0 ? "" : path.slice(0, cut), type: "note",
-        apply(v, _c, from, to) {
-          const has = v.state.sliceDoc(to, to + open) == close;
-          v.dispatch({ changes: { from, to, insert: path + (has ? "" : close) }, selection: { anchor: from + path.length + open } });
-        },
+        apply: finishLink(path, close),
       };
     }),
-    validFor: /^[^[\]\n]*$/,
+    validFor: /^[^[\]\n#]*$/,
   };
+}
+const finishLink = (text, close) => (v, _c, from, to) => {
+  const has = v.state.sliceDoc(to, to + close.length) == close;
+  v.dispatch({ changes: { from, to, insert: text + (has ? "" : close) }, selection: { anchor: from + text.length + close.length } });
+};
+
+/** After [Note# or [#, that note's headings. `typed` is what follows the bracket, and `start` where that is. */
+function headingNames(state, typed, start, close) {
+  // The x stands for the heading, so that a note is found before any of it is typed.
+  const own = typed[0] == "#", place = own ? { target: context.path, heading: typed.slice(1) + "x" } : findPlace(typed + "x", context.folder, context.index);
+  if (!place?.heading) return null;
+  const from = start + typed.length + 1 - place.heading.length;
+  const list = (headings) => {
+    const names = new Map(); // a link goes to the first of several with one name
+    for (const text of headings) { const name = headingText(text), key = headingKey(name); if (key && !names.has(key)) names.set(key, name); }
+    if (!names.size) return null;
+    return { from, options: [...names.values()].map((name, i) => ({ label: name, boost: -i / 100, type: "heading", apply: finishLink(name, close) })), validFor: /^[^[\]\n]*$/ };
+  };
+  if (place.target == context.path) return list(headingsOf(state.doc.toString()).map((h) => h.text));
+  return askHeadings(place.target).then(list);
+}
+/** The app reads another note's headings. */
+const asked = new Map();
+function askHeadings(path) {
+  asked.get(path)?.([]);
+  return new Promise((done) => { asked.set(path, done); send("headings", { path }); });
+}
+
+/** After # and a letter, the tags in use. Not once what is typed is one of them, so that Return makes a new line. */
+function tagNames(ctx) {
+  const typed = ctx.matchBefore(/(?:^|[^[])#[^\s#]*$/);
+  if (!typed || languageAt(ctx.state, ctx.pos) != null) return null;
+  const at = typed.text.indexOf("#"), text = typed.text.slice(at), tag = readTag(text, typed.text.slice(0, at)), same = (a, b) => a.toLowerCase() == b.toLowerCase();
+  if (!tag || !(text.length == tag.length + 1 || text == "#" + tag + "/") || context.tags.some((t) => same("#" + t, text))) return null;
+  return { from: typed.from + at, options: context.tags.map((t) => ({ label: "#" + t, type: "tag" })) };
 }
 
 /** Down at the end of a note that finishes with a table, code or math adds a line to write on. */
@@ -244,7 +279,7 @@ function makeState(text) {
       command.renumberLists,
       autoMath,
       replaced,
-      autocompletion({ override: [noteLinks], icons: false }),
+      autocompletion({ override: [noteLinks, tagNames], icons: false }),
       keymap.of([...completionKeymap, ...keys, ...searchKeymap, ...historyKeymap, ...standard]),
       memoMarkdown,
       syntaxHighlighting(classHighlighter),
@@ -360,8 +395,8 @@ function replaceText(text, annotations = [external.of(true), Transaction.addToHi
 
 window.memo = {
   /** Opens a note in this page. */
-  load({ text, title, path, folder, notes, created, modified, focus, pictures: known }) {
-    context.path = path; context.folder = folder;
+  load({ text, title, path, folder, notes, tags, created, modified, focus, pictures: known }) {
+    context.path = path; context.folder = folder; context.tags = tags;
     resetPictures(known);
     setNotes(notes);
     setFrameTheme({ base: "memo://files/" + folder.split("/").filter(Boolean).map((p) => encodeURIComponent(p) + "/").join("") });
@@ -381,6 +416,10 @@ window.memo = {
     view.dispatch({ effects: redraw.of(null) });
   },
   setNotes(notes) { if (setNotes(notes)) view.dispatch({ effects: redraw.of(null) }); },
+  /** The tags in use in all notes, to suggest. */
+  setTags(tags) { context.tags = tags; },
+  /** The headings of another note, which askHeadings asked for. */
+  headings(path, list) { asked.get(path)?.(list); asked.delete(path); },
   setText(text) { replaceText(text); },
   /** Goes back to an earlier version: an edit like any other, which one undo takes back. */
   restore(text) { replaceText(text, [isolateHistory.of("full")]); },
@@ -450,13 +489,15 @@ window.memo = {
     dirty = false;
     return view.state.doc.toString();
   },
-  /** Shows the first place `query` appears (opening a search result). */
-  show(query) {
-    if (!query) return;
-    const at = view.state.doc.toString().toLowerCase().indexOf(query.toLowerCase());
-    if (at < 0) return;
-    view.dispatch({ selection: EditorSelection.single(at, at + query.length), effects: EditorView.scrollIntoView(at, { y: "center" }) });
+  /** Goes to a place in the note: the first time some words appear, a heading, or a line's number. false if it isn't there. */
+  show({ words, heading, line }) {
+    if (heading != null) return showHeading(view, heading);
+    if (line != null) { showLine(view, view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines))).from, "center"); return true; }
+    const at = words ? view.state.doc.toString().toLowerCase().indexOf(words.toLowerCase()) : -1;
+    if (at < 0) return false;
+    view.dispatch({ selection: EditorSelection.single(at, at + words.length), effects: EditorView.scrollIntoView(at, { y: "center" }) });
     view.focus();
+    return true;
   },
   /** The note as static HTML, with its results, for the PDF. */
   exportHTML() {
