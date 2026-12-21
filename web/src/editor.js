@@ -7,14 +7,16 @@ import { history, isolateHistory, defaultKeymap, historyKeymap, undo, redo, sele
 import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 import { memoMarkdown, readFence, readTag, dedent, runnable, embedded, counts } from "./syntax.js";
-import { preview, blocksIn, placeCell, dropCell, cellPlaces, commitCell, showLine, showHeading, usesHere } from "./preview.js";
+import { preview, blocksIn, placeCell, dropCell, cellPlaces, commitCell, showLine, showHeading, usesHere, codeLook } from "./preview.js";
+import { codeScroll } from "./codescroll.js";
+import { HIGHLIGHTS, dotOf, opensHighlight, highlightClass } from "./highlight.js";
 import { findPlace, resolveLink, headingsOf, headingText, headingKey } from "./links.js";
 import { cells, newCellId, resetCell, applyEvent, sessionCSS, restylePages, outputHTML, setFrameTheme } from "./output.js";
 import { context, setNotes, redraw } from "./context.js";
 import { renderNote } from "./render.js";
 import { compareNotes } from "./compare.js";
 import { unfinishedMath } from "./math.js";
-import { closers, typePair, deletePair, wrapSelection } from "./pairs.js";
+import { closers, closersAt, typePair, deletePair, wrapSelection } from "./pairs.js";
 import { autoMath, mathBefore } from "./automath.js";
 import { replaced, replacementBefore, setReplacements } from "./replace.js";
 import { folds, foldHere, foldAll } from "./folds.js";
@@ -35,6 +37,8 @@ const tabSize = new Compartment();
 let tab = 4;
 /** Settings → Code: what a new code block is written in. */
 let codeLanguage = "python";
+/** The color that was last chosen, which the button and the shortcut use. */
+let highlightColor = "yellow";
 let view;
 
 // MARK: typing
@@ -167,6 +171,25 @@ function tagNames(ctx) {
   const at = typed.text.indexOf("#"), text = typed.text.slice(at), tag = readTag(text, typed.text.slice(0, at)), same = (a, b) => a.toLowerCase() == b.toLowerCase();
   if (!tag || !(text.length == tag.length + 1 || text == "#" + tag + "/") || context.tags.some((t) => same("#" + t, text))) return null;
   return { from: typed.from + at, options: context.tags.map((t) => ({ label: "#" + t, type: "tag" })) };
+}
+
+/** After an == that starts a highlight, its colors. Typing on leaves it yellow. */
+function highlightColors(ctx) {
+  const line = ctx.state.doc.lineAt(ctx.pos), before = line.text.slice(0, ctx.pos - line.from);
+  if (!before.endsWith("==") || !opensHighlight(before) || ctx.state.sliceDoc(ctx.pos, ctx.pos + 1) == "=" || languageAt(ctx.state, ctx.pos) != null) return null;
+  const apply = (id) => (v, _option, from, to) => {
+    const dot = dotOf(id), at = from + dot.length, close = pairing && /^(?:$|[\s.,;:!?)\]}"'|])/.test(v.state.sliceDoc(to, to + 1));
+    v.dispatch({ changes: { from, to, insert: dot + (close ? "==" : "") }, selection: { anchor: at }, effects: close ? closersAt([at, at + 1]) : [], userEvent: "input.complete" });
+  };
+  return { from: ctx.pos, filter: false, options: HIGHLIGHTS.map((h) => ({ label: h.label, type: "highlight", color: h.id, apply: apply(h.id) })) };
+}
+
+/** A color in that list, as it will look. */
+function colorBlock({ color }) {
+  if (!color) return null;
+  const block = document.createElement("span");
+  block.className = highlightClass(color) + " hl-block";
+  return block;
 }
 
 /** Down at the end of a note that finishes with a table, code or math adds a line to write on. */
@@ -345,7 +368,8 @@ function makeState(text) {
       command.renumberLists,
       autoMath,
       replaced,
-      autocompletion({ override: [noteLinks, tagNames], icons: false }),
+      autocompletion({ override: [noteLinks, tagNames, highlightColors], icons: false, addToOptions: [{ position: 20, render: colorBlock }] }),
+      codeScroll,
       keymap.of([...completionKeymap, ...keys, ...searchKeymap, ...historyKeymap, ...standard]),
       memoMarkdown,
       syntaxHighlighting(classHighlighter),
@@ -440,7 +464,7 @@ const insertEmbed = (kind) => (v) => {
 
 const COMMANDS = {
   bold: command.wrapWith("**"), italic: command.wrapWith("*"), underline: command.wrapWith("__"),
-  highlight: command.wrapWith("=="), strike: command.wrapWith("~~"), code: command.wrapWith("`"),
+  highlight: (v) => command.highlight(v, highlightColor, true), strike: command.wrapWith("~~"), code: command.wrapWith("`"),
   math: command.insertMath, link: command.wrapWith("[", "]"),
   heading1: command.heading(1), heading2: command.heading(2), heading3: command.heading(3), body: command.heading(0),
   bullets: command.list("bullet"), numbers: command.list("number"), checkbox: command.list("check"), quote: command.quote,
@@ -450,6 +474,7 @@ const COMMANDS = {
   find: (v) => { openSearchPanel(v); return true; },
   undo, redo, selectAll,
 };
+for (const id of [...HIGHLIGHTS.map((h) => h.id), "none"]) COMMANDS["highlight-" + id] = (v) => command.highlight(v, id);
 
 /** A graph or diagram as a picture, for pages that only show the note. */
 const figure = (fence, code) => { const kind = embedded(fence.info); return kind && code.trim() ? embedHTML(kind.id, code) : null; };
@@ -497,11 +522,13 @@ window.memo = {
   versionHTML(text, other) { return compareNotes(text, other, context, figure); },
   /** The app filed the picture of a graph or diagram whose text has this fingerprint. */
   pictureSaved(hash, name) { pictureSaved(hash, name); },
-  setSettings({ dark, style, guides, tabSize: size, codeLanguage: language, definitions, closePairs, checkSpelling, autoMath: math, replacements, pictures: drawPictures }) {
+  setSettings({ dark, style, guides, tabSize: size, codeLanguage: language, highlight, dates, lineNumbers, wrapCode, definitions, closePairs, checkSpelling, autoMath: math, replacements, pictures: drawPictures }) {
     const root = document.documentElement;
     root.dataset.theme = dark ? "dark" : "light";
     for (const [name, value] of Object.entries(style)) root.style.setProperty("--" + name, value);
     root.classList.toggle("no-guides", !guides);
+    root.classList.toggle("no-dates", !dates);
+    root.classList.toggle("code-scrolls", !wrapCode);
     setFrameTheme({ dark });
     document.dispatchEvent(new Event("memo-theme"));
     pairing = closePairs;
@@ -510,6 +537,13 @@ window.memo = {
     setReplacements(replacements);
     setPicturesOn(drawPictures);
     codeLanguage = language;
+    highlightColor = highlight;
+    // How wide lines of code are has to be found out again when their font changes.
+    const look = [lineNumbers, wrapCode, style.code, style["font-size"], style.width].join();
+    if (look != codeLook.key) {
+      Object.assign(codeLook, { numbers: lineNumbers, wraps: wrapCode, key: look });
+      view.dispatch({ effects: redraw.of(null) });
+    }
     if (definitions != defining.on) {
       defining.on = definitions;
       card.close();
@@ -537,7 +571,7 @@ window.memo = {
     if (typingElsewhere()) {
       if (name == "undo" || name == "redo") { document.execCommand(name); return true; }
       if (name == "selectAll") { const el = document.activeElement; if (el.select) el.select(); else getSelection().selectAllChildren(el); return true; }
-      if (["bold", "italic", "underline", "highlight", "strike", "code", "definition"].includes(name)) return false;
+      if (["bold", "italic", "underline", "strike", "code", "definition"].includes(name) || name.startsWith("highlight")) return false;
     }
     commitCell();
     return COMMANDS[name]?.(view) ?? false;
@@ -579,7 +613,7 @@ window.memo = {
     ensureSyntaxTree(view.state, view.state.doc.length, 5000);
     const outputs = new Map();
     for (const place of view.state.field(cellPlaces)) { const cell = cells.get(place.id); if (cell) outputs.set(place.pos, outputHTML(cell)); }
-    return renderNote(view.state.doc.toString(), context, outputs, figure);
+    return renderNote(view.state.doc.toString(), { ...context, codeNumbers: codeLook.numbers }, outputs, figure);
   },
   // For the app's tests.
   test: { get view() { return view; }, cells, run, runAll, blocksIn, cellPlaces, folds, definitions: () => termsOf(view.state.doc).definitions },

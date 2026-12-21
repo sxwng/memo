@@ -1,5 +1,6 @@
 #if MEMO_TESTS
 import AppKit
+import PDFKit
 
 /// Spec 2 (Code blocks): every language, what carries from block to block, errors, stopping, and sessions ending.
 @MainActor let codeTests: [TestCase] = [
@@ -236,6 +237,129 @@ import AppKit
         t.equal(editor.languages, ["Python"], "activity keeps it")
         try await t.wait("the session to end", 8) { editor.languages.isEmpty }
         t.expect(t.said("30 minutes"), "\(t.log)")
+    },
+    test("Code", "line numbers show beside code, aren't part of it, and are in the PDF") { t in
+        let code = (1...11).map { "n\($0) = \($0)" }.joined(separator: "\n")
+        let editor = try await t.open("N", "```python\n\(code)\n```\n\n```graph\ny = x\n```\n\nend")
+        await t.blur(editor)
+        t.equal(await t.count(editor, "[data-line]"), 0, "off at first")
+        let plain = await t.visible(editor)
+        t.w.settings.value.codeLineNumbers = true; await t.pause(150)
+        t.equal(await t.js(editor, "return [...document.querySelectorAll('.cm-line[data-line]')].map((e) => e.dataset.line)") as? [String], (1...11).map(String.init))
+        t.equal(await t.visible(editor), plain, "the text is as it was")
+        let room = await t.js(editor, "const e = document.querySelector('.cm-line[data-line=\"11\"]'), r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().left - e.getBoundingClientRect().left - parseFloat(getComputedStyle(e, '::before').width)") as? Double ?? 0
+        t.expect(room > 5, "code starts after the numbers: \(room)")
+        await t.cursor(editor, 12)
+        await t.type("0")
+        t.expect((await t.text(editor)).hasPrefix("```python\nn10 = 1\n"), "typing goes where the cursor is")
+        await t.press(TestApp.down); await t.type("\n")
+        try await t.wait("a twelfth line") { await t.count(editor, ".cm-line[data-line='12']") == 1 }
+        if let p = await t.pagePicture(editor) { t.save(p, "code-numbers") }
+        let pdf = (await t.exportPDF()).flatMap(PDFDocument.init(url:))
+        let lines = pdf?.string?.components(separatedBy: "\n") ?? []
+        t.expect(lines.contains("12") && lines.contains("n11 = 11"), "the numbers are apart from the code, so it can be copied: \(lines)")
+        if let page = pdf?.page(at: 0), let p = page.thumbnail(of: NSSize(width: 1224, height: 1584), for: .mediaBox).tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)) { t.save(p, "code-numbers-pdf") }
+        t.w.settings.value.codeLineNumbers = false; await t.pause(150)
+        t.equal(await t.count(editor, "[data-line]"), 0)
+        let bare = (await t.exportPDF()).flatMap(PDFDocument.init(url:))?.string ?? ""
+        t.expect(!bare.components(separatedBy: "\n").contains("12") && bare.contains("n11 = 11"), bare)
+    },
+    test("Code", "code can be smaller or larger than the text, results and PDFs too") { t in
+        let editor = try await t.open("N", "words\n\n```python\nprint(1)\n```\n\nend")
+        _ = try await t.runAll(editor)
+        for (size, times) in [(CodeSize.small, 0.76), (.normal, 0.86), (.large, 0.95), (.larger, 1.05)] {
+            t.w.settings.value.codeSize = size; await t.pause(120)
+            for part in [".cm-code:not(.cm-code-first)", ".memo-output"] {
+                let got = Double(await t.css(editor, part, "font-size").dropLast(2)) ?? 0
+                t.expect(abs(got - 16 * times) < 0.02, "\(size) \(part): \(got)")
+            }
+            t.equal(await t.css(editor, ".cm-line", "font-size"), "16px")
+        }
+        let found = (await t.exportPDF()).flatMap(PDFDocument.init(url:))?.findString("print(1)", withOptions: []).first?.attributedString?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+        t.expect(abs((found?.pointSize ?? 0) - 12 * 1.05) < 0.05, "\(found?.pointSize ?? 0)")
+    },
+    test("Code", "long lines wrap, or scroll with their whole block") { t in
+        let long = "total = " + (1...80).map { "value\($0)" }.joined(separator: " + "), start = 10
+        let editor = try await t.open("N", "```python\n\(long)\nx = 1\n    y = 2\nprint('w' * 400)\n```\n\nwords " + String(repeating: "and more ", count: 40) + "\n\nend")
+        await t.blur(editor)
+        /// How high the long line is, where it and the next start, how wide the page is, and where the bar is.
+        @MainActor func look() async -> (height: Double, left: Double, next: Double, page: Double, bar: Double) {
+            let r = await t.js(editor, """
+                const at = (e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().left - e.getBoundingClientRect().left; };
+                const l = [...document.querySelectorAll('.cm-code')], bar = document.querySelector('.cm-code-bar > span');
+                return [l[1].getBoundingClientRect().height, at(l[1]), at(l[2]), document.documentElement.scrollWidth - innerWidth, bar ? parseFloat(bar.style.left) : -1];
+                """) as? [Double] ?? [0, 0, 0, 0, 0]
+            return (r[0], r[1], r[2], r[3], r[4])
+        }
+        @MainActor func seen() async -> Bool { // whether the cursor is inside its line's box
+            await t.pause(150)
+            return await t.js(editor, "const h = v.state.selection.main.head, c = v.coordsAtPos(h), n = v.domAtPos(h).node, b = (n.nodeType == 1 ? n : n.parentElement).closest('.cm-line').getBoundingClientRect(); return c.left >= b.left - 1 && c.left <= b.right + 1") as? Bool ?? false
+        }
+        let wrapped = await look()
+        t.expect(wrapped.height > 60 && wrapped.bar == -1, "wraps at first: \(wrapped)")
+        t.w.settings.value.codeWraps = false; await t.pause(250)
+        var now = await look()
+        t.expect(now.height < 30 && now.page <= 0 && now.bar == 0 && now.left == now.next, "one line each, and the page isn't wider: \(now)")
+        t.expect(await t.js(editor, "return [...document.querySelectorAll('.cm-line')].find((l) => l.textContent.startsWith('words')).getBoundingClientRect().height") as? Double ?? 0 > 40, "text still wraps")
+        if let p = await t.pagePicture(editor) { t.save(p, "code-scroll-start") }
+        // Swiping sideways moves the block together, and stops at the ends. Swiping down is left to the page.
+        @MainActor func swipe(_ x: Int, _ y: Int = 0) async -> Bool {
+            let taken = await t.js(editor, "const e = new WheelEvent('wheel', {deltaX: \(x), deltaY: \(y), bubbles: true, cancelable: true}); document.querySelectorAll('.cm-code')[2].dispatchEvent(e); return e.defaultPrevented") as? Bool ?? false
+            await t.pause(150)
+            return taken
+        }
+        t.expect(await swipe(300), "a swipe is used")
+        let moved = await look()
+        if let p = await t.pagePicture(editor) { t.save(p, "code-scroll-middle") }
+        t.expect(abs(now.left - moved.left - 300) < 1.5 && moved.next == moved.left && moved.bar > 0, "\(now) then \(moved)")
+        t.expect(!(await swipe(3, 40)), "down isn't")
+        _ = await swipe(90000)
+        now = await look()
+        let edge = await t.js(editor, "const l = document.querySelectorAll('.cm-code')[1], r = document.createRange(); r.selectNodeContents(l); return l.getBoundingClientRect().right - r.getBoundingClientRect().right") as? Double ?? -1
+        t.expect(edge > 0 && edge < 40, "the end of the longest line is at the right: \(edge)")
+        if let p = await t.pagePicture(editor) { t.save(p, "code-scroll-end") }
+        _ = await swipe(-90000)
+        t.equal(await look().left, wrapped.left, "and back")
+        // The cursor is always in sight.
+        await t.cursor(editor, start + 3)
+        t.expect(await seen(), "at the start")
+        await t.press(TestApp.right, .command)
+        t.equal(await t.js(editor, "return v.state.selection.main.head") as? Int, start + long.count, "⌘→ goes to the line's real end")
+        t.expect(await seen(), "at the end"); t.expect(await look().left < -500, "having moved there")
+        await t.type(" + 12345678901234567890")
+        t.expect(await seen(), "while typing")
+        t.expect((await t.text(editor)).contains("value80 + 12345678901234567890\nx = 1"), "typed at the end")
+        await t.press(TestApp.left, .command)
+        t.equal(await t.js(editor, "return v.state.selection.main.head") as? Int, start, "⌘← to its start")
+        t.expect(await seen(), "back at the start"); t.equal(await look().left, wrapped.left)
+        await t.press(TestApp.right, [.command, .shift])
+        t.equal(await t.js(editor, "return v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to).length") as? Int, long.count + 23, "with Shift it selects all of it")
+        await t.press(TestApp.right)
+        await t.press(TestApp.delete, .command)
+        t.expect((await t.text(editor)).hasPrefix("```python\n\nx = 1"), "⌘⌫ deletes all of the line")
+        try await t.wait("the bar to go, with nothing long left") { await look().bar == -1 }
+        await t.key("z", 6, .command); await t.pause(200)
+        // The bar can be dragged, with numbers beside the code.
+        t.w.settings.value.codeLineNumbers = true; await t.pause(200)
+        await t.js(editor, """
+            const bar = document.querySelector('.cm-code-bar'), r = bar.getBoundingClientRect(); bar.setPointerCapture = () => {};
+            v.contentDOM.blur(); await new Promise((r) => setTimeout(r, 100));
+            memo.test.start = getComputedStyle(document.querySelectorAll('.cm-code')[1]).textIndent;
+            const go = (type, x) => document.querySelector('.cm-code-bar').dispatchEvent(new PointerEvent(type, {clientX: r.left + x, clientY: r.top + 2, bubbles: true, cancelable: true, pointerId: 1}));
+            go('pointerdown', 10); go('pointermove', 60); go('pointermove', 90); go('pointerup', 90);
+            await new Promise((r) => setTimeout(r, 150));
+            """)
+        let dragged = await t.js(editor, "return [memo.test.start, getComputedStyle(document.querySelectorAll('.cm-code')[1]).textIndent].map(parseFloat)") as? [Double] ?? []
+        t.expect(dragged.count == 2 && dragged[0] != dragged[1], "\(dragged)")
+        if let p = await t.pagePicture(editor) { t.save(p, "code-scroll-numbers") }
+        // Results scroll by themselves, and PDFs wrap.
+        _ = try await t.runAll(editor)
+        t.expect(await t.js(editor, "const o = document.querySelector('.memo-output-text:not(.error)'); return o ? getComputedStyle(o).whiteSpace == 'pre' : true") as? Bool == true, "results")
+        let text = (await t.exportPDF()).flatMap(PDFDocument.init(url:))?.string ?? ""
+        t.expect(text.contains("value1 ") && text.contains("value80"), "nothing is cut off on paper")
+        t.w.settings.value.codeLineNumbers = false; t.w.settings.value.codeWraps = true; await t.pause(200)
+        now = await look()
+        t.expect(now.height > 60 && now.bar == -1 && now.left == wrapped.left, "wrapping again: \(now)")
     },
     test("Code", "idle sessions can be kept, and that can change while one is open") { t in
         CodeSession.minute = 1.0 / 60 // so an hour is a second

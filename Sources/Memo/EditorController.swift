@@ -163,7 +163,8 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         session.idleMinutes = s.codeIdleMinutes
         web.underPageBackgroundColor = NSColor(theme.page)
         call("memo.setSettings(settings)", ["settings": ["dark": theme.dark, "style": s.style(theme), "guides": s.indentGuides, "tabSize": s.codeTabSize,
-                                                         "codeLanguage": s.codeLanguage, "definitions": s.definitions,
+                                                         "codeLanguage": s.codeLanguage, "highlight": s.highlightColor.rawValue, "dates": s.showDates,
+                                                         "lineNumbers": s.codeLineNumbers, "wrapCode": s.codeWraps, "definitions": s.definitions,
                                                          "closePairs": s.closePairs, "checkSpelling": s.checkSpelling, "autoMath": s.autoMath,
                                                          "replacements": Replacements.active(s).map { [$0.key, $0.value] }, "pictures": s.savePictures]])
     }

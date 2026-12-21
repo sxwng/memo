@@ -36,6 +36,8 @@ for example to iCloud Drive; settings and versions go along.
 | `` `code` ``, or ```` ``` ```` and a language | code |
 | `\| a \| b \|`, `> `, `---` | table, quote, divider |
 
+- Highlights are yellow, or another color with a dot in front: `==🟢green==`. Choose it from the list that appears after typing
+  `==`, or beside the highlighter button, which then keeps that color. The dot only shows while the cursor is there.
 - Settings has switches for closing brackets, spellcheck, text replacements (`-->` becomes →; you can add your own) and
   turning typed math into equations (`3^5`; off at first). None of them change code.
 - Links follow notes that are renamed or moved. Links to a heading don't follow when the heading is reworded; they still
@@ -68,7 +70,8 @@ only and are in the notes folder, so they are no backup.
 
 **Code blocks.** Python, Java, C++, JavaScript (Node), R, HTML and CSS. Each note has one session per language, so variables
 carry from block to block (in C++, only includes, types and functions). Results last while the note is open; a PDF keeps
-them. Code runs with your full permissions, so only run code you trust. Settings → Code sets the language of new blocks and when a
+them. Code runs with your full permissions, so only run code you trust. Settings → Code sets line numbers, text size, whether long
+lines wrap or scroll, the language of new blocks, and when a
 session left alone ends: after 30 minutes, later, or only when the note closes.
 
 **Terminal blocks.** `terminal` runs zsh in the note's folder. Packages from pip, npm and `install.packages` go to

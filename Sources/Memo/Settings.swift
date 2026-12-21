@@ -24,6 +24,30 @@ enum PageWidth: String, Codable, CaseIterable {
     case narrow, normal, wide, full
     var css: String { switch self { case .narrow: "660px"; case .normal: "820px"; case .wide: "1080px"; case .full: "none" } }
 }
+/// How large code is beside the text around it.
+enum CodeSize: String, Codable, CaseIterable {
+    case small, normal, large, larger
+    var css: String { switch self { case .small: "0.76em"; case .normal: "0.86em"; case .large: "0.95em"; case .larger: "1.05em" } }
+}
+/// In the order of HIGHLIGHTS in web/src/highlight.js.
+enum HighlightColor: String, Codable, CaseIterable {
+    case yellow, orange, red, purple, blue, green
+    var label: String { rawValue.capitalized }
+    var dot: String { switch self { case .yellow: "🟡"; case .orange: "🟠"; case .red: "🔴"; case .purple: "🟣"; case .blue: "🔵"; case .green: "🟢" } }
+    /// The highlight itself. The same as --mark and --mark-… in style.css.
+    func hex(dark: Bool) -> String {
+        switch self {
+        case .yellow: dark ? "#6B5B1C" : "#FFF0A3"
+        case .orange: dark ? "#87451A" : "#FFDCB0"
+        case .red: dark ? "#86303A" : "#FFD0D0"
+        case .purple: dark ? "#5D4390" : "#ECD3FF"
+        case .blue: dark ? "#27538A" : "#C2E4FF"
+        case .green: dark ? "#28613A" : "#CDF1CF"
+        }
+    }
+    /// Stronger, for the thin mark under the button.
+    var markHex: String { switch self { case .yellow: "#E8B923"; case .orange: "#EE7F22"; case .red: "#E0484D"; case .purple: "#9A63D8"; case .blue: "#3F8AE8"; case .green: "#43A857" } }
+}
 /// The white edge of a PDF's pages, in points: half an inch, three quarters, and one inch.
 enum PDFMargins: String, Codable, CaseIterable {
     case narrow, normal, wide
@@ -39,6 +63,10 @@ struct Settings: Codable, Equatable {
     var fontSize = 16.0
     var lineSpacing = LineSpacing.normal
     var pageWidth = PageWidth.normal
+    /// Whether a note shows when it was created and last modified under its title.
+    var showDates = true
+    /// The highlight color chosen last, which the button and the shortcut use.
+    var highlightColor = HighlightColor.yellow
     var showWords = true
     var showCharacters = true
     var indentGuides = true
@@ -54,6 +82,10 @@ struct Settings: Codable, Equatable {
     /// Whether :: gives a term a meaning that shows wherever it is used. Off, it is only text.
     var definitions = true
     var codeTabSize = 4
+    var codeSize = CodeSize.normal
+    var codeLineNumbers = false
+    /// Whether long lines of code go on below; otherwise the block scrolls sideways.
+    var codeWraps = true
     /// What a new code block is written in: a language's id, or lastUsed.
     var newCodeLanguage = "python"
     /// The language that was last run or chosen in a block's menu.
@@ -100,6 +132,11 @@ struct Settings: Codable, Equatable {
         lineSpacing = read(.lineSpacing, lineSpacing)
         pageWidth = read(.pageWidth, pageWidth)
         fontSize = min(32, max(11, read(.fontSize, fontSize)))
+        showDates = read(.showDates, showDates)
+        highlightColor = read(.highlightColor, highlightColor)
+        codeSize = read(.codeSize, codeSize)
+        codeLineNumbers = read(.codeLineNumbers, codeLineNumbers)
+        codeWraps = read(.codeWraps, codeWraps)
         showWords = read(.showWords, showWords)
         showCharacters = read(.showCharacters, showCharacters)
         indentGuides = read(.indentGuides, indentGuides)
@@ -145,7 +182,7 @@ struct Settings: Codable, Equatable {
     func style(_ theme: Theme, printed: Bool = false) -> [String: String] {
         // WebKit prints a page's points 16/15 as large as they are.
         func points(_ size: CGFloat) -> String { "\(size * 15 / 16)pt" }
-        return ["accent": theme.accentShown, "accent-ink": theme.accentInk, "accent-text": theme.accentTextHex, "font": font.css, "width": pageWidth.css,
+        return ["accent": theme.accentShown, "accent-ink": theme.accentInk, "accent-text": theme.accentTextHex, "font": font.css, "width": pageWidth.css, "code": codeSize.css,
          // The tallest a picture can be on a page, with room for the line it is in.
          "picture": points(792 - pdfMargins.points * 2 - 36),
          "font-size": printed ? points(CGFloat(pdfTextSize)) : "\(fontSize)px", "spacing": "\(printed ? lineSpacing.onPaper : lineSpacing.onScreen)"]

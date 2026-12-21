@@ -129,6 +129,7 @@ struct FormatBar: View {
     @ObservedObject var editor: EditorController
     @ObservedObject var tips: Tips
     var theme: Theme
+    @State private var choosingColor = false
 
     private static let headings: [Command] = [.heading1, .heading2, .heading3, .body]
     private static let groups: [[(Command, String)]] = [
@@ -150,6 +151,7 @@ struct FormatBar: View {
                 Rectangle().fill(theme.line).frame(width: 1, height: 16).padding(.horizontal, 5)
                 ForEach(Self.groups[i], id: \.0) { command, symbol in
                     if command != .definition || settings.value.definitions { button(command, symbol) }
+                    if command == .highlight { highlightColors }
                 }
             }
             Spacer(minLength: 8)
@@ -162,6 +164,15 @@ struct FormatBar: View {
         .ruled(.bottom, theme)
         .tipLabels(tips, theme)
         .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in tips.dismiss() }
+    }
+    private var highlightColors: some View {
+        Button { tips.dismiss(); choosingColor.toggle() } label: { Image(systemName: "chevron.down").font(.system(size: 7.5, weight: .bold)).foregroundStyle(theme.muted).frame(width: 13, height: 24).contentShape(Rectangle()) }
+            .buttonStyle(.plain).disabled(!workspace.canPerform(.highlight)).help("Highlight color").accessibilityLabel("Highlight color")
+            // The color the button uses.
+            .background(alignment: .bottomLeading) { Capsule().fill(Color(hex: settings.value.highlightColor.markHex)).frame(width: 13, height: 2.5).offset(x: -19, y: -1).allowsHitTesting(false) }
+            .popover(isPresented: $choosingColor, arrowEdge: .bottom) {
+                HighlightColors(theme: theme, current: settings.value.highlightColor) { choosingColor = false; workspace.highlight($0) }
+            }
     }
     private func button(_ command: Command, _ symbol: String, on: Bool = false) -> some View {
         IconButton(symbol: symbol, help: command.title, theme: theme, size: 12.5, on: on, systemTip: false) { tips.dismiss(); workspace.perform(command) }

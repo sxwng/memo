@@ -409,6 +409,13 @@ final class Workspace: ObservableObject {
         }
     }
 
+    /// Highlights in a color, which the button and the shortcut then use too, or takes highlights away.
+    func highlight(_ color: HighlightColor?) {
+        guard canPerform(.highlight) else { return }
+        if let color { settings.value.highlightColor = color }
+        active?.perform("highlight-" + (color?.rawValue ?? "none"))
+    }
+
     func perform(_ command: Command) {
         guard canPerform(command) else { return }
         if command.isEditing { active?.perform(command.rawValue); return }

@@ -5,10 +5,11 @@ import { resolveLink, headingsOf, headingKey } from "./links.js";
 import { renderMath } from "./math.js";
 import { escapeHTML } from "./text.js";
 import { definitionAt } from "./terms.js";
+import { readHighlight, highlightClass } from "./highlight.js";
 
 const TAGS = {
   Emphasis: ["em", ""], StrongEmphasis: ["strong", ""], Underline: ["span", "md-underline"],
-  Highlight: ["mark", "md-highlight"], Strikethrough: ["s", ""], InlineCode: ["code", "md-code"],
+  Strikethrough: ["s", ""], InlineCode: ["code", "md-code"],
 };
 const HIDDEN = new Set(["EmphasisMark", "UnderlineMark", "HighlightMark", "StrikethroughMark", "CodeMark", "LinkMark", "NoteLinkMark", "HeaderMark", "QuoteMark", "ListMark", "MathMark", "CodeInfo", "LinkTitle"]);
 
@@ -73,6 +74,10 @@ function inline(tree, slice, from, to, context) {
       const [tag, cls] = TAGS[name];
       return `<${tag}${cls ? ` class="${cls}"` : ""}>${name == "InlineCode" ? quietly(() => render(node, a, b)) : render(node, a, b)}</${tag}>`;
     }
+    if (name == "Highlight") {
+      const [first, last] = node.getChildren("HighlightMark"), { color, length, hides } = readHighlight(slice(first.to, last.from));
+      return `<mark class="${highlightClass(color)}">${render(node, hides ? Math.max(a, first.to + length) : a, b)}</mark>`;
+    }
     if (name == "InlineMath") return (context.math || renderMath)(slice(node.from, node.to).replace(/^\$+|\$+$/g, ""), slice(node.from, node.from + 2) == "$$");
     if (name == "Escape") return escapeHTML(slice(node.from + 1, node.to));
     if (name == "Image") {
@@ -127,6 +132,12 @@ function renderCode(code, info) {
   return out;
 }
 
+/** Code with each line's number, for the PDF. No tag goes on from one line to the next. */
+function numbered(html) {
+  const lines = html.split("\n");
+  return `<span style="--digits:${String(lines.length).length}">${lines.map((line, i) => `<span class="code-line" data-line="${i + 1}">${line || "&#8203;"}</span>`).join("")}</span>`;
+}
+
 /**
  * A note's lines and blocks in order, as {kind, source, html}. A line's html is open + body + close, so that its words
  * can be compared with another version's. `outputs` and `figures` are as for renderNote.
@@ -159,7 +170,7 @@ export function renderPieces(text, context, outputs = new Map(), figures = () =>
         if (figure) { piece.kind = "Figure"; piece.html = figure; }
         else {
           piece.open = `<div class="md-fence">${label ? `<div class="md-fence-label">${escapeHTML(label)}</div>` : ""}<pre>`;
-          piece.body = renderCode(code, fence.info);
+          piece.body = context.codeNumbers ? numbered(renderCode(code, fence.info)) : renderCode(code, fence.info);
           piece.close = "</pre></div>";
           piece.html = piece.open + piece.body + piece.close;
         }

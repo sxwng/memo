@@ -22,6 +22,9 @@ export const closers = StateField.define({
   },
 });
 
+/** Marks symbols put there for the person, so that typing them goes over them. */
+export const closersAt = (places) => placed.of(places);
+
 /** Where < opens something in code; elsewhere it means "less than". */
 function opensAngle(language, before) {
   if (language == "html") return true;

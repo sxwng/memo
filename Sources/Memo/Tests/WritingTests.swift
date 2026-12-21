@@ -16,6 +16,50 @@ import AppKit
         let shown = await t.visible(editor)
         t.expect(shown.hasPrefix("it **bo** un"), "only the symbols at the cursor show: \(shown)")
     },
+    test("Writing", "highlights have colors, chosen from a list after == or by the button") { t in
+        let editor = try await t.open("N", "")
+        @MainActor func listed() async -> [String] { await t.js(editor, "return [...document.querySelectorAll('.cm-tooltip-autocomplete li')].map((e) => e.textContent)") as? [String] ?? [] }
+        await t.type("a ==")
+        try await t.wait("the colors") { await listed().count == 6 }
+        t.equal(await listed(), HighlightColor.allCases.map(\.label), "the page and the app have the same colors")
+        await t.pause(150)
+        for _ in 1...5 { await t.press(TestApp.down) }
+        if let p = t.windowPicture() { t.save(p, "highlight-list") }
+        await t.type("\n")
+        t.equal(await t.text(editor), "a ==🟢==", "with the closing symbols")
+        await t.type("one two== b")
+        t.equal(await t.text(editor), "a ==🟢one two== b", "which are typed over")
+        t.equal(await listed(), [], "ending a highlight offers nothing")
+        await t.type(" ==plain== c")
+        t.equal(await t.text(editor), "a ==🟢one two== b ==plain== c", "typing on ignores the list")
+        await t.blur(editor)
+        t.equal(await t.visible(editor), "a one two b plain c", "the dot is hidden")
+        let green = await t.css(editor, ".hl-green", "background-color"), yellow = await t.css(editor, ".md-highlight:not(.hl-green)", "background-color")
+        t.expect(green != yellow, "its own color")
+        await t.cursor(editor, 8)
+        t.expect((await t.visible(editor)).hasPrefix("a ==🟢one two== b plain"), "and shows with the cursor in it")
+        // The button's menu, and the shortcut, which goes on in the same color.
+        t.w.highlight(.blue); await t.pause(80)
+        t.equal(await t.text(editor), "a ==🔵one two== b ==plain== c")
+        t.equal(t.w.settings.value.highlightColor, .blue)
+        await t.js(editor, "v.dispatch({selection: {anchor: v.state.doc.length}})")
+        await t.type(" word"); await t.pause(100)
+        await t.key("h", 4, [.command, .shift]); await t.pause(80)
+        let blue = await t.text(editor)
+        t.expect(blue.hasSuffix("c ==🔵word=="), blue)
+        await t.key("h", 4, [.command, .shift]); await t.pause(80)
+        t.expect((await t.text(editor)).hasSuffix("c word"), "again takes it away")
+        await t.cursor(editor, 8)
+        t.w.highlight(nil); await t.pause(80)
+        t.equal(await t.text(editor), "a one two b ==plain== c word")
+        t.equal(t.w.settings.value.highlightColor, .blue, "removing isn't a color")
+        // Code offers nothing.
+        let code = try await t.open("C", "```python\n\n```")
+        await t.cursor(code, 10)
+        await t.type("a ==")
+        await t.pause(400)
+        t.equal(await t.count(code, ".cm-tooltip-autocomplete"), 0)
+    },
     test("Writing", "headings come in three sizes") { t in
         let editor = try await t.open("N", "# one\n## two\n### three\nplain")
         await t.blur(editor)

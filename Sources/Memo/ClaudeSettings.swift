@@ -65,9 +65,9 @@ struct ClaudeSettings: View {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.good)
                     Text(link.install == .app ? "Connected to Claude" : "Connected to Claude through its settings file").font(.system(size: 13, weight: .medium))
-                    Spacer()
-                    Toggle("Claude can read my notes", isOn: Binding(get: { link.access }, set: { link.setAccess($0, root: root) })).toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
+                    if compact { Spacer(); access(root).font(.system(size: 12)) }
                 }
+                if !compact { SettingRow("Claude can read my notes") { access(root).labelsHidden() } }
                 Text(lastRead).note(theme).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("claude-last-read")
                 if restart || (link.install == .config && link.activity.started == nil) {
                     HStack {
@@ -84,6 +84,10 @@ struct ClaudeSettings: View {
                 }
             }
         }
+    }
+
+    private func access(_ root: URL) -> some View {
+        Toggle("Claude can read my notes", isOn: Binding(get: { link.access }, set: { link.setAccess($0, root: root) })).toggleStyle(.switch).controlSize(.small)
     }
 
     private var lastRead: String {

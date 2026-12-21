@@ -11,6 +11,7 @@ import { htmlLanguage } from "@codemirror/lang-html";
 import { cssLanguage } from "@codemirror/lang-css";
 import { r as rMode } from "@codemirror/legacy-modes/mode/r";
 import { shell as shellMode } from "@codemirror/legacy-modes/mode/shell";
+import { withoutDots } from "./highlight.js";
 
 const rLanguage = StreamLanguage.define(rMode);
 const shellLanguage = StreamLanguage.define(shellMode);
@@ -175,7 +176,7 @@ const NoteLink = {
  * may come right before the #. Mirrored by NoteScan in NoteLinks.swift. */
 const WORD = "[\\p{L}\\p{N}\\p{M}_](?:[\\p{L}\\p{N}\\p{M}_-]*[\\p{L}\\p{N}\\p{M}_])?";
 const TAG = new RegExp(`^${WORD}(?:/${WORD})*`, "u");
-const TAG_BEFORE = /^[\s\u200b([{"'“‘«*_=~>|,;—–]?$/u;
+const TAG_BEFORE = /^[\s\u200b([{"'“‘«*_=~>|,;—–\uDD34\uDD35\uDFE0-\uDFE3]?$/u; // the last six end a highlight's dot
 /** The tag that starts with the # at the start of `text`, without the #, or null. #1 is a number, not a tag. */
 export function readTag(text, before = "") {
   if (text[0] != "#" || !TAG_BEFORE.test(before)) return null;
@@ -303,7 +304,7 @@ export function dedent(code, columns) {
 
 /** What the word and character counts count: the note's text without its Markdown symbols. */
 function plainText(text) {
-  return text
+  return withoutDots(text)
     .replace(/^[ \t]*(```+|~~~+)[ \t]*(?:graph|diagram)\b.*\n(?:[\s\S]*?\n)??[ \t]*\1[ \t]*$/gim, "") // pictures, not writing
     .replace(/^[ \t]*(```|~~~).*$/gm, "")
     .replace(/^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/gm, "")

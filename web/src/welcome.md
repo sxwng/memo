@@ -5,6 +5,7 @@ This is a note like any other. Try things out in it, and delete it when you're d
 Notes format as you type. Click a line to see its symbols, and click away to hide them.
 
 - Type `**bold**`, `*italic*`, `==highlight==` or `~~strikethrough~~`, or use the buttons above the note.
+- For another color, choose one from the list that appears after you type `==`, or beside the highlighter button: ==🟢green==, ==🔵blue==.
 - Start a line with `# ` for a heading. The arrow beside a heading collapses what is under it.
 - Start a line with `- ` for a list, `1. ` for a numbered one, and `[-] ` for a checkbox.
 - Type `-->` and then a space: it becomes →. Settings → Replacements lists the others.

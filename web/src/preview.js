@@ -14,6 +14,7 @@ import { pictureAfter } from "./pictures.js";
 import { context, redraw } from "./context.js";
 import { termsOf, usesOf } from "./uses.js";
 import { definitionAt } from "./terms.js";
+import { readHighlight, highlightClass } from "./highlight.js";
 import { escapeHTML } from "./text.js";
 import { send } from "./bridge.js";
 import { make, tool } from "./dom.js";
@@ -550,13 +551,16 @@ const inPicture = (state, from, to) => { let found = false; state.field(blockFie
 // MARK: formatting inside lines
 
 const STYLES = {
-  Emphasis: "md-em", StrongEmphasis: "md-strong", Underline: "md-underline", Highlight: "md-highlight",
+  Emphasis: "md-em", StrongEmphasis: "md-strong", Underline: "md-underline",
   Strikethrough: "md-strike", InlineCode: "md-code",
 };
-const MARKS = new Set(["EmphasisMark", "UnderlineMark", "HighlightMark", "StrikethroughMark", "CodeMark"]);
+const MARKS = new Set(["EmphasisMark", "UnderlineMark", "StrikethroughMark", "CodeMark"]);
 const hide = Decoration.replace({});
 const dim = Decoration.mark({ class: "md-symbol" });
 const mathSource = Decoration.mark({ class: "md-math-source", attributes: { spellcheck: "false" } });
+
+/** Settings → Code: whether lines have numbers, and long ones go on below (see codescroll.js). */
+export const codeLook = { numbers: false, wraps: true };
 
 function buildInline(view) {
   const { state } = view, doc = state.doc, shown = state.field(reveal), places = state.field(cellPlaces);
@@ -578,7 +582,8 @@ function buildInline(view) {
   for (const { from, to } of view.visibleRanges) {
     for (const node of blocksIn(state, from, to)) {
       const first = doc.lineAt(node.from).number, last = doc.lineAt(node.to).number;
-      for (let n = first; n <= last; n++) blockLines.set(n, { node, first, last });
+      const digits = codeLook.numbers && node.name == "FencedCode" && !embedded(readFence(node, slice).info) ? String(last - first).length : 0;
+      for (let n = first; n <= last; n++) blockLines.set(n, { node, first, last, digits });
     }
     syntaxTree(state).iterate({
       from, to,
@@ -592,6 +597,16 @@ function buildInline(view) {
           add(Decoration.mark({ class: STYLES[name], ...(name == "InlineCode" ? { attributes: { spellcheck: "false" } } : {}) }), ref.from, ref.to);
           const open = touches(shown, ref.from, ref.to);
           for (let c = ref.node.firstChild; c; c = c.nextSibling) if (MARKS.has(c.name)) add(open ? dim : hide, c.from, c.to);
+          return;
+        }
+        if (name == "Highlight") {
+          if (seen.has(key)) return;
+          seen.add(key);
+          const [first, last] = ref.node.getChildren("HighlightMark"), { color, length, hides } = readHighlight(slice(first.to, last.from));
+          add(Decoration.mark({ class: highlightClass(color) }), ref.from, ref.to);
+          const look = touches(shown, ref.from, ref.to) ? dim : hide;
+          add(look, first.from, first.to + (hides ? length : 0));
+          add(look, last.from, last.to);
           return;
         }
         if (name == "InlineMath") {
@@ -677,10 +692,11 @@ function buildInline(view) {
           }
           continue;
         }
-        const { node, first, last } = block;
+        const { node, first, last, digits } = block;
         const fence = n == first || n == last ? readFence(node, slice) : null;
         const isLast = n == last && n != first && fence.closed;
-        line(n, { class: "cm-code" + (n == first ? " cm-code-first" : "") + (n == last ? " cm-code-last" : "") + (isLast && !touches(shown, l.from, l.to) ? " cm-code-end" : ""), attributes: { spellcheck: "false" } });
+        line(n, { class: "cm-code" + (n == first ? " cm-code-first" : "") + (n == last ? " cm-code-last" : "") + (isLast && !touches(shown, l.from, l.to) ? " cm-code-end" : ""),
+          attributes: { spellcheck: "false", ...(digits && n > first && !isLast ? { "data-line": String(n - first), style: `--digits:${digits}` } : {}) } });
         if (n == first) {
           const place = places.find((p) => p.pos == node.from);
           const status = place ? cells.get(place.id)?.status : null;

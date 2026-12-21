@@ -1,4 +1,5 @@
 // Decides what a [bracketed] or (address) link points at: a note, a heading in one, a website or a file.
+import { withoutDots } from "./highlight.js";
 
 const WEB = /^(?:https?:\/\/|mailto:)\S+$/i;
 const BARE_WEB = /^(?:www\.|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|edu|gov|io|dev|app|ai|co|uk|ca|de|fr|jp|cn|info|me|us|eu)(?=[/?#:]|$))\S*$/i;
@@ -46,9 +47,9 @@ function findNote(target, folder, index) {
 // MARK: headings
 
 /** What two spellings of a heading have in common: capitals, spacing and formatting symbols don't matter. */
-export const headingKey = (text) => fold(text.replace(/[*_=~`$[\]\\]/g, "").replace(/\s+/g, " ").trim());
+export const headingKey = (text) => fold(withoutDots(text).replace(/[*_=~`$[\]\\]/g, "").replace(/\s+/g, " ").trim());
 /** A heading as it is written in a link, which can't have brackets or show formatting. */
-export const headingText = (text) => text.replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, "$1").replace(/\*\*|__|==|~~|[`[\]]/g, "").replace(/\*(\S[^*]*)\*/g, "$1").replace(/\s+/g, " ").trim();
+export const headingText = (text) => withoutDots(text).replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, "$1").replace(/\*\*|__|==|~~|[`[\]]/g, "").replace(/\*(\S[^*]*)\*/g, "$1").replace(/\s+/g, " ").trim();
 
 /** A note's headings in order, as {text, from}. Lines in code blocks aren't headings. Mirrored by NoteScan in NoteLinks.swift. */
 export function headingsOf(note) {

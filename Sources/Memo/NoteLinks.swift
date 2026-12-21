@@ -39,7 +39,7 @@ struct NoteScan {
     private static let bracket = pattern(#"(!?)\[([^\[\]]*)\](?:(\(([^()]+)\)))?"#)
     private static let marker = pattern(#"^(?:[xX-]|\d+)$"#) // [x], [-] and [1] are a checkbox's or a list's
     private static let word = #"[\p{L}\p{N}\p{M}_](?:[\p{L}\p{N}\p{M}_-]*[\p{L}\p{N}\p{M}_])?"#
-    private static let tag = pattern(#"(?<![^\s(\[{"'“‘«*_=~>|,;—–])#("# + word + "(?:/" + word + ")*)")
+    private static let tag = pattern(#"(?<![^\s(\[{"'“‘«*_=~>|,;—–🟡🟠🔴🟣🔵🟢])#("# + word + "(?:/" + word + ")*)")
 
     private static func matches(_ pattern: NSRegularExpression, _ text: String) -> [NSTextCheckingResult] {
         pattern.matches(in: text, range: NSRange(location: 0, length: text.utf16.count))
@@ -117,10 +117,14 @@ struct NoteScan {
     }
 
     static func headingKey(_ text: String) -> String {
-        text.filter { !"*_=~`$[]\\".contains($0) }.split(whereSeparator: \.isWhitespace).joined(separator: " ").folded
+        withoutDots(text).filter { !"*_=~`$[]\\".contains($0) }.split(whereSeparator: \.isWhitespace).joined(separator: " ").folded
+    }
+    /// A highlight may start with a colored dot, as in ==🟢this==: see withoutDots in web/src/highlight.js.
+    private static func withoutDots(_ text: String) -> String {
+        text.contains("==") ? text.replacing(/==(?:🟡|🟠|🔴|🟣|🔵|🟢)\u{FE0F}? ?(?!\s|==|$)/, with: "==") : text
     }
     private static func plain(_ text: String) -> String {
-        text.replacing(/!\[[^\]]*\]\([^)]*\)/, with: "").replacing(/\[([^\[\]]*)\](?:\([^()]*\))?/) { String($0.1) }.replacing(/\*\*|__|==|~~|`/, with: "")
+        withoutDots(text).replacing(/!\[[^\]]*\]\([^)]*\)/, with: "").replacing(/\[([^\[\]]*)\](?:\([^()]*\))?/) { String($0.1) }.replacing(/\*\*|__|==|~~|`/, with: "")
     }
 }
 

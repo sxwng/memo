@@ -128,7 +128,7 @@ struct ReplacementSettings: View {
     }
 
     private func toggle(_ label: String, _ on: Binding<Bool>) -> some View {
-        HStack { Text(label).font(.system(size: 13)); Spacer(); Toggle(label, isOn: on).toggleStyle(.switch).controlSize(.small).labelsHidden() }
+        SettingRow(label) { Toggle(label, isOn: on).toggleStyle(.switch).controlSize(.small).labelsHidden() }
     }
     private func note(_ text: String) -> some View { Text(text).note(theme) }
     private func button(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {

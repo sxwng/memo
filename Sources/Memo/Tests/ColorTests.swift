@@ -163,6 +163,67 @@ return { checked, bad: [...bad] };
             if let p = t.windowPicture() { t.save(p, "colors-window-\(dark ? "dark" : "light")") }
         }
     },
+    test("Colors", "every highlight can be read and told apart, in light and dark, and is in the PDF") { t in
+        let words = "word [example.com] `code` #tag **bold** $x$"
+        let note = HighlightColor.allCases.map { "==\($0 == .yellow ? "" : $0.dot)\($0) \(words)==" }.joined(separator: "\n") + "\n\n| a |\n| --- |\n| ==🔴in a table [example.com]== |\n\nend"
+        let editor = try await t.open("N", note)
+        for dark in [false, true] {
+            t.w.settings.value.appearance = dark ? .dark : .light
+            for stop in Settings.accents {
+                t.w.settings.value.accent = stop.hex
+                // With the symbols of all highlights showing, and with none.
+                for selected in [true, false] {
+                    if selected { await t.cursor(editor, 0, to: note.utf16.count) } else { await t.blur(editor) }
+                    let found = try await audit(editor.web)
+                    t.expect(found.checked > 30 && found.bad.isEmpty, "\(dark ? "dark" : "light"), \(stop.name), symbols \(selected): \(found.bad.joined(separator: " | "))")
+                }
+            }
+            t.w.settings.value.accent = Settings.accents[0].hex
+            await t.pause(80)
+            if let p = await t.pagePicture(editor) { t.save(p, "highlights-\(dark ? "dark" : "light")") }
+            let page = RGB(hex: t.w.settings.theme.pageHex)
+            let colors = (await t.js(editor, "return [...document.querySelectorAll('.cm-line .md-highlight')].map((e) => getComputedStyle(e).backgroundColor.match(/\\d+/g).map(Number))") as? [[Int]] ?? []).map { RGB(hex: String(format: "#%02X%02X%02X", $0[0], $0[1], $0[2])) }
+            t.equal(colors.map(\.hex), HighlightColor.allCases.map { $0.hex(dark: dark) }, "the button's list has the page's colors")
+            for (i, a) in colors.enumerated() {
+                t.expect(a.difference(page) > 0.05, "\(HighlightColor.allCases[i]) on the page: \(a.difference(page))")
+                for (j, b) in colors.enumerated() where j > i { t.expect(a.difference(b) > 0.05, "dark \(dark), \(HighlightColor.allCases[i]) and \(HighlightColor.allCases[j]): \(a.difference(b))") }
+            }
+        }
+        let html = await t.js(editor, "return memo.exportHTML()") as? String ?? ""
+        for color in HighlightColor.allCases { t.expect(!html.contains(color.dot) && (color == .yellow || html.contains("hl-\(color)")), "\(color) in the PDF") }
+    },
+    test("Colors", "the button's list shows each highlight as a block, and a click chooses it") { t in
+        final class Picked { var all: [HighlightColor?] = [] }
+        for dark in [false, true] {
+            let picked = Picked(), theme = Theme(dark: dark, accentHex: Settings.accents[0].hex)
+            let host = NSHostingView(rootView: HighlightColors(theme: theme, current: .blue) { picked.all.append($0) }.background(theme.page)), size = host.fittingSize
+            let window = TestWindow(contentRect: NSRect(origin: NSPoint(x: -20000, y: 0), size: size), styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.orderFrontRegardless()
+            await t.pause(80)
+            let p = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+            host.cacheDisplay(in: host.bounds, to: p)
+            t.save(p, "highlight-button-\(dark ? "dark" : "light")")
+            let scale = CGFloat(p.pixelsWide) / size.width
+            // As standard colors: the picture itself has the screen's.
+            var bytes = [UInt8](repeating: 0, count: p.pixelsWide * p.pixelsHigh * 4)
+            bytes.withUnsafeMutableBytes { CGContext(data: $0.baseAddress, width: p.pixelsWide, height: p.pixelsHigh, bitsPerComponent: 8, bytesPerRow: p.pixelsWide * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                .draw(p.cgImage!, in: CGRect(x: 0, y: 0, width: p.pixelsWide, height: p.pixelsHigh)) }
+            for (i, color) in HighlightColor.allCases.enumerated() {
+                let y = HighlightColors.edge + HighlightColors.rowHeight * (CGFloat(i) + 0.5)
+                let at = (Int(y * scale) * p.pixelsWide + Int((HighlightColors.edge + 8 + 14) * scale)) * 4
+                let shown = RGB(hex: String(format: "#%02X%02X%02X", bytes[at], bytes[at + 1], bytes[at + 2]))
+                t.expect(shown.difference(RGB(hex: color.hex(dark: dark))) < 0.02, "\(color), dark \(dark): \(shown.hex)")
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    window.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 90, y: size.height - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+                    await t.pause(20)
+                }
+            }
+            t.equal(picked.all, HighlightColor.allCases)
+            window.orderOut(nil)
+        }
+    },
     test("Colors", "added, changed and removed parts of an old version can be read") { t in
         let kinds = "a line with $x^2$ and [example.com]\n> a quote\n[x] done\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```python\n# a comment\nx = \"text\" + 1\n```\n\n```graph\ny = x\n```\n\n```diagram\na: Yellow {yellow}\nb: Plain\na -> b: label\n```\n"
         let shared = "# Plan\nthe quick BROWN fox\n```python\nkept = 1 # why\nn = 2 # OLD\n```\n"

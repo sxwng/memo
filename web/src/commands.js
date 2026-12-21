@@ -2,6 +2,7 @@
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
 import { INDENT, parseLine, numberMarker, readFence } from "./syntax.js";
+import { dotOf, readHighlight } from "./highlight.js";
 
 /** The fenced block around `pos`, if `pos` is on one of its code lines (not its ``` lines). */
 export function codeAt(state, pos) {
@@ -52,6 +53,60 @@ export const wrapWith = (open, close = open) => (view) => {
   view.focus();
   return true;
 };
+
+/**
+ * Highlights the selection, or the word at the cursor, in a color; "none" takes highlights away. With `toggle`, as from the
+ * keyboard, what is highlighted already is cleared instead. Each line gets its own ==s, since they don't reach across items.
+ */
+export function highlight(view, color, toggle = false) {
+  const { state } = view, { doc } = state, open = "==" + dotOf(color);
+  if (codeAt(state, state.selection.main.head)) return false;
+  const inside = (from, to) => {
+    const found = [];
+    syntaxTree(state).iterate({ from, to, enter(n) { if (n.name == "Highlight" && (from == to || (n.from < to && n.to > from))) found.push(n.node); } });
+    return found.map((node) => {
+      const [first, last] = node.getChildren("HighlightMark");
+      return { from: node.from, to: node.to, first, last, dot: readHighlight(doc.sliceString(first.to, last.from)).length };
+    });
+  };
+  view.dispatch(state.changeByRange((range) => {
+    let { from, to } = range;
+    if (range.empty && !inside(from, to).length) {
+      const word = state.wordAt(from), line = doc.lineAt(from);
+      const before = /==((?:\p{Extended_Pictographic}\uFE0F?)?)$/u.exec(line.text.slice(0, from - line.from));
+      if (word) ({ from, to } = word);
+      else if (before && doc.sliceString(from, from + 2) == "==") { // an empty pair, just made
+        const start = from - before[0].length, clear = toggle || color == "none";
+        return { changes: { from: start, to: clear ? from + 2 : from, insert: clear ? "" : open }, range: EditorSelection.cursor(start + (clear ? 0 : open.length)) };
+      } else return color == "none" ? { range } : { changes: { from, insert: open + "==" }, range: EditorSelection.cursor(from + open.length) };
+    }
+    const parts = [];
+    for (let line = doc.lineAt(from); ; line = doc.line(line.number + 1)) {
+      let a = Math.max(from, line.from + (parseLine(line.text).markTo || 0)), b = Math.min(to, line.to);
+      const text = a < b ? doc.sliceString(a, b) : "";
+      a += /^\s*/.exec(text)[0].length; b -= /\s*$/.exec(text)[0].length;
+      const old = a < b || from == to ? inside(a, Math.max(a, b)) : [];
+      if ((a < b || old.length) && !codeAt(state, line.from) && !/^\s*(`{3,}|~{3,}|\$\$)/.test(line.text)) parts.push({ a, b, old, whole: old.length == 1 && old[0].from <= a && old[0].to >= b });
+      if (line.to >= to) break;
+    }
+    const clear = color == "none" || (toggle && parts.every((p) => p.whole)), done = new Set(), changes = [];
+    const unmark = (h) => { if (!done.has(h.from)) changes.push({ from: h.first.from, to: h.first.to + h.dot }, { from: h.last.from, to: h.last.to }); done.add(h.from); };
+    for (const { a, b, old, whole } of parts) {
+      if (clear) old.forEach(unmark);
+      else if (whole) { if (!done.has(old[0].from)) changes.push({ from: old[0].first.to, to: old[0].first.to + old[0].dot, insert: dotOf(color) }); done.add(old[0].from); }
+      else {
+        const line = doc.lineAt(a), near = old.filter((h) => h.from >= line.from && h.to <= line.to);
+        old.forEach(unmark);
+        changes.push({ from: Math.min(a, ...near.map((h) => h.from)), insert: open }, { from: Math.max(b, ...near.map((h) => h.to)), insert: "==" });
+      }
+    }
+    if (!changes.length) return { range };
+    const set = state.changes(changes), place = (pos) => set.mapPos(pos, pos == to && from < to ? -1 : 1);
+    return { changes: set, range: EditorSelection.range(place(range.anchor), place(range.head)) };
+  }), { userEvent: "input.format", scrollIntoView: true });
+  view.focus();
+  return true;
+}
 
 // MARK: line prefixes
 

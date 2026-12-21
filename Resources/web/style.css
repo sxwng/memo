@@ -2,7 +2,8 @@
    for shapes. The app works out the accents for the chosen color (Theme in Basics.swift), and its tests check them all. */
 :root {
   --accent: #8a75e3; --accent-ink: #6c56c4; --accent-text: #1f1f23; --font-size: 16px;
-  --font: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; --spacing: 1.6; --width: 820px;
+  --font: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; --spacing: 1.6; --width: 820px; --code: 0.86em;
+  --mark-orange: #ffdcb0; --mark-red: #ffd0d0; --mark-purple: #ecd3ff; --mark-blue: #c2e4ff; --mark-green: #cdf1cf;
   --bg: #ffffff; --fg: #1f1f23; --muted: #5c5c65; --faint: #6b6b74; --line: #e6e6ea; --guide: #dedee4;
   --code-bg: #f6f6f8; --code-head: #efeff3; --mark: #fff0a3; --hover: #f1f1f4; --error: #b3282f; --error-bg: #fdf1f1;
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
@@ -12,6 +13,7 @@
 :root[data-theme="dark"] {
   --bg: #242426; --fg: #dededf; --muted: #afafb7; --faint: #9696a0; --line: #3a3a3e; --guide: #3f3f45;
   --code-bg: #1c1c1e; --code-head: #2b2b2e; --mark: #6b5b1c; --hover: #303033; --error: #ff8a8a; --error-bg: #352426;
+  --mark-orange: #87451a; --mark-red: #86303a; --mark-purple: #5d4390; --mark-blue: #27538a; --mark-green: #28613a;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -21,6 +23,7 @@ body { font: var(--font-size)/var(--spacing) var(--font); -webkit-font-smoothing
 #title { font-size: 1.95em; font-weight: 700; line-height: 1.25; letter-spacing: -0.012em; outline: none; cursor: text; overflow-wrap: anywhere; }
 #title:empty::before { content: "Untitled"; color: var(--faint); }
 #meta { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 6px 0 20px; font-size: 12px; color: var(--muted); }
+.no-dates #meta { display: none; } .no-dates #title { margin-bottom: 18px; }
 #below { flex: 1; min-height: 45vh; cursor: text; }
 
 /* Editor */
@@ -38,10 +41,14 @@ body { font: var(--font-size)/var(--spacing) var(--font); -webkit-font-smoothing
 .md-strong { font-weight: 680; }
 .md-underline { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 .md-highlight { background: var(--mark); color: inherit; border-radius: 3px; padding: 1px 0; -webkit-box-decoration-break: clone; }
+.hl-orange { background: var(--mark-orange); } .hl-red { background: var(--mark-red); } .hl-purple { background: var(--mark-purple); } .hl-blue { background: var(--mark-blue); } .hl-green { background: var(--mark-green); }
 .md-strike { text-decoration: line-through; }
 .md-code { font-family: var(--mono); font-size: 0.87em; background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; }
 .md-symbol, .md-symbol * { color: var(--faint) !important; text-decoration: none; font-weight: 400; }
+.md-highlight .md-symbol, .md-highlight .md-symbol * { color: inherit !important; }
 .md-link { color: var(--accent-ink); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent); text-underline-offset: 3px; }
+/* The accent can't be read on every highlight. */
+.md-highlight .md-link { color: inherit; text-decoration-color: currentColor; }
 .cm-content [data-link], .cm-content .md-tag.closed, .cm-content :is(td, th) :is(.md-link, .md-tag) { cursor: pointer; }
 .cm-content [data-link]:hover { text-decoration-color: currentColor; }
 .md-tag { color: var(--accent-ink); background: var(--hover); border-radius: 5px; padding: 1px 5px; -webkit-box-decoration-break: clone; }
@@ -114,12 +121,25 @@ body { font: var(--font-size)/var(--spacing) var(--font); -webkit-font-smoothing
 .md-table-bar button:hover, .memo-output-foot button:hover { color: var(--fg); background: var(--hover); }
 
 /* Code blocks */
-.cm-line.cm-code, .md-fence { font-family: var(--mono); font-size: 0.86em; line-height: 1.55; background: var(--code-bg); }
+.cm-line.cm-code, .md-fence { font-family: var(--mono); font-size: var(--code); line-height: 1.55; background: var(--code-bg); }
 .cm-line.cm-code { padding: 0 14px; border-left: 1px solid var(--line); border-right: 1px solid var(--line); tab-size: 4; }
 .cm-line.cm-code-first { border-top: 1px solid var(--line); border-radius: 8px 8px 0 0; background: var(--code-head); padding: 4px 6px 4px 14px; margin-bottom: 0; border-bottom: 1px solid var(--line); }
 .cm-line.cm-code-last { border-bottom: 1px solid var(--line); border-radius: 0 0 8px 8px; }
 .cm-line.cm-code-first.cm-code-last { border-radius: 8px; }
 .cm-line.cm-code-end { height: 10px; line-height: 10px; overflow: hidden; }
+/* Line numbers: made by the page, so they are never selected or copied. The number covers code that has moved under it. */
+.cm-line.cm-code[data-line], .code-line { position: relative; padding-left: calc(var(--digits) * 1ch + 28px); }
+.cm-line.cm-code[data-line]::before, .code-line::before { content: attr(data-line); position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--digits) * 1ch + 16px); padding-right: 9px;
+  text-align: right; text-indent: 0; color: var(--faint); background: var(--code-bg); font-variant-numeric: tabular-nums; }
+.code-line { display: block; margin-left: -12px; }
+/* Long lines that scroll: see codescroll.js. */
+.code-scrolls .cm-content { min-width: 0; }
+.code-scrolls .cm-line.cm-code:not(.cm-code-first) { white-space: pre; overflow-x: clip; text-indent: calc(-1 * var(--shift, 0px)); }
+.code-scrolls .memo-output-text { white-space: pre; overflow-x: auto; }
+.cm-line.cm-code-last { position: relative; }
+.cm-code-bar { position: absolute; left: 8px; right: 8px; bottom: 1px; height: 8px; text-indent: 0; cursor: default; }
+.cm-code-bar > span { position: absolute; top: 2px; height: 4px; border-radius: 2px; background: var(--faint); opacity: 0.55; }
+.cm-code-bar:hover > span { opacity: 1; }
 .md-fence-bar { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; float: right; }
 .md-fence-bar.full { width: 100%; float: none; }
 .grow { flex: 1; }
@@ -130,7 +150,7 @@ body { font: var(--font-size)/var(--spacing) var(--font); -webkit-font-smoothing
 .md-fence-bar button.stop { color: var(--error); border-color: var(--error); }
 
 /* Results */
-.memo-output { margin: 6px 0 4px; border-left: 2px solid var(--line); padding: 4px 0 2px 14px; font-size: 0.86em; cursor: default; user-select: text; -webkit-user-select: text; }
+.memo-output { margin: 6px 0 4px; border-left: 2px solid var(--line); padding: 4px 0 2px 14px; font-size: var(--code); cursor: default; user-select: text; -webkit-user-select: text; }
 .memo-output.busy { border-left-color: var(--accent); }
 .memo-output.failed { border-left-color: var(--error); }
 .memo-output-text { margin: 0; font-family: var(--mono); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow-y: auto; cursor: text; }
@@ -256,6 +276,9 @@ math-field.graph-field::part(content) { padding: 0 3px 0 0; }
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul { font: 13px -apple-system, sans-serif; padding: 4px; max-height: 240px; }
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li { padding: 4px 9px; border-radius: 6px; }
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--accent); color: var(--accent-text); }
+/* The highlight colors. The button's list, HighlightColors in Controls.swift, looks the same. */
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul:has(.hl-block) { min-width: 158px; }
+.hl-block { display: inline-block; width: 28px; height: 15px; margin-right: 10px; padding: 0; vertical-align: -3px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 18%, transparent); }
 .cm-completionDetail { color: var(--muted); font-style: normal !important; font-size: 12px; }
 li[aria-selected] .cm-completionDetail { color: inherit; }
 .cm-completionMatchedText { text-decoration: none !important; font-weight: 650; }

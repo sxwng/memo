@@ -10,7 +10,7 @@ import SwiftUI
         let s = Settings()
         t.expect(s.appearance == .system && s.clock == .system, "follow the Mac")
         t.equal(Settings.accents[0].name, "Lavender"); t.equal(s.accent, Settings.accents[0].hex)
-        t.expect(s.showWords && s.showCharacters && s.indentGuides && s.closePairs && s.checkSpelling && !s.autoMath && s.replaceText && s.macReplacements && s.ownReplacements.isEmpty && !s.terminalChangesMac && s.versionMinutes == 10 && s.versionLimit == 100 && s.codeTabSize == 4 && s.definitions && s.hotkeys.isEmpty, "\(s)")
+        t.expect(s.showWords && s.showCharacters && s.indentGuides && s.closePairs && s.checkSpelling && !s.autoMath && s.replaceText && s.macReplacements && s.ownReplacements.isEmpty && !s.terminalChangesMac && s.versionMinutes == 10 && s.versionLimit == 100 && s.codeTabSize == 4 && s.definitions && s.showDates && s.highlightColor == .yellow && s.codeSize == .normal && !s.codeLineNumbers && s.codeWraps && s.hotkeys.isEmpty, "\(s)")
     },
     test("Settings", "are kept in Memos, through a relaunch") { t in
         t.w.settings.value.fontSize = 21; t.w.settings.value.accent = "#EE7560"; t.w.settings.value.clock = .twelve
@@ -25,6 +25,7 @@ import SwiftUI
         let s = Settings()
         t.expect(s.font == .system && s.lineSpacing == .normal && s.pageWidth == .normal && s.newCodeLanguage == "python" && s.codeIdleMinutes == 30 && s.pdfFolder == "" && s.pdfTextSize == 12 && s.pdfMargins == .normal && s.pdfDates, "\(s)")
         t.w.settings.value.font = .serif; t.w.settings.value.lineSpacing = .relaxed; t.w.settings.value.pageWidth = .full; t.w.settings.value.definitions = false
+        t.w.settings.value.showDates = false; t.w.settings.value.highlightColor = .blue; t.w.settings.value.codeSize = .larger; t.w.settings.value.codeLineNumbers = true; t.w.settings.value.codeWraps = false
         t.w.settings.value.newCodeLanguage = "last"; t.w.settings.value.lastCodeLanguage = "r"; t.w.settings.value.codeIdleMinutes = 0
         t.w.settings.value.pdfFolder = "~/x"; t.w.settings.value.pdfTextSize = 13; t.w.settings.value.pdfMargins = .wide; t.w.settings.value.pdfDates = false
         let before = t.w.settings.value
@@ -73,6 +74,18 @@ import SwiftUI
         let look = try await t.w.history!.web.callAsyncJavaScript("const s = getComputedStyle(document.body); return [s.fontFamily, s.lineHeight, getComputedStyle(document.getElementById('page')).maxWidth].join('|')", contentWorld: .page) as? String ?? ""
         t.expect(look.contains("ui-serif") || look.contains("ui-rounded"), look)
         t.expect(look.hasSuffix("|30.4px|none"), look)
+    },
+    test("Settings", "the dates under the title can be hidden") { t in
+        let editor = try await t.open("N", "text")
+        @MainActor func gap() async -> Double { await t.js(editor, "return document.querySelector('.cm-line').getBoundingClientRect().top - document.getElementById('title').getBoundingClientRect().bottom") as? Double ?? -1 }
+        t.equal(await t.css(editor, "#meta", "display"), "flex")
+        let before = await gap()
+        t.w.settings.value.showDates = false; await t.pause(120)
+        t.equal(await t.css(editor, "#meta", "display"), "none")
+        let after = await gap()
+        t.expect(after < before && after >= 14, "the text moves up, with some room left: \(before), \(after)")
+        t.w.settings.value.showDates = true; await t.pause(120)
+        t.equal(await gap(), before)
     },
     test("Settings", "new code blocks have the chosen language, or the last used") { t in
         let editor = try await t.open("N", "")
@@ -416,6 +429,14 @@ import SwiftUI
             view.cacheDisplay(in: view.bounds, to: canvas)
             seen.insert(canvas.tiffRepresentation!)
             t.save(canvas, "settings-\(page)")
+            // What is further down, to look at.
+            @MainActor func scroller(_ v: NSView) -> NSScrollView? { (v as? NSScrollView) ?? v.subviews.lazy.compactMap(scroller).first }
+            if let s = scroller(view), let inside = s.documentView, inside.frame.height > s.contentSize.height + 1 {
+                s.contentView.scroll(to: NSPoint(x: 0, y: inside.isFlipped ? inside.frame.height - s.contentSize.height : 0))
+                await t.pause(60)
+                view.cacheDisplay(in: view.bounds, to: canvas)
+                t.save(canvas, "settings-\(page)-end")
+            }
         }
         t.equal(seen.count, SettingsView.Page.allCases.count, "different pages")
     },

@@ -46,6 +46,49 @@ struct AccentButton: ButtonStyle {
     }
 }
 
+/// A setting: its name, on one line, and what changes it at the right edge.
+struct SettingRow<Control: View>: View {
+    var name: String
+    @ViewBuilder var control: Control
+    init(_ name: String, @ViewBuilder control: () -> Control) { self.name = name; self.control = control() }
+    var body: some View {
+        HStack(spacing: 8) { Text(name).font(.system(size: 13)).lineLimit(1).fixedSize(); Spacer(minLength: 8); control }
+    }
+}
+
+/// The highlight colors as they look in a note, to choose from. The list after == in the editor looks the same.
+struct HighlightColors: View {
+    var theme: Theme
+    var current: HighlightColor
+    /// nil takes highlights away.
+    var pick: (HighlightColor?) -> Void
+    @State private var over: String?
+    static let rowHeight: CGFloat = 28, edge: CGFloat = 6
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(HighlightColor.allCases, id: \.self) { color in row(color.label, color) }
+            Rectangle().fill(theme.line).frame(height: 1).padding(.vertical, 4)
+            row("No highlight", nil)
+        }.padding(Self.edge).frame(width: 178)
+    }
+    private func row(_ label: String, _ color: HighlightColor?) -> some View {
+        Button { pick(color) } label: {
+            HStack(spacing: 10) {
+                RoundedRectangle(cornerRadius: 3).fill(color.map { Color(hex: $0.hex(dark: theme.dark)) } ?? .clear)
+                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(theme.text.opacity(color == nil ? 0.4 : 0.18))).frame(width: 28, height: 15)
+                Text(label).font(.system(size: 13)).foregroundStyle(theme.text)
+                Spacer(minLength: 0)
+                if color == current { Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(theme.muted) }
+            }
+            .padding(.horizontal, 8).frame(height: Self.rowHeight)
+            .background(over == label ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { over = $0 ? label : over == label ? nil : over }
+        .accessibilityLabel(label).accessibilityAddTraits(color == current ? .isSelected : [])
+    }
+}
+
 /// How large a note's text is.
 struct TextSizeSlider: View {
     @Binding var size: Double

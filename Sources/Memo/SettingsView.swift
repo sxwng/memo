@@ -61,6 +61,7 @@ struct SettingsView: View {
             }
         case .editor:
             form {
+                toggle("Dates under the title", \.showDates, "When the note was created and last modified. Double-clicking a note in the sidebar shows them too.")
                 toggle("Word count", \.showWords)
                 toggle("Character count", \.showCharacters)
                 toggle("Indentation guides", \.indentGuides, "Faint vertical lines that show how far text is indented, outside code blocks.")
@@ -78,6 +79,12 @@ struct SettingsView: View {
                         Divider()
                         Text("Last used").tag(Settings.lastUsed)
                     }.labelsHidden().fixedSize()
+                }
+                row("Text size") { picker(\.codeSize, [(.small, "Small"), (.normal, "Normal"), (.large, "Large"), (.larger, "Larger")]) }
+                toggle("Line numbers", \.codeLineNumbers)
+                VStack(alignment: .leading, spacing: 3) {
+                    row("Long lines") { picker(\.codeWraps, [(true, "Wrap"), (false, "Scroll")]) }
+                    Text("With Scroll, swipe sideways over a block or drag the bar at its bottom. What code prints scrolls too. PDFs always wrap, since paper can't scroll.").note(theme)
                 }
                 row("Tab size") { Stepper(counted(settings.value.codeTabSize, "space"), value: $settings.value.codeTabSize, in: 1...8) }
                 VStack(alignment: .leading, spacing: 3) {
@@ -144,7 +151,7 @@ struct SettingsView: View {
 
     private func form(@ViewBuilder _ content: () -> some View) -> some View { VStack(alignment: .leading, spacing: 16, content: content) }
     private func row(_ label: String, @ViewBuilder _ content: () -> some View) -> some View {
-        HStack { Text(label).font(.system(size: 13)).frame(width: 130, alignment: .leading); content(); Spacer(minLength: 0) }
+        SettingRow(label, control: content)
     }
     private func picker<T: Hashable>(_ path: WritableKeyPath<Settings, T>, _ choices: [(T, String)]) -> some View {
         Picker("", selection: $settings.value[dynamicMember: path]) {
@@ -239,11 +246,9 @@ private struct PDFFolderSetting: View {
     var body: some View {
         let chosen = settings.value.pdfFolder
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text("Save to").font(.system(size: 13)).frame(width: 130, alignment: .leading)
+            SettingRow("Save to") {
                 Image(systemName: "folder").foregroundStyle(theme.muted)
                 Text(chosen.isEmpty ? "Downloads" : chosen).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle).help(chosen)
-                Spacer(minLength: 0)
                 if !chosen.isEmpty { Button("Use Downloads") { settings.value.pdfFolder = "" } }
                 Button("Choose…", action: choose)
             }
@@ -275,10 +280,11 @@ private struct FolderSettings: View {
             Text("Everything Memo saves is in one folder:").font(.system(size: 13))
             HStack(spacing: 8) {
                 Image(systemName: NotesFolder.isInICloud(root) ? "icloud" : "folder").foregroundStyle(theme.muted)
-                Text(NotesFolder.describe(root)).font(.system(size: 13, weight: .medium)).textSelection(.enabled).help(root.path(percentEncoded: false))
+                Text(NotesFolder.describe(root)).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(root.path(percentEncoded: false))
+                Spacer(minLength: 8)
+                Button("Show in Finder") { workspace.showInFinder(.folder("")) }.fixedSize()
             }
             HStack {
-                Button("Show in Finder") { workspace.showInFinder(.folder("")) }
                 if let drive = NotesFolder.iCloudRoot, !NotesFolder.isInICloud(root) { Button("Move to iCloud Drive…") { asking = drive } }
                 if !NotesFolder.same(root, Library.standardRoot) { Button("Move to This Mac…") { asking = Library.standardRoot } }
                 Button("Choose Folder…") { if let url = NotesFolder.choose(starting: root.deletingLastPathComponent()) { asking = url } }
@@ -309,14 +315,12 @@ private struct VersionSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Version history").font(.system(size: 13, weight: .semibold))
-            HStack {
-                Text("Save a version").font(.system(size: 13)).frame(width: 130, alignment: .leading)
+            SettingRow("Save a version") {
                 Picker("", selection: $settings.value.versionMinutes) {
                     ForEach(Settings.versionMinuteChoices, id: \.self) { Text($0 == 0 ? "Only when the note closes" : "Every \($0) minutes of editing").tag($0) }
                 }.labelsHidden().fixedSize()
             }
-            HStack {
-                Text("Keep for each note").font(.system(size: 13)).frame(width: 130, alignment: .leading)
+            SettingRow("Keep for each note") {
                 Picker("", selection: Binding(get: { settings.value.versionLimit }, set: choose)) {
                     ForEach(Settings.versionLimitChoices, id: \.self) { Text($0 == 0 ? "All versions" : "\($0) versions").tag($0) }
                 }.labelsHidden().fixedSize()

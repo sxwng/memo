@@ -3,6 +3,7 @@
 import katex from "katex";
 import { parseLine } from "./syntax.js";
 import { renderMath } from "./math.js";
+import { withoutDots } from "./highlight.js";
 
 // MARK: reading definitions
 
@@ -30,6 +31,7 @@ export function splitDefinition(line) {
 
 /** Commas separate the names, except inside an equation or parentheses. Null when it reads as a sentence, not names. */
 function readNames(text) {
+  text = withoutDots(text);
   const parts = [""];
   let math = false, depth = 0;
   for (let i = 0; i < text.length; i++) {
