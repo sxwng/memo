@@ -165,10 +165,8 @@ private let course = "# Limits\nThe kernel is here.\n## One-sided $x \\to 0^+$\n
     test("Outline", "the sidebar lists the headings, goes to one, and marks where you are") { t in
         try t.put("Other.md", "x")
         let editor = try await t.open("N", course)
-        t.equal(t.w.sidebarView, .notes, "the notes at first")
-        await t.key("o", 31, [.command, .option])
+        t.expect(t.w.notesOpen && t.w.outlineOpen, "both show at first")
         try await t.wait("the outline") { editor.outline.count == 5 }
-        t.equal(t.w.sidebarView, .outline)
         t.equal(editor.outline.map(\.title), ["Limits", "One-sided x→0⁺", "Deep part", "Next Other", "Last"])
         t.equal(editor.outline.map(\.depth), [1, 2, 4, 1, 2])
         if let window = t.windowPicture() { t.save(window, "outline") }
@@ -186,15 +184,20 @@ private let course = "# Limits\nThe kernel is here.\n## One-sided $x \\to 0^+$\n
         await t.pause(200)
         t.equal(other.outline, [])
         await t.key("o", 31, [.command, .option])
-        t.equal(t.w.sidebarView, .notes, "the shortcut goes back to the notes")
+        t.expect(!t.w.outlineOpen && t.w.notesOpen, "the shortcut folds it away")
+        try t.put("Q.md", "# Changed"); await t.pause(300)
+        t.equal(other.outline, [], "and nothing is sent while it is")
         t.w.perform(.toggleSidebar); t.w.perform(.outline)
-        t.expect(t.w.showsOutline, "and brings back a hidden sidebar")
+        t.expect(t.w.showsOutline, "and brings it back, with a hidden sidebar")
+        t.w.notesOpen = false; t.w.outlineHeight = 300
+        if let window = t.windowPicture() { t.save(window, "outline-only") }
         await t.quit(); t.launch()
-        t.equal(t.w.sidebarView, .outline, "kept through a relaunch")
+        t.expect(t.w.outlineOpen && !t.w.notesOpen && t.w.outlineHeight == 300, "kept through a relaunch")
+        t.w.notesOpen = true; await t.pause(200)
+        if let window = t.windowPicture() { t.save(window, "outline-300") }
     },
     test("Outline", "a heading in a collapsed section is shown") { t in
         let editor = try await t.open("N", "# A\n## B\ntext\n# C\nend")
-        t.w.perform(.outline)
         try await t.wait("the outline") { editor.outline.count == 3 }
         await t.js(editor, "memo.command('foldAll')"); await t.pause(100)
         editor.goToHeading(1); await t.pause(200)
@@ -297,7 +300,7 @@ private let course = "# Limits\nThe kernel is here.\n## One-sided $x \\to 0^+$\n
         let editor = try await t.open("PHYS/Energy", "# Energy\nThe **work** done on a body changes its momentum $p$, by [#kinetic].\n\n$$\nK = \\frac{1}{2} m v^2 \\label{kinetic}\n$$\n\n## Potential energy\nNear the ground, $U = mgh$.\n\n$$\n\\begin{align}\nE &= K + U \\label{total} \\\\\n  &= \\frac{p^2}{2m} + mgh\n\\end{align}\n$$\n\n### Springs\nAs in [#total], the total stays the same.\n\n# Power\nPower:: work per unit of time\n\nend")
         try await t.wait("the definitions") { await t.count(editor, ".md-term") > 1 }
         await t.blur(editor)
-        t.w.perform(.outline); t.w.perform(.definitions)
+        t.w.perform(.definitions)
         await t.pause(300)
         let sizes = await t.js(editor, "const p = document.getElementById('panel').getBoundingClientRect(); return [...document.querySelectorAll('#panel *')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.right > p.right + 0.5 || r.left < p.left - 4.5); }).map((e) => e.className + ' ' + e.getBoundingClientRect().width + ' ' + getComputedStyle(e).minWidth)") as? [String] ?? ["?"]
         t.equal(sizes, [], "everything in the panel fits in it")

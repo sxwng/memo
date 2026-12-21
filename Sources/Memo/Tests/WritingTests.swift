@@ -149,6 +149,7 @@ import AppKit
         let diagram = "```diagram\na: One {blue}\nb: Two\na -> b\n```\n"
         let part = "## Part\n\ndefined by\n$$\\sigma(z)=\\frac{1}{2}$$\n" + graph + "- first item\n- second item with $x$\n    - deeper\n\n"
         let text = "Intro\n\n" + diagram + "after the diagram\n\n" + part + part + part + "end"
+        t.w.settings.value.savePictures = true
         let editor = try await t.open("N", text)
         try await t.wait("the picture's line") { await t.text(editor).contains("![Graph]") }
         await t.pause(1500)

@@ -14,6 +14,7 @@ private func drawn(_ image: NSBitmapImageRep) -> Bool {
 
 @MainActor let pictureTests: [TestCase] = [
     test("Pictures", "a graph gets a picture under it for other apps, which Memo itself doesn't show") { t in
+        t.w.settings.value.savePictures = true
         let editor = try await t.open("Note", "Before\n\n```graph\ny = x^2\n```\n\nAfter")
         try await t.wait("the picture's line in the file") { t.saved("Note.md") == "Before\n\n```graph\ny = x^2\n```\n![Graph](imgs/note_graph1.png)\n\nAfter" }
         guard let image = picture(t.file("imgs/note_graph1.png")) else { throw TestFailure(message: "no picture in imgs") }
@@ -31,6 +32,7 @@ private func drawn(_ image: NSBitmapImageRep) -> Bool {
         t.expect(!html.contains("note_graph1") && html.components(separatedBy: "memo-graph").count == 2, "the PDF shows the graph once")
     },
     test("Pictures", "changing a graph draws its picture again; deleting it deletes the picture") { t in
+        t.w.settings.value.savePictures = true
         let editor = try await t.open("Note", "```graph\ny = x^2\n```")
         try await t.wait("the picture") { t.saved("Note.md").hasSuffix("```\n![Graph](imgs/note_graph1.png)\n") && t.has("imgs/note_graph1.png") }
         let first = try Data(contentsOf: t.file("imgs/note_graph1.png"))
@@ -48,6 +50,7 @@ private func drawn(_ image: NSBitmapImageRep) -> Bool {
         t.equal(t.library.pictures["note_graph1.png"], nil, "forgotten")
     },
     test("Pictures", "diagrams get pictures too, in their colors") { t in
+        t.w.settings.value.savePictures = true
         _ = try await t.open("Plans/Week 1", "```diagram\nidea: An idea {round, purple}\nnote: A note {blue}\nidea -> note: write it down\n```\n")
         try await t.wait("the diagram's picture") { t.saved("Plans/Week 1.md").contains("```\n![Diagram](imgs/plans_week_1_diagram1.png)\n") && t.has("imgs/plans_week_1_diagram1.png") }
         guard let image = picture(t.file("imgs/plans_week_1_diagram1.png")) else { throw TestFailure(message: "no picture in imgs") }
@@ -174,6 +177,7 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
         t.equal(NSApp.mainMenu?.items.last?.submenu?.items.map(\.title), ["Welcome Note", "Set Up Memo…"], "the Help menu")
     },
     test("Setup", "everything in the Welcome note works") { t in
+        t.w.settings.value.savePictures = true
         t.w.openWelcome()
         guard let editor = t.w.active else { throw TestFailure(message: "the Welcome note didn't open") }
         try await t.wait("the note to load") { editor.isReady }

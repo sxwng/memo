@@ -80,6 +80,9 @@ final class TestWindow: NSWindow {
         // Like ~/Library/Memo/claude, outside the notes and the test's own folder.
         ClaudeLink.shared = ClaudeLink.testing(pictures.appendingPathComponent("claude/\(folder.lastPathComponent)", isDirectory: true))
         launch()
+        // Pictures of graphs and diagrams add a line to the note about a second after a change, which tests that compare
+        // a note's whole text would race. The tests about pictures turn them on.
+        w.settings.value.savePictures = false
     }
 
     /// Opens Memo on this test's folder, as starting the app does. Calling it again is a relaunch.
@@ -217,29 +220,58 @@ final class TestWindow: NSWindow {
     static let tab = ("\t", UInt16(48)), escape = ("\u{1b}", UInt16(53)), delete = ("\u{7f}", UInt16(51)), up = ("\u{f700}", UInt16(126)), down = ("\u{f701}", UInt16(125))
     func press(_ key: (String, UInt16), _ flags: NSEvent.ModifierFlags = []) async { await self.key(key.0, key.1, flags) }
 
-    func click(_ point: NSPoint, count: Int = 1) async {
-        for n in 1...count { for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: n, clickCount: n, pressure: 1)!
-            // A page ignores the first click on an app that isn't in front, so it is handed its clicks directly.
-            if let web = w.active?.web, let hit = window.contentView!.hitTest(point), hit.isDescendant(of: web) {
-                if type == .leftMouseDown { window.makeFirstResponder(web); hit.mouseDown(with: event) } else { hit.mouseUp(with: event) }
-            } else { window.sendEvent(event) }
+    func click(_ point: NSPoint, count: Int = 1, line: Int = #line) async {
+        func event(_ type: NSEvent.EventType, _ n: Int) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: n, clickCount: n, pressure: 1)!
+        }
+        // A page ignores the first click on an app that isn't in front, so it is handed its clicks directly.
+        guard let web = w.active?.web, let hit = window.contentView!.hitTest(point), hit.isDescendant(of: web) else {
+            for n in 1...count { for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { window.sendEvent(event(type, n)); await pause(20) } }
+            await pause(150); return
+        }
+        // The page may turn a release into a move, as if the button were still held: then everything after it would be a drag.
+        // So each press and release waits until the page has seen it, and a release it missed is sent again.
+        for n in 1...count {
+            let before = await presses(web)
+            window.makeFirstResponder(web); hit.mouseDown(with: event(.leftMouseDown, n))
+            let pressed = await seen(web, before.down + 1, \.down, for: 1)
+            for _ in 0..<10 {
+                hit.mouseUp(with: event(.leftMouseUp, n))
+                if !pressed { break }
+                if await seen(web, before.up + 1, \.up, for: 0.5) { break }
+            }
+            let after = await presses(web)
+            if pressed, after.up <= before.up { failures.append("line \(line): the page never saw the mouse button come up") }
             await pause(20)
-        } }
+        }
         await pause(150)
+    }
+    /// How many times the page has seen the mouse button go down and come up, counted from the first click on it.
+    private func presses(_ web: WKWebView) async -> (down: Int, up: Int) {
+        let count = """
+        if (!window.testPresses) { window.testPresses = [0, 0]; addEventListener("pointerdown", () => testPresses[0]++, true); addEventListener("pointerup", () => testPresses[1]++, true); }
+        return testPresses
+        """
+        let got = await withCheckedContinuation { go in web.callAsyncJavaScript(count, arguments: [:], in: nil, in: .page) { go.resume(returning: (try? $0.get()) as? [Int] ?? []) } }
+        return got.count == 2 ? (got[0], got[1]) : (0, 0)
+    }
+    private func seen(_ web: WKWebView, _ want: Int, _ which: KeyPath<(down: Int, up: Int), Int>, for seconds: Double) async -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end { if (await presses(web))[keyPath: which] >= want { return true }; await pause(10) }
+        return false
     }
     /// Clicks what `find` (a JavaScript expression) gives, in the middle.
     func click(_ editor: EditorController, _ find: String, count: Int = 1, line: Int = #line) async {
         guard let p = await js(editor, "const e = \(find); if (!e) return null; const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]") as? [Double] else {
             failures.append("line \(line): nothing to click: \(find)"); return
         }
-        await click(editor.web.convert(NSPoint(x: p[0], y: editor.web.isFlipped ? p[1] : editor.web.bounds.height - p[1]), to: nil), count: count)
+        await click(editor.web.convert(NSPoint(x: p[0], y: editor.web.isFlipped ? p[1] : editor.web.bounds.height - p[1]), to: nil), count: count, line: line)
     }
     /// The middle of a sidebar row, counting the rows that show.
     func row(_ ref: Ref) -> NSPoint {
         func shown(_ items: [Item]) -> [Ref] { w.sorting.sort(items).flatMap { [$0.ref] + (w.expanded.contains($0.ref.path) && $0.ref.isFolder ? shown($0.children) : []) } }
         let i = shown(library.items).firstIndex(of: ref) ?? 500
-        return NSPoint(x: 120, y: window.contentView!.bounds.height - (38 + SidebarViews.height + 4 + 28 + SortMenu.height + 8 + 13 + CGFloat(i) * 27))
+        return NSPoint(x: 120, y: window.contentView!.bounds.height - (38 + 28 + SidebarSection<EmptyView>.height + 8 + 13 + CGFloat(i) * 27))
     }
     var middleOfPage: NSPoint { let f = w.active!.web.convert(w.active!.web.bounds, to: nil); return NSPoint(x: f.midX, y: f.midY) }
 

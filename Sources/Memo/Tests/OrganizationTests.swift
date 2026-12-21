@@ -57,7 +57,7 @@ import AppKit
         try t.put("Box/in.md", "x"); try t.put("Shelf/s.md", "x"); try t.put("Loose.md", "x")
         await t.drag(.note("Loose"), to: t.row(.folder("Box")))
         t.expect(t.has("Box/Loose.md") && !t.has("Loose.md"), "onto a folder")
-        await t.drag(.note("Box/Loose"), to: NSPoint(x: 120, y: 80))
+        await t.drag(.note("Box/Loose"), to: NSPoint(x: 120, y: t.row(.folder("Shelf")).y - 27 * 3)) // below the rows
         t.expect(t.has("Loose.md"), "onto empty space goes to the top")
         t.w.expanded = ["Box"]
         await t.drag(.note("Loose"), to: t.row(.note("Box/in")))

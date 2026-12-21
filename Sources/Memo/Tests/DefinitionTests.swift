@@ -214,6 +214,7 @@ private let word = "[...document.querySelectorAll('.md-term')].find((e) => e.tex
     test("Definitions", "other notes see the same definitions as the note itself") { t in
         let text = "One a, $x$ :: first\n    more\n\n    still\n\nnot\nTwo b:: second\nThree c::\n$$\ny\n$$\n- Four d:: 4\n    Five e:: 5\n```\nNo f:: x\n\nNo f:: x\n```\n$$\nNo g:: x\n$$\nstd::vector `No h:: x` a:::b\nSix i:: 6\n```graph\ny = x\n\nz = 1\n```\nafter\n# No j:: x\n| No k:: x |\nLast l::"
         try t.put("A.md", text)
+        t.w.settings.value.savePictures = true
         let own = try await t.open("A"), other = try await t.open("B", "x")
         try await t.wait("the graph's picture") { t.w.links.definitions.contains { $0.source.contains("a_graph1.png") } } // Memo adds it to the note
         await t.pause(300)

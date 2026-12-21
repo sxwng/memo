@@ -75,8 +75,9 @@ follows when equations are added, moved or removed. Rest the pointer on it to se
 
 **Outline and definitions.**
 
-- Outline at the top of the sidebar (⌥⌘O) lists the open note's headings and marks the one you are at. Click one to go
-  there. Equations in headings show as plain text.
+- The sidebar has two sections, Notes and Outline, one above the other. The outline lists the open note's headings and
+  marks the one you are at; click one to go there. Equations in headings show as plain text. Click a section's title to
+  fold or unfold it, and drag the line between them to share the space. ⌥⌘O folds or unfolds the outline.
 - The book at the right end of the bar (⌥⌘L) opens a panel with the terms this note uses or defines and their meanings,
   from A to Z or in the order of the note, or those of all notes, by course. It can be searched, its edge dragged, and +
   defines the word at the cursor.

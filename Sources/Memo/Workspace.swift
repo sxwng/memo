@@ -18,7 +18,8 @@ final class Workspace: ObservableObject {
     private struct Saved: Codable { var tabs: [String] = []; var active: Int?; var expanded: [String] = []; var sidebar = true; var width = 250.0
         // Not in files from before there was a choice.
         var order: String?; var reversed: Bool?
-        var panel: String?; var panelWidth: Int?; var panelSort: String?; var view: String?
+        var panel: String?; var panelWidth: Int?; var panelSort: String?
+        var notesOpen: Bool?; var outlineOpen: Bool?; var outlineHeight: Double?
     }
 
     let library: Library
@@ -34,10 +35,12 @@ final class Workspace: ObservableObject {
     @Published var savingVersion = false
     @Published var expanded: Set<String> = [] { didSet { remember() } }
     @Published var sidebarVisible = true { didSet { if sidebarVisible != oldValue { sidebarChanged() } } }
-    /// What the sidebar shows: the notes, or the open note's outline, which its page sends.
-    enum SidebarView: String { case notes, outline }
-    @Published var sidebarView = SidebarView.notes { didSet { if sidebarView != oldValue { sidebarChanged() } } }
-    var showsOutline: Bool { sidebarVisible && sidebarView == .outline }
+    /// The sidebar's two parts, one above the other, and each can be folded away: the notes, and the open note's outline,
+    /// which its page sends. When both are open, the outline is this high.
+    @Published var notesOpen = true { didSet { if notesOpen != oldValue { remember() } } }
+    @Published var outlineOpen = true { didSet { if outlineOpen != oldValue { sidebarChanged() } } }
+    @Published var outlineHeight = 240.0
+    var showsOutline: Bool { sidebarVisible && outlineOpen }
     private func sidebarChanged() {
         remember()
         editors.values.forEach { $0.sendOutline() }
@@ -108,7 +111,9 @@ final class Workspace: ObservableObject {
         sorting = Sorting(order: saved.order.flatMap(Sorting.Order.init) ?? .name, reversed: saved.reversed ?? false)
         showsDefinitions = saved.panel == "definitions"
         panelSort = saved.panelSort == "note" ? "note" : "name"
-        sidebarView = saved.view.flatMap(SidebarView.init) ?? .notes
+        notesOpen = saved.notesOpen ?? true
+        outlineOpen = saved.outlineOpen ?? true
+        outlineHeight = max(60, saved.outlineHeight ?? outlineHeight)
         panelWidth = min(480, max(200, saved.panelWidth ?? panelWidth))
         for path in saved.tabs where library.exists(.note(path)) { add(path, focus: nil) }
         if let i = saved.active, tabs.indices.contains(i) { activeID = tabs[i].id } else { activeID = tabs.last?.id }
@@ -140,7 +145,7 @@ final class Workspace: ObservableObject {
 
     func remember() {
         guard !restoring, library.problem == nil else { return }
-        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth, order: sorting.order.rawValue, reversed: sorting.reversed, panel: showsDefinitions ? "definitions" : nil, panelWidth: panelWidth, panelSort: panelSort, view: sidebarView.rawValue)
+        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth, order: sorting.order.rawValue, reversed: sorting.reversed, panel: showsDefinitions ? "definitions" : nil, panelWidth: panelWidth, panelSort: panelSort, notesOpen: notesOpen, outlineOpen: outlineOpen, outlineHeight: outlineHeight)
         try? JSONEncoder().encode(saved).write(to: stateFile, options: .atomic)
     }
 
@@ -280,6 +285,7 @@ final class Workspace: ObservableObject {
             reveal(ref)
             selection = ref
             if !sidebarVisible { sidebarVisible = true }
+            notesOpen = true
             options = ref
         } catch { show(error) }
     }
@@ -338,7 +344,7 @@ final class Workspace: ObservableObject {
     /// Lists the notes that have a tag.
     func showTag(_ tag: String) {
         if !sidebarVisible { sidebarVisible = true }
-        sidebarView = .notes
+        notesOpen = true
         search.clear()
         search.query = "#" + tag
     }
@@ -470,9 +476,9 @@ final class Workspace: ObservableObject {
         case .exportPDF: exportPDF()
         case .history: if history == nil { showHistory() } else { closeHistory() }
         case .saveVersion: savingVersion = true
-        case .search: sidebarVisible = true; sidebarView = .notes; searchFocus += 1
+        case .search: sidebarVisible = true; notesOpen = true; searchFocus += 1
         case .toggleSidebar: withAnimation(.easeOut(duration: 0.16)) { sidebarVisible.toggle() }
-        case .outline: if showsOutline { sidebarView = .notes } else { sidebarView = .outline; if !sidebarVisible { withAnimation(.easeOut(duration: 0.16)) { sidebarVisible = true } } }
+        case .outline: if showsOutline { outlineOpen = false } else { outlineOpen = true; if !sidebarVisible { withAnimation(.easeOut(duration: 0.16)) { sidebarVisible = true } } }
         case .definitions: showsDefinitions = !definitionsShown
         case .settings: showSettings.toggle()
         case .stop: active?.session.stop()

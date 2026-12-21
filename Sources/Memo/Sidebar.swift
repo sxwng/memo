@@ -22,8 +22,23 @@ struct Sidebar: View {
                 IconButton(symbol: "square.and.pencil", help: "New note", theme: theme) { workspace.perform(.newNote) }
                 IconButton(symbol: "sidebar.left", help: "Hide sidebar", theme: theme) { workspace.perform(.toggleSidebar) }
             }.frame(height: 38).padding(.trailing, 8)
-            SidebarViews(theme: theme)
-            if workspace.sidebarView == .outline { OutlineList(theme: theme) } else { notes(theme) }
+            searchBox(theme)
+            GeometryReader { space in
+                let both = workspace.notesOpen && workspace.outlineOpen
+                VStack(spacing: 0) {
+                    SidebarSection(title: "Notes", open: $workspace.notesOpen, theme: theme) {
+                        if !search.isActive { SortMenu(sorting: $workspace.sorting, theme: theme) }
+                    }
+                    if workspace.notesOpen { notes(theme).frame(maxHeight: .infinity) }
+                    SidebarSection(title: "Outline", open: $workspace.outlineOpen, theme: theme) { EmptyView() }
+                        .overlay(alignment: .top) { if both { SectionGrip(height: $workspace.outlineHeight, most: space.size.height - 2 * SidebarSection<EmptyView>.height - 120, theme: theme) } }
+                    if workspace.outlineOpen {
+                        OutlineList(theme: theme).frame(height: both ? min(max(60, workspace.outlineHeight), max(60, space.size.height - 2 * SidebarSection<EmptyView>.height - 120)) : nil)
+                            .frame(maxHeight: both ? nil : .infinity, alignment: .top)
+                    }
+                    if !workspace.notesOpen && !workspace.outlineOpen { Spacer(minLength: 0) }
+                }
+            }
 
             HStack {
                 IconButton(symbol: "gearshape", help: "Settings", theme: theme, size: 13) { workspace.showSettings = true }
@@ -34,7 +49,7 @@ struct Sidebar: View {
         .onChange(of: workspace.searchFocus) { searching = true }
     }
 
-    @ViewBuilder private func notes(_ theme: Theme) -> some View {
+    @ViewBuilder private func searchBox(_ theme: Theme) -> some View {
             HStack(spacing: 5) {
                 Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(theme.muted)
                 TextField("Search", text: $search.query, prompt: Text("")).textFieldStyle(.plain).font(.system(size: 13)).focused($searching)
@@ -50,12 +65,11 @@ struct Sidebar: View {
             }
             .padding(.horizontal, 8).padding(.vertical, 6)
             .background(theme.hover, in: RoundedRectangle(cornerRadius: 7)).padding(.horizontal, 10)
+            .onChange(of: search.query) { if !search.query.isEmpty { workspace.notesOpen = true } }
             if search.showFilters { SearchFilters(model: search, library: library, links: workspace.links, theme: theme).padding(.horizontal, 12).padding(.top, 10) }
-
-            if search.isActive { SearchResults(model: search) } else {
-                SortMenu(sorting: $workspace.sorting, theme: theme)
-                tree(theme)
-            }
+    }
+    @ViewBuilder private func notes(_ theme: Theme) -> some View {
+        if search.isActive { SearchResults(model: search) } else { tree(theme) }
     }
 
     private func tree(_ theme: Theme) -> some View {
@@ -85,26 +99,52 @@ struct Sidebar: View {
     }
 }
 
-/// Switches the sidebar between the notes and the open note's outline.
-struct SidebarViews: View {
-    @EnvironmentObject var workspace: Workspace
-    @EnvironmentObject var settings: SettingsStore
+/// The title of a part of the sidebar, which folds it away or brings it back, with what else belongs on its line.
+struct SidebarSection<Extra: View>: View {
+    var title: String
+    @Binding var open: Bool
     var theme: Theme
-    static let height: CGFloat = 32
+    var extra: Extra
+    init(title: String, open: Binding<Bool>, theme: Theme, @ViewBuilder extra: () -> Extra) { self.title = title; _open = open; self.theme = theme; self.extra = extra() }
+    static var height: CGFloat { 28 }
+    @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 2) {
-            tab(.notes, "Notes", "Your notes and folders")
-            tab(.outline, "Outline", "The headings of the open note (\(settings.hotkey(.outline).label))")
-            Spacer(minLength: 0)
-        }.padding(.horizontal, 10).frame(height: Self.height).padding(.bottom, 4)
+        HStack(spacing: 0) {
+            Button { withAnimation(.easeOut(duration: 0.14)) { open.toggle() } } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).rotationEffect(.degrees(open ? 90 : 0)).frame(width: 10)
+                    Text(title).font(.system(size: 11.5, weight: .semibold))
+                    Spacer(minLength: 0)
+                }.foregroundStyle(hovering ? theme.text : theme.muted).frame(maxHeight: .infinity).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).onHover { hovering = $0 }
+            .help(open ? "Hide \(title.lowercased())" : "Show \(title.lowercased())")
+            .accessibilityLabel(title).accessibilityValue(open ? "shown" : "hidden").accessibilityAddTraits(.isHeader)
+            if open { extra }
+        }.padding(.leading, 12).padding(.trailing, 6).frame(height: Self.height)
     }
-    private func tab(_ view: Workspace.SidebarView, _ label: String, _ help: String) -> some View {
-        let on = workspace.sidebarView == view
-        return Button { workspace.sidebarView = view } label: {
-            Text(label).font(.system(size: 12.5, weight: on ? .semibold : .regular)).foregroundStyle(on ? theme.text : theme.muted)
-                .padding(.horizontal, 9).frame(height: 24).background(on ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(help).accessibilityAddTraits(on ? [.isSelected, .isHeader] : [])
+}
+
+/// The line between the notes and the outline, which can be dragged to give one more room.
+struct SectionGrip: View {
+    @EnvironmentObject var workspace: Workspace
+    @Binding var height: Double
+    var most: CGFloat
+    var theme: Theme
+    @State private var start: Double?
+
+    var body: some View {
+        ZStack { Rectangle().fill(theme.line).frame(height: 1) }.frame(height: 7).frame(maxWidth: .infinity).contentShape(Rectangle()).offset(y: -3)
+            .onHover { if $0 { NSCursor.resizeUpDown.push() } else { NSCursor.pop() } }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { drag in
+                    let from = start ?? min(height, Double(most))
+                    start = from
+                    height = min(Double(most), max(60, from - drag.translation.height))
+                }
+                .onEnded { _ in start = nil; workspace.remember() })
+            .accessibilityHidden(true)
     }
 }
 
@@ -115,7 +155,7 @@ struct OutlineList: View {
 
     var body: some View {
         if let editor = workspace.active, workspace.history == nil { Headings(editor: editor, theme: theme) } else {
-            Text("Open a note to see its headings.").note(theme).padding(.horizontal, 20).padding(.vertical, 8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            Text("Open a note to see its headings.").note(theme).padding(.horizontal, 20).padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .topLeading)
         }
     }
 
@@ -134,7 +174,7 @@ struct OutlineList: View {
                         if items.isEmpty {
                             Text("This note has no headings yet. Start a line with # and a space to make one.").note(theme).padding(.horizontal, 12).padding(.vertical, 4)
                         }
-                    }.padding(8)
+                    }.padding(.horizontal, 8).padding(.bottom, 8)
                 }
                 .onChange(of: editor.outlineAt) { if editor.outlineAt >= 0 { withAnimation(.easeOut(duration: 0.12)) { scroll.scrollTo(editor.outlineAt) } } }
             }

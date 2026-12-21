@@ -47,14 +47,24 @@ export function makeOutline({ view, scroller }) {
     if (key != sent) { sent = key; send("outline", { items }); }
     follow();
   }
-  /** The heading the cursor is under, or when the cursor has been scrolled out of sight, the one at the top of the page. */
+  /**
+   * The heading the cursor is under, or when the cursor has been scrolled out of sight, the one at the top of the page.
+   * Measured when the editor measures: reading the page in between can upset a scroll it is making.
+   */
   function follow() {
     if (!on) return;
-    const v = view(), { head } = v.state.selection.main, box = scroller.getBoundingClientRect(), block = v.lineBlockAt(head), y = v.documentTop + block.top;
-    const pos = y + block.height > box.top && y < box.bottom ? head : v.lineBlockAtHeight(box.top + 40 - v.documentTop).from;
-    let now = -1;
-    while (now + 1 < headings.length && headings[now + 1].from <= pos) now++;
-    if (now != at) { at = now; send("outlineAt", { at }); }
+    view().requestMeasure({
+      key: "outline",
+      read(v) {
+        const { head } = v.state.selection.main, box = scroller.getBoundingClientRect(), block = v.lineBlockAt(head), y = v.documentTop + block.top;
+        return y + block.height > box.top && y < box.bottom ? head : v.lineBlockAtHeight(box.top + 40 - v.documentTop).from;
+      },
+      write(pos) {
+        let now = -1;
+        while (now + 1 < headings.length && headings[now + 1].from <= pos) now++;
+        if (now != at) { at = now; send("outlineAt", { at }); }
+      },
+    });
   }
   let waiting = false;
   scroller.addEventListener("scroll", () => { if (on && !waiting) { waiting = true; requestAnimationFrame(() => { waiting = false; follow(); }); } }, { passive: true });
