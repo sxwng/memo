@@ -46,7 +46,7 @@ public struct ConnectorSettings: Codable, Equatable {
 public struct ClaudeActivity: Codable, Equatable {
     public struct Read: Codable, Equatable {
         public var at: Date
-        /// The note's path in the notes folder, without .md: "MATH 1920/Lecture 12".
+        /// The note's path in the notes folder, without .md: "MATH 1010/Lecture 12".
         public var path: String
         public init(at: Date, path: String) { self.at = at; self.path = path }
     }
@@ -87,7 +87,7 @@ public struct ClaudeActivity: Codable, Equatable {
         return out
     }
 
-    /// "Claude last read your notes today at 3:02 PM: Lecture 12 and Lecture 13 in MATH 1920." Past five notes, it
+    /// "Claude last read your notes today at 3:02 PM: Lecture 12 and Lecture 13 in MATH 1010." Past five notes, it
     /// counts them by folder instead. Nil when Claude hasn't read any.
     public func summary(now: Date = Date(), time: (Date) -> String, calendar: Calendar = .current) -> String? {
         let visit = lastVisit
@@ -125,8 +125,8 @@ public struct ClaudeActivity: Codable, Equatable {
     }
 }
 
-/// Finding folders by a name as Claude gives it: "Math 1920", "MATH1920" and "MATH 1920" are the same, and
-/// "MATH 1920 Final Project" finds MATH 1920/Final Project, or MATH 1920 when it has no such folder.
+/// Finding folders by a name as Claude gives it: "Math 1010", "MATH1010" and "MATH 1010" are the same, and
+/// "MATH 1010 Final Project" finds MATH 1010/Final Project, or MATH 1010 when it has no such folder.
 public enum FolderNames {
     /// Letters and digits only, lowercase, without accents.
     public static func normalize(_ name: String) -> String {

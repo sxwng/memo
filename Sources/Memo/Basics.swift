@@ -8,24 +8,33 @@ struct MemoError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// A note or folder, by its path from the top of Memos. Notes are written without ".md".
-struct Ref: Hashable, Codable {
+/// A note, folder or PDF, by its path from the top of Memos. Notes are written without ".md", and PDFs without ".pdf".
+struct Ref: Hashable {
+    enum Kind: String {
+        case note, folder, document
+        /// What the names of its files end in.
+        var ending: String { switch self { case .note: ".md"; case .folder: ""; case .document: ".pdf" } }
+        var word: String { switch self { case .note: "note"; case .folder: "folder"; case .document: "PDF" } }
+    }
     var path: String
-    var isFolder: Bool
+    var kind: Kind
+    var isFolder: Bool { kind == .folder }
     var name: String { path.split(separator: "/").last.map(String.init) ?? "Memos" }
     var parent: String { path.split(separator: "/").dropLast().joined(separator: "/") }
 
     static func note(_ path: String) -> Ref { Ref(path: path, isFolder: false) }
     static func folder(_ path: String) -> Ref { Ref(path: path, isFolder: true) }
+    static func document(_ path: String) -> Ref { Ref(path: path, kind: .document) }
 
     /// How a row travels when it is dragged.
-    var token: String { "memo-item:" + (isFolder ? "folder:" : "note:") + path }
+    var token: String { "memo-item:" + kind.rawValue + ":" + path }
     init?(token: String) {
         let parts = token.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
-        guard parts.count == 3, parts[0] == "memo-item" else { return nil }
-        self.init(path: String(parts[2]), isFolder: parts[1] == "folder")
+        guard parts.count == 3, parts[0] == "memo-item", let kind = Kind(rawValue: String(parts[1])) else { return nil }
+        self.init(path: String(parts[2]), kind: kind)
     }
-    init(path: String, isFolder: Bool) { self.path = path; self.isFolder = isFolder }
+    init(path: String, kind: Kind) { self.path = path; self.kind = kind }
+    init(path: String, isFolder: Bool) { self.init(path: path, kind: isFolder ? .folder : .note) }
 }
 
 func joinPath(_ folder: String, _ name: String) -> String { folder.isEmpty ? name : folder + "/" + name }
@@ -36,6 +45,7 @@ extension String {
 }
 
 extension URL {
+    var isPDF: Bool { isFileURL && pathExtension.lowercased() == "pdf" }
     /// Whether it may be opened in the browser: a web page or a mail address, not a file or another app's link.
     var isWebLink: Bool { ["http", "https", "mailto"].contains(scheme?.lowercased()) }
 }
@@ -65,7 +75,7 @@ extension Color { init(hex: String) { self.init(nsColor: NSColor(hex: hex)) } }
 /// The interface's colors: dark grey or white, plus the chosen accent. Everything written in them can be read on every
 /// surface here (a contrast of 4.5), and icons and buttons stand out (3); the tests check each pair. The editor's page
 /// has the same greys in style.css.
-struct Theme {
+struct Theme: Equatable {
     var dark: Bool
     /// The accent as it was picked. What is drawn is accentShown and accentInk, which this mode's background may darken or lighten.
     var accentHex: String

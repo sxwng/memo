@@ -21,7 +21,7 @@ struct RootView: View {
                     VStack(spacing: 0) {
                         TabBar(tips: workspace.tips, theme: theme).zIndex(2)
                         if let editor = workspace.active, workspace.history == nil { FormatBar(editor: editor, tips: workspace.tips, theme: theme).zIndex(1) } // the bars' labels hang over what is below
-                        ZStack {
+                        beside(theme) {
                             EditorStack(workspace: workspace, active: workspace.history == nil ? workspace.activeID : nil, count: workspace.tabs.count, paths: workspace.tabs.map(\.path))
                             if workspace.active == nil { welcome(theme) }
                             if let history = workspace.history { HistoryView(model: history, theme: theme).id(ObjectIdentifier(history)) }
@@ -44,6 +44,20 @@ struct RootView: View {
         .sheet(isPresented: $workspace.showSettings) { SettingsView().environmentObject(workspace).environmentObject(settings) }
     }
 
+    /// The note, or what is there in its place, with the PDF at its right. With no note open, the PDF has all the room.
+    private func beside(_ theme: Theme, @ViewBuilder _ note: @escaping () -> some View) -> some View {
+        GeometryReader { space in
+            let document = workspace.shownDocument, alone = workspace.active == nil
+            let width = document == nil ? 0 : alone ? space.size.width : DocumentGrip.width(workspace.documentShare, of: space.size.width)
+            HStack(spacing: 0) {
+                ZStack(content: note).frame(width: max(0, space.size.width - width)).clipped()
+                if let document {
+                    DocumentPane(documents: workspace.documents, path: document, note: workspace.activeTab?.path, theme: theme).frame(width: width)
+                        .overlay(alignment: .leading) { if !alone { Rectangle().fill(theme.line).frame(width: 1).overlay(DocumentGrip(total: space.size.width)) } }
+                }
+            }
+        }
+    }
     private var grip: some View {
         Color.clear.frame(width: 9).contentShape(Rectangle())
             .onHover { if $0 { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
@@ -60,6 +74,7 @@ struct RootView: View {
             Text("No note is open").font(.system(size: 15, weight: .medium))
             Button("New Note") { workspace.perform(.newNote) }.buttonStyle(AccentButton(theme: theme))
         }.frame(maxWidth: .infinity, maxHeight: .infinity).background(theme.page)
+            .dropDestination(for: Dropped.self) { things, _ in workspace.drop(things, into: "") }
     }
     private func trouble(_ text: String, _ theme: Theme) -> some View {
         VStack(spacing: 14) {
@@ -209,7 +224,8 @@ struct FormatBar: View {
             Spacer(minLength: 8)
             if editor.isRunning { button(.stop, "stop.fill", on: true) }
             button(.history, "clock.arrow.circlepath")
-            // It opens the panel below it.
+            // These open what is below them. A folder without PDFs has no use for the first.
+            if workspace.shownDocument != nil || workspace.documents.has(editor.path) { button(.document, Ref.Kind.document.symbol, on: workspace.shownDocument != nil) }
             if settings.value.definitions { button(.definitions, "character.book.closed", on: workspace.definitionsShown) }
         }
         .padding(.horizontal, 10).frame(height: 34)

@@ -50,8 +50,8 @@ extension Hotkey {
 
 /// Everything in Memo's menus. Each can be given another shortcut in Settings.
 enum Command: String, CaseIterable {
-    case newNote, newFolder, closeTab, nextTab, previousTab, exportPDF, saveVersion, history
-    case search, find, toggleSidebar, outline, definitions, settings
+    case newNote, newFolder, closeTab, nextTab, previousTab, addPDF, exportPDF, saveVersion, history
+    case search, find, toggleSidebar, outline, definitions, document, settings
     case bold, italic, underline, highlight, strike, code, link
     case heading1, heading2, heading3, body, bullets, numbers, checkbox, quote, fold, foldAll
     case table, math, codeBlock, terminal, graph, diagram, definition
@@ -61,8 +61,8 @@ enum Command: String, CaseIterable {
 
     var group: Group {
         switch self {
-        case .newNote, .newFolder, .closeTab, .nextTab, .previousTab, .exportPDF, .saveVersion, .history: .notes
-        case .search, .find, .toggleSidebar, .outline, .definitions, .settings: .find
+        case .newNote, .newFolder, .closeTab, .nextTab, .previousTab, .addPDF, .exportPDF, .saveVersion, .history: .notes
+        case .search, .find, .toggleSidebar, .outline, .definitions, .document, .settings: .find
         case .bold, .italic, .underline, .highlight, .strike, .code, .link: .format
         case .heading1, .heading2, .heading3, .body, .bullets, .numbers, .checkbox, .quote, .fold, .foldAll: .lines
         case .table, .math, .codeBlock, .terminal, .graph, .diagram, .definition: .insert
@@ -77,6 +77,7 @@ enum Command: String, CaseIterable {
         case .closeTab: "Close Tab"
         case .nextTab: "Next Tab"
         case .previousTab: "Previous Tab"
+        case .addPDF: "Add PDF…"
         case .exportPDF: "Export as PDF…"
         case .saveVersion: "Save Version Now"
         case .history: "Version History"
@@ -85,6 +86,7 @@ enum Command: String, CaseIterable {
         case .toggleSidebar: "Show or Hide Sidebar"
         case .outline: "Show or Hide Outline"
         case .definitions: "Show or Hide Definitions"
+        case .document: "Show or Hide PDF"
         case .settings: "Settings…"
         case .bold: "Bold"
         case .italic: "Italic"
@@ -124,6 +126,7 @@ enum Command: String, CaseIterable {
         case .closeTab: Hotkey("w")
         case .nextTab: Hotkey("\t", .control)
         case .previousTab: Hotkey("\t", [.control, .shift])
+        case .addPDF: Hotkey("p", [.command, .shift])
         case .exportPDF: Hotkey("e", [.command, .shift])
         case .saveVersion: Hotkey("s", [.command, .option])
         case .history: Hotkey("y")
@@ -132,6 +135,7 @@ enum Command: String, CaseIterable {
         case .toggleSidebar: Hotkey("\\")
         case .outline: Hotkey("o", [.command, .option])
         case .definitions: Hotkey("l", [.command, .option])
+        case .document: Hotkey("p", [.command, .option])
         case .settings: Hotkey(",")
         case .bold: Hotkey("b")
         case .italic: Hotkey("i")

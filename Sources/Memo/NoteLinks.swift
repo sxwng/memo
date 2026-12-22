@@ -180,7 +180,7 @@ final class NoteLinks: ObservableObject {
 
     func refresh() {
         work?.cancel()
-        let notes = library.all.filter { !$0.ref.isFolder }.map { ($0.ref.path, library.url($0.ref), $0.created) }
+        let notes = library.all.filter { $0.ref.kind == .note }.map { ($0.ref.path, library.url($0.ref), $0.created) }
         round += 1
         let id = round
         let fresh = DispatchWorkItem { [weak self] in

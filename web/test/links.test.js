@@ -46,7 +46,7 @@ test("headings are read without their symbols, and not from code", () => {
 
 test("what is and isn't a tag", () => {
   const tags = (text) => { const out = []; parser.parse(text).iterate({ enter(n) { if (n.name == "Tag") out.push(text.slice(n.from, n.to)); } }); return out; };
-  assert.deepEqual(tags("#bio and #math/calculus-2, (#MATH1920) **#b_c** #é漢字."), ["#bio", "#math/calculus-2", "#MATH1920", "#b_c", "#é漢字"]);
+  assert.deepEqual(tags("#bio and #math/calculus-2, (#MATH1010) **#b_c** #é漢字."), ["#bio", "#math/calculus-2", "#MATH1010", "#b_c", "#é漢字"]);
   assert.deepEqual(tags("- #a\n> #b\n[-] #c\n## H #d\n#e"), ["#a", "#b", "#c", "#d", "#e"]);
   assert.deepEqual(tags("# no\n#1 #12 C# a#b \\#c `#d` $#e$ ## # #- &#x41; https://a.com/#f [t](https://a.com/#g)"), []);
   assert.deepEqual(tags("```python\n#no\n```\n$$\n#no\n$$"), []);

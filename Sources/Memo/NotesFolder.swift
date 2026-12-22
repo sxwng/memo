@@ -41,8 +41,11 @@ enum NotesFolder {
         return url.standardizedFileURL.path
     }
 
+    /// The tests keep out of the real folders, which macOS asks the person about.
+    static var mayLook: (URL) -> Bool = { _ in true }
     /// How many notes a folder has: .md files, leaving out hidden folders such as .memo.
     static func noteCount(_ url: URL) -> Int {
+        guard mayLook(url) else { return 0 }
         guard let walk = files.enumerator(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return 0 }
         var count = 0
         for case let file as URL in walk where file.pathExtension.lowercased() == "md" { count += 1 }

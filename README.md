@@ -86,6 +86,32 @@ follows when equations are added, moved or removed. Rest the pointer on it to se
   from A to Z or in the order of the note, or those of all notes, by course. It can be searched, its edge dragged, and +
   defines the word at the cursor.
 
+**PDFs beside notes.** Drag a PDF (slides, a reading, a problem set) onto a note: it is copied to its subject's `docs` folder,
+such as `Math/docs`, and opens beside it. Headings that are also in the PDF get a small icon. Rest the pointer on it to see the page, and click it to go
+there. Memo finds these by itself, and again when the note or the PDF changes; nothing is written in the note.
+
+- When Memo has the wrong page or none, go to the right one in the PDF, or click it, and choose “Link to p. 5 instead” on the
+  icon's card. A heading without an icon shows one to click when the pointer is on it. Or right-click a page → Link This Page
+  to. These links stay with their heading when the note or the PDF changes, and the card can go back to what Memo finds.
+- Pencils at the left of the PDF's pages go the other way, to the heading in the note. Right-click one to change or remove its link.
+- A PDF only links to notes in its own folder and the folders inside it, so courses don't mix. `docs` counts as the folder it
+  is in: PDFs in `Math/docs` link to all notes in `Math`.
+- New PDFs go to the nearest `docs` folder in or around the note's folder. If there is none, Memo makes one in the subject:
+  folders such as Week 3, Lectures or Homework count as parts of the folder they are in.
+- PDFs put beside notes in Finder are moved to `docs` too, a moment after they arrive, and Memo offers to undo that. PDFs that
+  were there before, or that you move out of `docs`, stay; right-click their folder to move them. Folders without notes are
+  left as they are.
+- In one folder, numbers in names decide what belongs together: notes called Lecture 24 never link to slides called lec31,
+  unless you drag those onto the note.
+- Memo compares the headings first, then the text under them and the order. When it isn't sure, there is no icon. The × in
+  the card removes a wrong link for good.
+- Problem 3, Figure 2.1 and the like are found by number, in PDFs that are surely the note's: same number in the name, or
+  dragged onto it. Problems written like 22-7 are found in any PDF of the folder once a note has two of them.
+- Scans and handwriting are read with the Mac's own text recognition. Nothing leaves the Mac. The first time can take half
+  a minute.
+- PDFs are in the sidebar, where they can also be dropped, and in the search by name. ⌥⌘P shows or hides the one beside the
+  note, which stays where you left it; ⇧⌘P adds one. It takes the place of the definitions.
+
 **Version history.** Memo saves versions as you edit, shows what changed, and restores any of them. Settings → Storage sets
 how often and how many. Past the limit, versions close together go first; ones you saved yourself stay. Versions hold text
 only and are in the notes folder, so they are no backup.
@@ -123,11 +149,15 @@ website and phone app can't reach them.
 ## Code
 
 - `Sources/Memo`: the app (AppKit and SwiftUI), with its tests in `Tests`.
+- `Sources/Memo/Documents`: PDFs. `DocumentText` reads them, `DocumentMatcher` finds a note's headings in them, `Documents`
+  decides which belong to a note, `Filing` moves new ones to docs folders, `DocumentView` is the viewer, and `HeadingMarks` has its pencils. `LostSpaces` finds
+  the spaces between words that macOS misses in some PDFs, many made with LaTeX among them, and `Words` sees through typing
+  errors, abbreviations and lost or extra spaces in notes and PDFs, with the Mac's spelling checker to tell which words are real. `web/src/documents.js` draws the icons.
 - `Sources/MemoConnector`: the MCP server that the Claude app starts. `Sources/MemoShared` is what it shares with Memo.
 - `web/src`: the editor page (CodeMirror, KaTeX, MathLive), bundled into `Resources/web`. Its tests are in `web/test`.
 - `Resources/kernels`: the programs that run code blocks; `PROTOCOL.md` explains how Memo talks to them.
 - `findNote` and `findPlace` in `web/src/links.js` and `NoteIndex` in `Links.swift` must agree on what a link means, and
-  `headingsOf` and `readTag` in `web/src` and `NoteScan` in `NoteLinks.swift` on what a heading and a tag are.
+  `headingsOf` and `readTag` in `web/src`, `NoteScan` in `NoteLinks.swift` and `NoteSection` on what a heading and a tag are.
 - `web/src/terms.js` reads definitions and finds where terms are used; `card.js` shows them. `NoteScan` only collects the
   lines that may define something.
 - `web/src/equations.js` numbers equations and finds their labels, which `NoteScan` collects too. `panel.js` is the panel.

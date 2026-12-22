@@ -20,6 +20,7 @@ import { closers, closersAt, typePair, deletePair, wrapSelection } from "./pairs
 import { autoMath, mathBefore } from "./automath.js";
 import { replaced, replacementBefore, setReplacements } from "./replace.js";
 import { folds, foldHere, foldAll } from "./folds.js";
+import { linkedHeadings, setLinked, setViewed, placeOf, fillPages } from "./documents.js";
 import { embedHTML, focusWhenShown, leaveBlock } from "./embed.js";
 import { pictures, setDrawers, resetPictures, setPicturesOn, pictureSaved } from "./pictures.js";
 import { graphPicture, setGraphTyping } from "./graph.js";
@@ -407,6 +408,7 @@ function makeState(text) {
       syntaxHighlighting(classHighlighter),
       bracketMatching({ brackets: "()[]{}", renderMatch: (m, s) => (inCode(s, m.start.from) ? [matchMark.range(m.start.from, m.start.to), ...(m.end ? [matchMark.range(m.end.from, m.end.to)] : [])] : []) }),
       preview,
+      linkedHeadings,
       search({ top: true }),
       dropCursor(),
       placeholder("Start writing…"),
@@ -550,6 +552,12 @@ window.memo = {
   setPanel(look) { panel.set(look); },
   /** Whether the sidebar shows this note's outline, which the page then sends it. */
   setOutline(on) { outlineOn = on; outline.set(on); },
+  /** The headings that are in PDFs: {heading, nth, documents: [{path, name, page, pages, y}]}. */
+  setLinked(list) { card.close(); setLinked(view, list); },
+  /** The page that is open in the PDF viewer, {path, name, page, pages, y}, or null. */
+  setViewed(place) { setViewed(view, place); },
+  /** Goes to the heading that a pencil in the PDF viewer stands for. */
+  goToLinked(heading, nth) { const at = placeOf(view.state.doc, heading, nth); if (at != null) showLine(view, at); },
   /** Goes to the heading that is number `i` in the outline. */
   goToHeading(i) { return outline.go(i); },
   /** The tags in use in all notes, to suggest. */
@@ -677,7 +685,7 @@ let outlineOn = false;
 const outline = makeOutline({ view: () => view, scroller: $("scroll") });
 const panel = makePanel({ root: $("panel"), view: () => view, figure, go, follow, define: () => { definition(view); view.focus(); } });
 view = new EditorView({ state: makeState(""), parent: $("editor") });
-const card = makeCard({ area: $("editor"), figure, find: (id) => (id[0] == "=" ? equationCard(id.slice(1)) : termsOf(view.state.doc).get(id)), go, follow });
+const card = makeCard({ area: $("editor"), figure, pages: fillPages, find: (id) => (id[0] == "=" ? equationCard(id.slice(1)) : termsOf(view.state.doc).get(id)), go, follow });
 // Equations change size once their fonts arrive: measure again, so clicks keep landing on the line under the pointer.
 document.fonts?.addEventListener?.("loadingdone", () => view.requestMeasure());
 window.addEventListener("error", (e) => send("problem", { text: `${e.message} (${e.filename}:${e.lineno})` }));

@@ -32,6 +32,8 @@ Then rest the pointer on it anywhere, in this note or another: the derivative of
 
 The book at the right end of the bar above lists the terms this note uses and what they mean. The headings of a note are listed under Outline, below your notes in the sidebar.
 
+Drag a PDF onto a note, such as a lecture's slides, and it opens beside it. Headings that are also in the PDF get an icon that goes to their page, and pencils beside the pages go back to your notes. If a page is wrong, open the right one and choose it on the icon's card. Memo keeps the PDFs of each subject together in a folder called `docs`, and they only link to notes of that subject.
+
 Paste or drag in an image and it is saved in the `imgs` folder.
 
 | Shortcut | Does |

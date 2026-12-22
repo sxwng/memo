@@ -82,10 +82,11 @@ struct Sidebar: View {
                         .contextMenu {
                             Button("New Note") { workspace.newNote(in: "") }
                             Button("New Folder") { workspace.newFolder(in: "") }
+                            Button("Add PDF…") { workspace.addPDFs(to: "") }
                             Divider()
                             Button("Show Memos in Finder") { workspace.showInFinder(.folder("")) }
                         }
-                        .dropDestination(for: String.self) { tokens, _ in workspace.drop(tokens, into: "") } isTargeted: { rootTargeted = $0 }
+                        .dropDestination(for: Dropped.self) { things, _ in workspace.drop(things, into: "") } isTargeted: { rootTargeted = $0 }
                 }
                 .padding(EdgeInsets(top: 2, leading: 8, bottom: 8, trailing: 8))
             }
@@ -270,29 +271,31 @@ struct SidebarRow: View {
     @State private var targeted = false
 
     var body: some View {
-        let ref = item.ref, open = workspace.expanded.contains(ref.path), current = workspace.activeTab?.path == ref.path && !ref.isFolder
+        let ref = item.ref, open = workspace.expanded.contains(ref.path), current = ref.kind == .note && workspace.activeTab?.path == ref.path
+        let beside = ref.kind == .document && workspace.shownDocument == ref.path
         HStack(spacing: 5) {
             Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(theme.muted)
                 .rotationEffect(.degrees(open ? 90 : 0)).frame(width: 11).opacity(ref.isFolder ? 1 : 0)
-            Image(systemName: ref.isFolder ? "folder.fill" : "doc.text").font(.system(size: 12))
-                .foregroundStyle(ref.isFolder ? color.map(theme.visible) ?? theme.accent : theme.muted).frame(width: 17)
+            Image(systemName: ref.kind.symbol).font(.system(size: 12))
+                .foregroundStyle(ref.isFolder ? color.map(theme.visible) ?? theme.accent : beside ? theme.accent : theme.muted).frame(width: 17)
             Text(item.name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).foregroundStyle(theme.text)
             Spacer(minLength: 0)
+            if ref.kind == .document { Text("PDF").font(.system(size: 9.5, weight: .medium)).foregroundStyle(theme.muted) }
             if ref.isFolder, workspace.library.secrets.contains(ref.path) {
                 Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(theme.muted).help("Secret: the Claude app can't see this folder")
             }
         }
         .padding(.leading, CGFloat(depth) * 15 + 4).padding(.trailing, 6).frame(height: 26)
-        .background(current ? theme.selected : hovering || workspace.selection == ref ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .background(current || beside && workspace.active == nil ? theme.selected : hovering || workspace.selection == ref ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(theme.accent, lineWidth: targeted ? 2 : 0))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture(perform: click)
         .simultaneousGesture(TapGesture(count: 2).onEnded { workspace.options = ref })
-        .draggable(ref.token) { Label(item.name, systemImage: ref.isFolder ? "folder.fill" : "doc.text").padding(6) }
+        .draggable(ref.token) { Label(item.name, systemImage: ref.kind.symbol).padding(6) }
         // Dropping on a folder puts things in it; dropping on a note puts them beside it.
-        .dropDestination(for: String.self) { tokens, _ in
-            let dropped = workspace.drop(tokens, into: ref.isFolder ? ref.path : ref.parent)
+        .dropDestination(for: Dropped.self) { things, _ in
+            let dropped = workspace.drop(things, into: ref.isFolder ? ref.path : ref.parent)
             if ref.isFolder, dropped { workspace.expanded.insert(ref.path) }
             return dropped
         } isTargeted: { targeted = $0 && ref.isFolder }
@@ -303,6 +306,12 @@ struct SidebarRow: View {
             if ref.isFolder {
                 Button("New Note Here") { workspace.newNote(in: ref.path) }
                 Button("New Folder Here") { workspace.newFolder(in: ref.path) }
+                Button("Add PDF…") { workspace.addPDFs(to: ref.path) }
+                let unfiled = Workspace.unfiled(in: item)
+                if !unfiled.isEmpty { Button(unfiled.count == 1 ? "Move PDF to docs" : "Move \(unfiled.count) PDFs to docs") { workspace.fileDocuments(unfiled) } }
+            } else if ref.kind == .document {
+                Button("Open") { workspace.showDocument(ref.path) }
+                Button("Replace with Another PDF…") { workspace.replaceDocument(ref.path) }
             } else {
                 Button("Open in New Tab") { workspace.open(ref.path, newTab: true) }
                 Button("Export as PDF…") { workspace.exportPDF(ref.path) }
@@ -326,7 +335,8 @@ struct SidebarRow: View {
         workspace.selection = item.ref
         if item.ref.isFolder {
             if workspace.expanded.contains(item.ref.path) { workspace.expanded.remove(item.ref.path) } else { workspace.expanded.insert(item.ref.path) }
-        } else if workspace.activeTab?.path != item.ref.path { workspace.open(item.ref.path, newTab: false, focus: nil) }
+        } else if item.ref.kind == .document { workspace.showDocument(item.ref.path) }
+        else if workspace.activeTab?.path != item.ref.path { workspace.open(item.ref.path, newTab: false, focus: nil) }
     }
 }
 
@@ -348,7 +358,7 @@ struct ItemOptions: View {
                 AccentSlider(label: "Folder color", theme: theme, hex: Binding(get: { color ?? settings.value.accent }, set: { workspace.library.setColor($0, for: ref.path) }))
             }
             Divider()
-            if !ref.isFolder { action("Open in New Tab", "plus.square.on.square") { workspace.open(ref.path, newTab: true) } }
+            if ref.kind == .note { action("Open in New Tab", "plus.square.on.square") { workspace.open(ref.path, newTab: true) } }
             action("Show in Finder", "folder") { workspace.showInFinder(ref) }
             action("Move to Trash", "trash") { workspace.trash(ref) }
             Divider()

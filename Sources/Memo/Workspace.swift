@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 struct Notice: Identifiable {
@@ -20,16 +21,20 @@ final class Workspace: ObservableObject {
         var order: String?; var reversed: Bool?
         var panel: String?; var panelWidth: Int?; var panelSort: String?
         var notesOpen: Bool?; var outlineOpen: Bool?; var outlineHeight: Double?
-        var pdfFolder: String?
+        var pdfFolder: String?, documentShare: Double?
     }
 
     let library: Library
     let settings: SettingsStore
     let links: NoteLinks
     let search: SearchModel
+    /// The PDFs beside notes.
+    let documents: Documents
+    private var watching: AnyCancellable?
+    private var filing: Filing?
     let resources: URL
     @Published private(set) var tabs: [Tab] = []
-    @Published private(set) var activeID: UUID? { didSet { if activeID != oldValue { history = nil; showsLinkedFrom = false; cancelExport() } } }
+    @Published private(set) var activeID: UUID? { didSet { if activeID != oldValue { history = nil; showsLinkedFrom = false; cancelExport(); DispatchQueue.main.async { [weak self] in self?.active?.sendViewed() } } } }
     /// The open note's version history, while it shows in place of the editor.
     @Published private(set) var history: HistoryModel?
     /// Asking for the name of a version to save.
@@ -52,8 +57,11 @@ final class Workspace: ObservableObject {
     var panelWidth = 280 { didSet { if panelWidth != oldValue { panelChanged() } } }
     /// How it lists a note's terms: from A to Z, or as the note uses them.
     var panelSort = "name" { didSet { if panelSort != oldValue { panelChanged() } } }
-    /// Only while definitions are turned on.
-    var definitionsShown: Bool { showsDefinitions && settings.value.definitions }
+    /// Only while definitions are turned on. A PDF takes the panel's place.
+    var definitionsShown: Bool { definitionsShown(for: activeTab?.path) }
+    func definitionsShown(for note: String?) -> Bool { showsDefinitions && settings.value.definitions && documents.shown(for: note) == nil }
+    /// The part of the window beside the sidebar that a PDF takes.
+    @Published var documentShare = 0.5
     private func panelChanged() {
         remember()
         editors.values.forEach { $0.sendPanel() }
@@ -87,6 +95,7 @@ final class Workspace: ObservableObject {
     var openInBrowser: (URL) -> Void = { NSWorkspace.shared.open($0) }
     var selectInFinder: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     var choosePDFPlace: (String, URL, NSWindow?, @escaping (URL?) -> Void) -> Void = PDFExport.ask
+    var choosePDFs: (Bool, NSWindow?, @escaping ([URL]) -> Void) -> Void = Workspace.askForPDFs
     var sharePDFFile: (URL, NSView, @escaping (Bool, Error?) -> Void) -> Void = ShareMenu.show
 
     init(library: Library, settings: SettingsStore, resources: URL) {
@@ -95,14 +104,19 @@ final class Workspace: ObservableObject {
         self.resources = resources
         links = NoteLinks(library: library)
         search = SearchModel(library: library, links: links)
+        documents = Documents(library: library)
+        watching = documents.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         library.changed = { [weak self] in self?.filesChanged() }
         links.changed = { [weak self] in
             guard let self else { return }
             editors.values.forEach { $0.sendTags(); $0.sendDefinitions() }
             if !search.query.isEmpty { search.refresh() }
         }
+        documents.viewedChanged = { [weak self] in self?.active?.sendViewed() }
+        documents.changed = { [weak self] in self?.editors.values.forEach { $0.findInDocuments() } }
         restore()
         links.refresh()
+        filing = Filing(self)
     }
 
     var active: EditorController? { activeID.flatMap { editors[$0] } }
@@ -123,6 +137,7 @@ final class Workspace: ObservableObject {
         outlineOpen = saved.outlineOpen ?? true
         outlineHeight = max(60, saved.outlineHeight ?? outlineHeight)
         lastPDFFolder = saved.pdfFolder
+        documentShare = min(0.8, max(0.2, saved.documentShare ?? documentShare))
         panelWidth = min(480, max(200, saved.panelWidth ?? panelWidth))
         for path in saved.tabs where library.exists(.note(path)) { add(path, focus: nil) }
         if let i = saved.active, tabs.indices.contains(i) { activeID = tabs[i].id } else { activeID = tabs.last?.id }
@@ -137,6 +152,7 @@ final class Workspace: ObservableObject {
         openInBrowser = old.openInBrowser
         selectInFinder = old.selectInFinder
         choosePDFPlace = old.choosePDFPlace
+        choosePDFs = old.choosePDFs
         sharePDFFile = old.sharePDFFile
         library.discard = old.library.discard
     }
@@ -156,7 +172,7 @@ final class Workspace: ObservableObject {
 
     func remember() {
         guard !restoring, library.problem == nil else { return }
-        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth, order: sorting.order.rawValue, reversed: sorting.reversed, panel: showsDefinitions ? "definitions" : nil, panelWidth: panelWidth, panelSort: panelSort, notesOpen: notesOpen, outlineOpen: outlineOpen, outlineHeight: outlineHeight, pdfFolder: lastPDFFolder)
+        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth, order: sorting.order.rawValue, reversed: sorting.reversed, panel: showsDefinitions ? "definitions" : nil, panelWidth: panelWidth, panelSort: panelSort, notesOpen: notesOpen, outlineOpen: outlineOpen, outlineHeight: outlineHeight, pdfFolder: lastPDFFolder, documentShare: documentShare)
         try? JSONEncoder().encode(saved).write(to: stateFile, options: .atomic)
     }
 
@@ -191,6 +207,8 @@ final class Workspace: ObservableObject {
     /// otherwise the note gets a tab of its own. A note that is already open is shown where it is.
     func open(_ path: String, newTab: Bool, focus: String? = "text", at place: Place? = nil) {
         guard library.exists(.note(path)) else { return show(MemoError("“\(Ref.note(path).name)” no longer exists.")) }
+        // A PDF that was open alone comes along beside a note it belongs to.
+        if active == nil, let left = documents.left(for: nil), left.open, documents.left(for: path) == nil, Documents.covers(left.document, path) { documents.show(left.document, page: left.page, y: left.y, for: path) }
         selection = .note(path)
         if let tab = tabs.first(where: { $0.path == path }) {
             if newTab, tab.id == activeID, let before = tab.replaced, library.exists(.note(before)), !tabs.contains(where: { $0.path == before }), let i = tabs.firstIndex(of: tab) {
@@ -231,6 +249,7 @@ final class Workspace: ObservableObject {
         guard let i = tabs.firstIndex(where: { $0.id == id }), let editor = editors.removeValue(forKey: id) else { return }
         tabs.remove(at: i)
         if activeID == id { activeID = tabs.isEmpty ? nil : tabs[min(i, tabs.count - 1)].id }
+        documents.keepOnly(for: tabs.map(\.path))
         if saving { editor.flush { editor.close() } } else { editor.close() }
         remember()
     }
@@ -246,12 +265,15 @@ final class Workspace: ObservableObject {
     func flushAll(_ done: @escaping () -> Void) {
         let group = DispatchGroup()
         for editor in editors.values { group.enter(); editor.flush { group.leave() } }
-        group.notify(queue: .main, execute: done)
+        // What was typed last may have reworded a heading that was linked by hand.
+        group.notify(queue: .main) { [documents] in documents.saveNow(); done() }
     }
 
     private func filesChanged() {
         guard !moving else { return }
-        for editor in editors.values { editor.sendNotes(); editor.reloadIfChanged() }
+        documents.filesChanged()
+        filing?.look()
+        for editor in editors.values { editor.sendNotes(); editor.reloadIfChanged(); editor.sendPanel(); editor.findInDocuments() }
         links.refresh()
         search.refresh()
         let missing = tabs.filter { !library.exists(.note($0.path)) }
@@ -285,7 +307,8 @@ final class Workspace: ObservableObject {
 
     func newNote(in folder: String? = nil) {
         do {
-            let ref = try library.createNote(in: folder ?? currentFolder)
+            let ref = try library.createNote(in: folder ?? Library.subject(of: currentFolder)) // docs is for PDFs
+            documents.removed(ref) // what was open beside an earlier note of this name
             reveal(ref)
             open(ref.path, newTab: true, focus: "title")
         } catch { show(error) }
@@ -309,10 +332,12 @@ final class Workspace: ObservableObject {
         relocate(ref) { try self.library.move(ref, into: folder) }
     }
     /// Moves what was dragged onto a folder ("" is the top level). false if it was something else.
-    func drop(_ tokens: [String], into folder: String) -> Bool {
-        let refs = tokens.compactMap(Ref.init(token:))
+    func drop(_ things: [Dropped], into folder: String) -> Bool {
+        var refs: [Ref] = [], files: [URL] = []
+        for thing in things { switch thing { case .row(let token): Ref(token: token).map { refs.append($0) }; case .file(let url): if url.isPDF { files.append(url) } } }
         refs.forEach { move($0, into: folder) }
-        return !refs.isEmpty
+        if !files.isEmpty { addDocuments(files, to: folder) }
+        return !refs.isEmpty || !files.isEmpty
     }
     private func relocate(_ old: Ref, done: @escaping () -> Void = {}, _ work: @escaping () throws -> Ref) {
         flushAll { [self] in
@@ -320,7 +345,8 @@ final class Workspace: ObservableObject {
                 moving = true
                 defer { moving = false }
                 let new = try work()
-                for i in tabs.indices where old.isFolder || tabs[i].path == old.path {
+                documents.moved(from: old, to: new)
+                for i in tabs.indices where old.kind != .document && (old.isFolder || tabs[i].path == old.path) {
                     tabs[i].path = Library.moved(tabs[i].path, from: old, to: new)
                     if let before = tabs[i].replaced { tabs[i].replaced = Library.moved(before, from: old, to: new) }
                 }
@@ -329,7 +355,7 @@ final class Workspace: ObservableObject {
                 if options == old { options = nil }
                 search.moved(from: old, to: new)
                 for tab in tabs { editors[tab.id]?.relocated(to: tab.path) }
-                editors.values.forEach { $0.sendNotes() }
+                editors.values.forEach { $0.sendNotes(); $0.findInDocuments() }
                 reveal(new)
                 remember()
                 links.refresh()
@@ -339,12 +365,27 @@ final class Workspace: ObservableObject {
         }
     }
 
+    /// Moves one PDF. Nothing else changes until `filesMoved`, which comes after the last of several.
+    func move(_ ref: Ref, to place: Ref) -> Ref? {
+        moving = true
+        defer { moving = false }
+        do {
+            let new = try library.file(ref, to: place)
+            documents.moved(from: ref, to: new)
+            if selection == ref { selection = new }
+            if options == ref { options = nil }
+            return new
+        } catch { show(error); return nil }
+    }
+    func filesMoved() { filesChanged() }
+
     func trash(_ ref: Ref) {
         options = nil
         flushAll { [self] in
             do {
                 try library.trash(ref)
-                for tab in tabs where tab.path == ref.path && !ref.isFolder || ref.isFolder && tab.path.hasPrefix(ref.path + "/") { close(tab.id, saving: false) }
+                documents.removed(ref)
+                for tab in tabs where ref == .note(tab.path) || ref.isFolder && tab.path.hasPrefix(ref.path + "/") { close(tab.id, saving: false) }
                 if selection == ref { selection = activeTab.map { .note($0.path) } }
                 notify("“\(ref.name)” was moved to the Trash.")
             } catch { show(error) }
@@ -358,6 +399,97 @@ final class Workspace: ObservableObject {
         notesOpen = true
         search.clear()
         search.query = "#" + tag
+    }
+
+    // MARK: PDFs beside notes
+
+    /// The PDF that shows: the open note's, or one by itself when no note is open.
+    var shownDocument: String? { history == nil ? documents.shown(for: activeTab?.path) : nil }
+
+    /// Opens a PDF beside the open note, or alone.
+    func showDocument(_ path: String, page: Int? = nil, y: Double? = nil) {
+        guard library.exists(.document(path)) else { return show(MemoError("“\(Ref.document(path).name)” no longer exists.")) }
+        history = nil
+        documents.show(path, page: page, y: y, for: activeTab?.path)
+        active?.sendPanel()
+        active?.findInDocuments() // a PDF of another subject can be linked too, by hand
+    }
+    func hideDocument() {
+        documents.hide(for: activeTab?.path)
+        active?.sendPanel()
+        active?.sendViewed()
+    }
+    /// Shows the PDF that was beside the note, or the one that fits it best. If there is none, asks for one.
+    private func toggleDocument() {
+        if shownDocument != nil { return hideDocument() }
+        if let left = documents.left(for: activeTab?.path) { return showDocument(left.document) }
+        guard let note = activeTab?.path else { return addPDFs() }
+        let own = documents.of(note), linked = active?.linked.flatMap(\.links).map(\.document) ?? []
+        // One put on it or with the same number comes first; then the one with the most of its headings.
+        let best = own.first.flatMap { documents.isAttached($0, to: note) || SeriesNumbers(Ref.note(note).name).agrees(with: SeriesNumbers(Ref.document($0).name)) == true ? $0 : nil }
+            ?? own.max { a, b in linked.filter { $0 == a }.count < linked.filter { $0 == b }.count }.flatMap { linked.contains($0) ? $0 : nil } ?? own.first
+        if let best { showDocument(best) } else { addPDFs() }
+    }
+
+    /// Copies PDFs to where a folder's PDFs are kept. For a note, they also open beside it.
+    func addDocuments(_ files: [URL], to folder: String, for note: String? = nil) {
+        var added: [Ref] = []
+        for file in files {
+            do {
+                // One that is there already, wherever it is kept, isn't copied again.
+                let place = note ?? joinPath(folder, "a note"), own = library.documents.filter { Documents.covers($0, place) }.first { path in
+                    let mine = library.url(.document(path))
+                    return mine.standardizedFileURL.path == file.standardizedFileURL.path || mine.lastPathComponent.folded == file.lastPathComponent.folded && FileManager.default.contentsEqual(atPath: mine.path, andPath: file.path)
+                }
+                added.append(try own.map(Ref.document) ?? library.addDocument(file, in: library.documentHome(for: folder)))
+            } catch { show(error) }
+        }
+        guard let first = added.first else { return }
+        if let note {
+            added.reversed().forEach { documents.attach($0.path, to: note) }
+            if activeTab?.path == note { showDocument(first.path) }
+        } else {
+            reveal(first)
+            selection = first
+            if active == nil { showDocument(first.path) }
+            let home = first.parent, subject = Library.subject(of: home), it = added.count == 1 ? "it" : "them"
+            notify("\(added.count == 1 ? "“\(first.name)” is" : "\(added.count) PDFs are") in \(home.isEmpty ? "Memos" : home.replacingOccurrences(of: "/", with: " › ")). Notes in \(subject.isEmpty ? "Memos" : "“\(Ref.folder(subject).name)”") link to \(it) by themselves.")
+        }
+    }
+    /// Asks for PDFs to add: to a folder, or to the open note.
+    func addPDFs(to folder: String? = nil) {
+        let note = folder == nil ? activeTab?.path : nil, place = folder ?? note.map { Ref.note($0).parent } ?? currentFolder
+        choosePDFs(true, window) { [weak self] files in if !files.isEmpty { self?.addDocuments(files, to: place, for: note) } }
+    }
+    func replaceDocument(_ path: String) {
+        choosePDFs(false, window) { [weak self] files in
+            guard let self, let file = files.first else { return }
+            do { try library.replaceDocument(path, with: file); filesChanged() } catch { show(error) }
+        }
+    }
+    private static func askForPDFs(several: Bool, window: NSWindow?, done: @escaping ([URL]) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.allowsMultipleSelection = several
+        panel.prompt = several ? "Add" : "Replace"
+        let answer = { (response: NSApplication.ModalResponse) in done(response == .OK ? panel.urls : []) }
+        if let window, window.isVisible, window.attachedSheet == nil { panel.beginSheetModal(for: window, completionHandler: answer) } else { panel.begin(completionHandler: answer) }
+    }
+    /// Takes a wrong link away.
+    func unlink(_ heading: Documents.Heading, of note: String, from document: String) {
+        correct(heading, of: note, "This heading no longer links to “\(Ref.document(document).name)”.") { documents.unlink(heading, of: note, from: document) }
+    }
+    /// Links a heading to a place a person chose.
+    func pin(_ heading: Documents.Heading, of note: String, to document: String, page: Int, y: Double?) {
+        correct(heading, of: note, "“\(NoteSection.plain(heading.text))” now links to page \(page + 1) of “\(Ref.document(document).name)”.") { documents.pin(heading, of: note, to: document, page: page, y: y) }
+    }
+    func unpin(_ heading: Documents.Heading, of note: String, from document: String) {
+        correct(heading, of: note, "Memo finds this heading in “\(Ref.document(document).name)” by itself again.") { documents.unpin(heading, of: note, from: document) }
+    }
+    private func correct(_ heading: Documents.Heading, of note: String, _ said: String, _ change: () -> Void) {
+        let before = documents.decided(heading, of: note)
+        change()
+        notify(said, action: ("Undo", { [documents] in documents.decide(heading, of: note, before) }))
     }
 
     // MARK: versions
@@ -473,6 +605,7 @@ final class Workspace: ObservableObject {
                 do {
                     try Data(contentsOf: file, options: .mappedIfSafe).write(to: url, options: .atomic) // the dialog has asked before replacing a file
                     PDFExport.showEnding(of: url)
+                    PDFExport.mark(url)
                     self?.notify("Saved “\(url.lastPathComponent)” to \(folder.lastPathComponent).", action: ("Show in Finder", { self?.selectInFinder(url) }))
                 } catch { self?.show(MemoError("“\(url.lastPathComponent)” couldn't be saved: \(error.localizedDescription)")) }
                 export.drop()
@@ -514,7 +647,8 @@ final class Workspace: ObservableObject {
         case .restart: !(active?.languages.isEmpty ?? true)
         case .definition where !settings.value.definitions, .definitions where !settings.value.definitions: false
         case .definitions: active != nil && history == nil
-        case .outline: true
+        case .outline, .document, .addPDF: true
+        case .closeTab: active != nil || shownDocument != nil
         case _ where command.isEditing: active != nil && history == nil // the history is only for looking
         default: !command.needsNote || active != nil
         }
@@ -533,7 +667,9 @@ final class Workspace: ObservableObject {
         switch command {
         case .newNote: newNote()
         case .newFolder: newFolder()
-        case .closeTab: if let activeID { close(activeID) }
+        case .closeTab: if let activeID { close(activeID) } else { hideDocument() }
+        case .addPDF: addPDFs()
+        case .document: toggleDocument()
         case .nextTab: step(1)
         case .previousTab: step(-1)
         case .exportPDF: exportPDF()
@@ -542,7 +678,8 @@ final class Workspace: ObservableObject {
         case .search: sidebarVisible = true; notesOpen = true; searchFocus += 1
         case .toggleSidebar: withAnimation(.easeOut(duration: 0.16)) { sidebarVisible.toggle() }
         case .outline: if showsOutline { outlineOpen = false } else { outlineOpen = true; if !sidebarVisible { withAnimation(.easeOut(duration: 0.16)) { sidebarVisible = true } } }
-        case .definitions: showsDefinitions = !definitionsShown
+        case .definitions:
+            if definitionsShown { showsDefinitions = false } else { if shownDocument != nil { hideDocument() }; showsDefinitions = true }
         case .settings: showSettings.toggle()
         case .stop: active?.session.stop()
         case .restart: active?.session.end(); notify("Code session restarted. Imports and variables were cleared.")

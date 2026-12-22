@@ -101,7 +101,7 @@ final class ClaudeLink: ObservableObject {
             "display_name": "Memo",
             "version": "1.0.0",
             "description": "Lets Claude read your Memo notes when they help answer a question. It can't change them, and it can't see folders you made Secret in Memo.",
-            "long_description": "Claude can find a folder by name (such as a course, “MATH 1920”), list its notes with their headings, read the notes that matter, and search all notes. Graphs and diagrams come with their pictures. Turn it off, or make folders Secret, in Memo → Settings → Claude.",
+            "long_description": "Claude can find a folder by name (such as a course, “MATH 1010”), list its notes with their headings, read the notes that matter, and search all notes. Graphs and diagrams come with their pictures. Turn it off, or make folders Secret, in Memo → Settings → Claude.",
             "author": ["name": "Memo"],
             "icon": "icon.png",
             "license": "MIT",

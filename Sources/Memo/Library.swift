@@ -1,6 +1,7 @@
 import AppKit
 import CoreServices
 import MemoShared
+import PDFKit
 
 /// One row of the sidebar's tree.
 struct Item: Identifiable, Equatable {
@@ -43,7 +44,9 @@ struct Sorting: Equatable {
 final class Library: ObservableObject {
     static let imageFolder = "imgs"
     let root: URL
-    @Published private(set) var items: [Item] = []
+    @Published private(set) var items: [Item] = [] { didSet { documents = Set(all.filter { $0.ref.kind == .document }.map(\.ref.path)) } }
+    /// The PDFs in Memos, for the document viewer.
+    private(set) var documents: Set<String> = []
     @Published private(set) var problem: String?
     /// Folder icon colors by folder path.
     @Published private(set) var colors: [String: String] = [:]
@@ -89,7 +92,7 @@ final class Library: ObservableObject {
     // MARK: reading
 
     func url(_ ref: Ref) -> URL {
-        ref.path.isEmpty ? root : root.appendingPathComponent(ref.isFolder ? ref.path : ref.path + ".md", isDirectory: ref.isFolder)
+        ref.path.isEmpty ? root : root.appendingPathComponent(ref.path + ref.kind.ending, isDirectory: ref.isFolder)
     }
 
     private static func scan(_ folder: URL, path: String) -> [Item] {
@@ -108,10 +111,14 @@ final class Library: ObservableObject {
                 out.append(Item(ref: ref, created: created, modified: children.map(\.modified).max() ?? modified, children: children))
             } else if url.pathExtension.lowercased() == "md" {
                 out.append(Item(ref: .note(joinPath(path, String(name.dropLast(3)))), created: created, modified: modified))
+            } else if url.pathExtension.lowercased() == "pdf", v.isDirectory != true {
+                out.append(Item(ref: .document(joinPath(path, String(name.dropLast(4)))), created: created, modified: modified))
             }
         }
         return out.sorted {
-            $0.ref.isFolder != $1.ref.isFolder ? $0.ref.isFolder : $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            if $0.ref.isFolder != $1.ref.isFolder { return $0.ref.isFolder }
+            let order = $0.name.localizedStandardCompare($1.name)
+            return order == .orderedSame ? $0.ref.kind == .note && $1.ref.kind != .note : order == .orderedAscending // a note before the PDF of the same name
         }
     }
 
@@ -141,7 +148,7 @@ final class Library: ObservableObject {
 
     private func flat(_ items: [Item]) -> [Item] { items.flatMap { [$0] + flat($0.children) } }
     var all: [Item] { flat(items) }
-    var notes: [String] { all.filter { !$0.ref.isFolder }.map(\.ref.path) }
+    var notes: [String] { all.filter { $0.ref.kind == .note }.map(\.ref.path) }
     var folders: [String] { all.filter(\.ref.isFolder).map(\.ref.path) }
     func item(_ ref: Ref) -> Item? { all.first { $0.ref == ref } }
     func exists(_ ref: Ref) -> Bool { files.fileExists(atPath: url(ref).path) }
@@ -172,51 +179,102 @@ final class Library: ObservableObject {
     }
 
     /// The name cleaned up, or an explanation of why it can't be used.
-    private func checked(_ name: String, in folder: String, isFolder: Bool) throws -> String {
+    private func checked(_ name: String, in folder: String, _ kind: Ref.Kind) throws -> String {
         var name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !isFolder, name.lowercased().hasSuffix(".md") { name = String(name.dropLast(3)).trimmingCharacters(in: .whitespaces) } // Memo adds it
+        if kind != .folder, name.lowercased().hasSuffix(kind.ending) { name = String(name.dropLast(kind.ending.count)).trimmingCharacters(in: .whitespaces) } // Memo adds it
         guard !name.isEmpty else { throw MemoError("Please type a name.") }
         guard !name.contains("/"), !name.contains(":") else { throw MemoError("Names can't contain / or : because macOS uses them in file paths.") }
         guard !name.hasPrefix(".") else { throw MemoError("Names can't start with a period, because macOS hides those files.") }
         guard name.utf8.count <= 240 else { throw MemoError("That name is too long.") }
-        if folder.isEmpty, isFolder, name.folded == Self.imageFolder { throw MemoError("“imgs” is where Memo keeps images. Please pick another name.") }
+        if folder.isEmpty, kind == .folder, name.folded == Self.imageFolder { throw MemoError("“imgs” is where Memo keeps images. Please pick another name.") }
         return name
     }
     private func requireFree(_ ref: Ref, except old: Ref? = nil) throws {
         if let old, old.path.folded == ref.path.folded { return } // only capitals changed
-        if exists(ref) { throw MemoError("There is already a \(ref.isFolder ? "folder" : "note") called “\(ref.name)” in \(ref.parent.isEmpty ? "Memos" : "“\(Ref.folder(ref.parent).name)”").") }
+        if exists(ref) { throw MemoError("There is already a \(ref.kind.word) called “\(ref.name)” in \(ref.parent.isEmpty ? "Memos" : "“\(Ref.folder(ref.parent).name)”").") }
     }
 
-    func freeName(_ base: String, in folder: String, isFolder: Bool) -> String {
+    func freeName(_ base: String, in folder: String, _ kind: Ref.Kind) -> String {
         var name = base, n = 2
-        while exists(Ref(path: joinPath(folder, name), isFolder: isFolder)) { name = "\(base) \(n)"; n += 1 }
+        while exists(Ref(path: joinPath(folder, name), kind: kind)) { name = "\(base) \(n)"; n += 1 }
         return name
     }
 
     func createNote(in folder: String, name: String = "Untitled", text: String = "") throws -> Ref {
-        let ref = Ref.note(joinPath(folder, freeName(name, in: folder, isFolder: false)))
+        let ref = Ref.note(joinPath(folder, freeName(name, in: folder, .note)))
         try Data(text.utf8).write(to: url(ref), options: .withoutOverwriting)
         history.setAside(ref)
         refresh()
         return ref
     }
     func createFolder(in folder: String, name: String = "New Folder") throws -> Ref {
-        let ref = Ref.folder(joinPath(folder, freeName(name, in: folder, isFolder: true)))
+        let ref = Ref.folder(joinPath(folder, freeName(name, in: folder, .folder)))
         try files.createDirectory(at: url(ref), withIntermediateDirectories: false)
         refresh()
         return ref
     }
 
     func rename(_ ref: Ref, to name: String) throws -> Ref {
-        let name = try checked(name, in: ref.parent, isFolder: ref.isFolder)
-        return try relocate(ref, to: Ref(path: joinPath(ref.parent, name), isFolder: ref.isFolder))
+        let name = try checked(name, in: ref.parent, ref.kind)
+        return try relocate(ref, to: Ref(path: joinPath(ref.parent, name), kind: ref.kind))
     }
     func move(_ ref: Ref, into folder: String) throws -> Ref {
         if ref.isFolder, folder == ref.path || folder.hasPrefix(ref.path + "/") { throw MemoError("A folder can't be moved into itself.") }
-        _ = try checked(ref.name, in: folder, isFolder: ref.isFolder)
-        return try relocate(ref, to: Ref(path: joinPath(folder, ref.name), isFolder: ref.isFolder))
+        _ = try checked(ref.name, in: folder, ref.kind)
+        return try relocate(ref, to: Ref(path: joinPath(folder, ref.name), kind: ref.kind))
     }
 
+    // MARK: PDFs
+
+    /// Each subject keeps its PDFs together in a folder of this name, as images are kept in imgs: Math/docs.
+    static let documentFolder = "docs"
+    static func isDocumentFolder(_ path: String) -> Bool { Ref.folder(path).name.folded == documentFolder && !path.isEmpty }
+    /// The folder whose PDFs are in `folder`: Math, for Math/docs. Any other folder is its own.
+    static func subject(of folder: String) -> String { isDocumentFolder(folder) ? Ref.folder(folder).parent : folder }
+    /// Folders that only divide a subject, besides those with a number such as Week 3.
+    private static let divisions: Set<String> = ["notes", "lectures", "lecture notes", "classes", "homework", "homeworks", "hw", "assignments", "problem sets", "psets", "readings", "reading notes", "labs", "discussion", "discussions", "recitations", "sections", "exams", "review", "study guides"]
+
+    /// Where a PDF for `folder` goes: the nearest docs folder there is, in it or around it, or a new one in its subject,
+    /// which is Math for Math/Week 3.
+    func documentHome(for folder: String) -> String {
+        let folder = Self.subject(of: folder), have = Dictionary(folders.filter(Self.isDocumentFolder).map { (Self.subject(of: $0), $0) }, uniquingKeysWith: { a, _ in a })
+        var around = folder
+        while !around.isEmpty { if let home = have[around] { return home }; around = Ref.folder(around).parent }
+        var subject = folder
+        while subject.contains("/"), Self.divisions.contains(Ref.folder(subject).name.folded) || !SeriesNumbers(Ref.folder(subject).name).isEmpty { subject = Ref.folder(subject).parent }
+        return have[subject] ?? joinPath(subject, Self.documentFolder)
+    }
+
+    /// Copies a PDF into a folder, unless the same one is already there.
+    func addDocument(_ source: URL, in folder: String) throws -> Ref {
+        guard source.pathExtension.lowercased() == "pdf", PDFDocument(url: source) != nil else { throw MemoError("“\(source.lastPathComponent)” isn't a PDF that can be opened.") }
+        let name = try checked(source.lastPathComponent, in: folder, .document), wanted = Ref.document(joinPath(folder, name))
+        if exists(wanted), files.contentsEqual(atPath: source.path, andPath: url(wanted).path) { return wanted }
+        let ref = Ref.document(joinPath(folder, freeName(name, in: folder, .document)))
+        try files.createDirectory(at: url(.folder(folder)), withIntermediateDirectories: true)
+        try files.copyItem(at: source, to: url(ref))
+        refresh()
+        return ref
+    }
+    /// Moves a PDF, making the folder it goes to if there is none.
+    func file(_ ref: Ref, to place: Ref) throws -> Ref {
+        try files.createDirectory(at: url(.folder(place.parent)), withIntermediateDirectories: true)
+        return try relocate(ref, to: place)
+    }
+    /// Puts another PDF in the place of one, such as a newer version of the same slides. The old one goes to the Trash.
+    func replaceDocument(_ path: String, with source: URL) throws {
+        guard PDFDocument(url: source) != nil else { throw MemoError("“\(source.lastPathComponent)” isn't a PDF that can be opened.") }
+        let place = url(.document(path)), fresh = place.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).pdf")
+        guard source.standardizedFileURL.path != place.standardizedFileURL.path else { return }
+        try files.copyItem(at: source, to: fresh)
+        do { try discard(place); try files.moveItem(at: fresh, to: place) } catch { try? files.removeItem(at: fresh); throw error }
+        refresh()
+    }
+
+    /// What `ref` is after `old` became `new`.
+    static func moved(_ ref: Ref, from old: Ref, to new: Ref) -> Ref {
+        ref == old ? new : old.isFolder && ref.path.hasPrefix(old.path + "/") ? Ref(path: moved(ref.path, from: old, to: new), kind: ref.kind) : ref
+    }
     /// Where `path` is after `old` became `new`.
     static func moved(_ path: String, from old: Ref, to new: Ref) -> String {
         if path == old.path { return new.path }
@@ -229,6 +287,7 @@ final class Library: ObservableObject {
         try requireFree(new, except: old)
         let before = notes
         try files.moveItem(at: url(old), to: url(new))
+        if old.kind == .document { refresh(); return new }
         history.moved(from: old, to: new)
         if old.isFolder {
             colors = Dictionary(colors.map { (Self.moved($0.key, from: old, to: new), $0.value) }, uniquingKeysWith: { a, _ in a })

@@ -26,7 +26,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     private var library: Library { workspace.library }
     private var pageReady = false
     /// The note's text as it was last saved.
-    private(set) var savedText = ""
+    private(set) var savedText = "" { didSet { if savedText != oldValue { findInDocuments() } } }
     /// When the first edit was made that no version has yet.
     private var changedSince: Date?
     private var versionTimer: DispatchWorkItem?
@@ -123,6 +123,13 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
             guard let path = body["path"] as? String else { break }
             let scan = NoteScan(library.notes.contains(path) ? (try? library.read(path)) ?? "" : "")
             call("memo.headings(path, found)", ["path": path, "found": ["headings": scan.headings, "labels": scan.labels]])
+        case "document": if let path = body["path"] as? String { workspace.showDocument(path, page: body["page"] as? Int, y: body["y"] as? Double) }
+        case "unlink", "pin", "unpin":
+            guard let document = body["path"] as? String, let text = body["heading"] as? String else { break }
+            let heading = Documents.Heading(text: text, nth: body["nth"] as? Int ?? 0)
+            if body["type"] as? String == "unlink" { workspace.unlink(heading, of: path, from: document) }
+            else if body["type"] as? String == "unpin" { workspace.unpin(heading, of: path, from: document) }
+            else if let page = body["page"] as? Int { workspace.pin(heading, of: path, to: document, page: page, y: body["y"] as? Double) }
         case "panel":
             if let kind = body["kind"] as? String { workspace.showsDefinitions = kind == "definitions" }
             if let width = body["width"] as? Int { workspace.panelWidth = width }
@@ -151,6 +158,9 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
                                           "created": info["created"]!, "modified": info["modified"]!, "focus": focus ?? "", "pictures": library.pictures]]) { [weak self] _ in
             guard let self else { return }
             isReady = true
+            findInDocuments()
+            sentViewed = nil
+            sendViewed()
             if let place { show(place) }
             if focus != nil { web.window?.makeFirstResponder(web) }
         }
@@ -173,7 +183,36 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     }
     func sendTags() { call("memo.setTags(tags)", ["tags": tagNames]) }
     func sendNotes() { call("memo.setNotes(notes)", ["notes": library.notes]) }
-    func sendPanel() { call("memo.setPanel(look)", ["look": ["kind": workspace.definitionsShown ? "definitions" : "", "width": workspace.panelWidth, "sort": workspace.panelSort]]) }
+    func sendPanel() { call("memo.setPanel(look)", ["look": ["kind": workspace.definitionsShown(for: path) ? "definitions" : "", "width": workspace.panelWidth, "sort": workspace.panelSort]]) }
+    /// The headings that are in PDFs, as the page has them.
+    private(set) var linked: [LinkedHeading] = []
+    private var finding = 0
+    /// Finds the note's headings in its PDFs, and has the page mark them.
+    func findInDocuments() {
+        guard isReady else { return }
+        finding += 1
+        let round = finding
+        workspace.documents.links(of: path, savedText) { [weak self] found in
+            guard let self, round == finding, found != linked else { return }
+            linked = found
+            sendLinked()
+        }
+    }
+    private func sendLinked() { call("memo.setLinked(list)", ["list": linked.map(\.message)]) }
+    /// The page that is open in the viewer, which headings can be linked to by hand.
+    func sendViewed() {
+        guard isReady else { return }
+        let viewed = workspace.documents.viewed.flatMap { workspace.activeTab?.path == path && workspace.shownDocument == $0.document ? $0 : nil }
+        guard viewed != sentViewed else { return }
+        sentViewed = viewed
+        call("memo.setViewed(place)", ["place": viewed.map { ["path": $0.document, "name": Ref.document($0.document).name, "page": $0.page, "pages": $0.label, "y": $0.y as Any? ?? NSNull()] as [String: Any] } ?? NSNull()])
+    }
+    private var sentViewed: Documents.Viewed?
+    /// Goes to a heading a PDF's pencil stands for.
+    func goToHeading(_ heading: Documents.Heading) {
+        call("memo.goToLinked(heading, nth)", ["heading": heading.text, "nth": heading.nth])
+        web.window?.makeFirstResponder(web)
+    }
     func sendOutline() { call("memo.setOutline(on)", ["on": workspace.showsOutline]) }
     /// Goes to the heading that is number `i` in the outline.
     func goToHeading(_ i: Int) {
@@ -312,7 +351,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         return nil
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        pageReady = false; isReady = false
+        pageReady = false; isReady = false; linked = []
         workspace.notify("“\(title)” had to be reloaded.")
         web.load(URLRequest(url: URL(string: "memo://app/editor.html")!))
     }
@@ -332,8 +371,10 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     /// Pasted images become new files in Memos/imgs; the original stays where it is.
     private func paste(fallback: String, from board: NSPasteboard = .general) {
         do {
-            let images = Self.files(on: board).filter(Library.isImage)
+            let images = Self.files(on: board).filter(Library.isImage), documents = Self.files(on: board).filter(\.isPDF)
+            if !documents.isEmpty { workspace.addDocuments(documents, to: folder, for: path) }
             if !images.isEmpty { insert(try images.map { try library.addImage($0, note: path, move: false) }) }
+            else if !documents.isEmpty { return }
             else if let (data, type) = Self.imageData(on: board) { insert([try library.addImage(data, type: type, note: path)]) }
             else if !fallback.isEmpty { insert([fallback]) }
         } catch { workspace.show(error) }
@@ -352,15 +393,23 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         return board.string(forType: .string) == nil && board.availableType(from: [.png, .tiff]) != nil
     }
 
-    /// Image files dragged in are moved to Memos/imgs. A note dragged from the sidebar, or another file, becomes a link.
+    /// Image files dragged in are moved to Memos/imgs. PDFs are copied to the note's folder and open beside it. A note dragged
+    /// from the sidebar, or another file, becomes a link.
     private func drop(_ board: NSPasteboard, at point: NSPoint) -> Bool {
         if let text = board.string(forType: .string), let ref = Ref(token: text) {
             guard !ref.isFolder else { return false }
+            if ref.kind == .document {
+                if Documents.covers(ref.path, path) { workspace.documents.attach(ref.path, to: path) }
+                workspace.showDocument(ref.path)
+                return true
+            }
             insert(["[\(ref.path)]"], at: point)
             return true
         }
         do {
-            let files = Self.files(on: board)
+            let dropped = Self.files(on: board), documents = dropped.filter(\.isPDF), files = dropped.filter { !$0.isPDF }
+            if !documents.isEmpty { workspace.addDocuments(documents, to: folder, for: path) }
+            if !dropped.isEmpty, files.isEmpty { return true }
             if !files.isEmpty {
                 insert(try files.map { Library.isImage($0) ? try library.addImage($0, note: path, move: true) : "[\($0.path)]" }, at: point)
                 return true
@@ -375,7 +424,9 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for promise in promises {
             promise.receivePromisedFiles(atDestination: folder, operationQueue: .main) { [weak self] url, error in
-                guard let self, error == nil, Library.isImage(url) else { return }
+                guard let self, error == nil else { return }
+                if url.isPDF { return workspace.addDocuments([url], to: self.folder, for: path) }
+                guard Library.isImage(url) else { return }
                 do { insert([try library.addImage(url, note: path, move: true)], at: point) } catch { workspace.show(error) }
             }
         }

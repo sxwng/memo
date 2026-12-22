@@ -1,5 +1,5 @@
-// The card that shows what a term means, or the equation a number stands for, when the pointer rests on it or when asked for
-// from the keyboard.
+// The card that shows what a term means, the equation a number stands for, or the pages a heading is on, when the pointer
+// rests on it or when asked for from the keyboard.
 import { renderInline, renderNote } from "./render.js";
 import { context } from "./context.js";
 import { make } from "./dom.js";
@@ -7,10 +7,11 @@ import { make } from "./dom.js";
 const WAIT = 350, LINGER = 250, GAP = 6, EDGE = 8, OTHERS = 3;
 
 /**
- * `find(id)` gives the definitions of what is marked with data-term, nearest first; for data-equation, the id is = and the label. `go(definition)` opens one,
+ * `find(id)` gives the definitions of what is marked with data-term, nearest first; for data-equation, the id is = and the label.
+ * What is marked with data-pages has a card of its own, which `pages(element, card, close)` fills. `go(definition)` opens a definition,
  * `follow(link, folder)` a link in the card, and `figure` draws graphs and diagrams.
  */
-export function makeCard({ area, find, go, follow, figure }) {
+export function makeCard({ area, find, pages, go, follow, figure }) {
   let card = null, shown = null, target = null, opening = 0, closing = 0, moved = false, spot = null;
   const stay = () => { clearTimeout(closing); closing = 0; };
   const leave = () => { if (card && !closing) closing = setTimeout(remove, LINGER); };
@@ -47,6 +48,20 @@ export function makeCard({ area, find, go, follow, figure }) {
       others.slice(0, OTHERS).forEach(link);
       if (others.length > OTHERS) make(foot, "span", "", `and ${others.length - OTHERS} more`);
     }
+    settle(rect);
+    return true;
+  }
+  function openPages(element) {
+    close();
+    card = make(document.body, "div", "card-pages");
+    card.id = "card";
+    card.setAttribute("role", "tooltip");
+    pages(element, card, close);
+    settle(element.getBoundingClientRect());
+    return true;
+  }
+  /** Puts the card beside `rect`, again once its pictures have their size. */
+  function settle(rect) {
     const mine = card, place = () => {
       const w = mine.offsetWidth, h = mine.offsetHeight, below = innerHeight - rect.bottom - GAP - EDGE, above = rect.top - GAP - EDGE;
       const y = h <= below || below >= above ? Math.min(rect.bottom + GAP, innerHeight - h - EDGE) : rect.top - GAP - h;
@@ -55,7 +70,6 @@ export function makeCard({ area, find, go, follow, figure }) {
     };
     place();
     for (const img of card.querySelectorAll("img")) img.addEventListener("load", place);
-    return true;
   }
   const folderOf = (d) => d.path.slice(0, Math.max(0, d.path.lastIndexOf("/")));
   /** The part of a term, which may go on to the next line, that the pointer is on. */
@@ -68,13 +82,14 @@ export function makeCard({ area, find, go, follow, figure }) {
   }, true);
   document.addEventListener("mouseover", (e) => {
     if (card?.contains(e.target)) { clearTimeout(opening); return stay(); }
-    const term = area.contains(e.target) ? e.target.closest("[data-term], [data-equation]") : null;
+    const term = area.contains(e.target) ? e.target.closest("[data-term], [data-equation], [data-pages]") : null;
     if (term && term == target) return stay();
     clearTimeout(opening);
     leave();
     if (!term || e.buttons || !moved) return;
     opening = setTimeout(() => {
       if (!term.isConnected || !moved) return;
+      if (term.dataset.pages != null) { openPages(term); target = term; return; }
       const rect = rectAt(term, e.clientX, e.clientY);
       if (open(term.dataset.term ?? "=" + term.dataset.equation, rect)) target = term;
     }, WAIT);

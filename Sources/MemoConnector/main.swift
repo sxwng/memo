@@ -249,17 +249,17 @@ func searchNotes(_ args: [String: Any]) throws -> [[String: Any]] {
 let readOnly: [String: Any] = ["readOnlyHint": true, "openWorldHint": false]
 let tools: [Tool] = [
     Tool(name: "find_folders", title: "Find a folder in Memo",
-         description: "Finds folders in the user's Memo notes by name. Folders are often one per course or project, like “MATH 1920”. Call this with the name of the course, project or topic the user is asking about, or with the name of the current Claude project or chat when it names one. Capitals and spaces don't matter, and “MATH 1920 Final Project” also finds MATH 1920.",
-         schema: ["type": "object", "properties": ["name": ["type": "string", "description": "The course, project or topic, e.g. “MATH 1920”."]], "required": ["name"], "additionalProperties": false],
+         description: "Finds folders in the user's Memo notes by name. Folders are often one per course or project, like “MATH 1010”. Call this with the name of the course, project or topic the user is asking about, or with the name of the current Claude project or chat when it names one. Capitals and spaces don't matter, and “MATH 1010 Final Project” also finds MATH 1010.",
+         schema: ["type": "object", "properties": ["name": ["type": "string", "description": "The course, project or topic, e.g. “MATH 1010”."]], "required": ["name"], "additionalProperties": false],
          run: findFolders),
     Tool(name: "list_notes", title: "List notes in Memo",
          description: "Lists the notes in a Memo folder and the folders inside it, with each note's path, when it changed, its length and its headings. Use it to choose which notes to read instead of reading them all.",
-         schema: ["type": "object", "properties": ["folder": ["type": "string", "description": "The folder's path, as find_folders gives it, like “MATH 1920” or “MATH 1920/Homework”. Leave it empty for all notes."]], "required": ["folder"], "additionalProperties": false],
+         schema: ["type": "object", "properties": ["folder": ["type": "string", "description": "The folder's path, as find_folders gives it, like “MATH 1010” or “MATH 1010/Homework”. Leave it empty for all notes."]], "required": ["folder"], "additionalProperties": false],
          run: listNotes),
     Tool(name: "read_note", title: "Read a note in Memo",
          description: "Reads one note from Memo: its Markdown text, with LaTeX math, code, graphs and diagrams written as text, followed by the pictures in it (images, and pictures of its graphs and diagrams).",
          schema: ["type": "object", "properties": [
-            "path": ["type": "string", "description": "The note's path, as list_notes or search_notes gives it, like “MATH 1920/Lecture 12”."],
+            "path": ["type": "string", "description": "The note's path, as list_notes or search_notes gives it, like “MATH 1010/Lecture 12”."],
             "include_images": ["type": "boolean", "description": "Whether to include the note's pictures. On unless turned off."],
          ], "required": ["path"], "additionalProperties": false],
          run: readNote),
@@ -274,7 +274,7 @@ let tools: [Tool] = [
 
 let instructions = """
 Memo is the user's note-taking app, and this connector lets you read their notes. It can't change them. \
-Notes are kept in folders, often one per course or project, such as “MATH 1920”. When the user asks about a course, \
+Notes are kept in folders, often one per course or project, such as “MATH 1010”. When the user asks about a course, \
 class, project or topic they may have notes on, and also when the current Claude project or chat is named after one, \
 call find_folders with that name. Then use list_notes, and read_note for the notes that bear on the question, not \
 every note. Use what the notes say as context and mention which notes you used. If nothing matches, answer as usual.

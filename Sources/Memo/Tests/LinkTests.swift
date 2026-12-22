@@ -189,7 +189,7 @@ import SwiftUI
     test("Tags", "the page and the search agree on what is a tag, a heading and a link") { t in
         let text = """
             # One #head
-            #start, (#paren) **#bold** ==#mark== _#under_ "#quote" #a/b/c #a/ #x- #é漢字 #MATH1920
+            #start, (#paren) **#bold** ==#mark== _#under_ "#quote" #a/b/c #a/ #x- #é漢字 #MATH1010
             #1 #12 C# a#b \\#esc `#code` $#math$ ## # &#x41; https://a.com/#web www.a.com/#web [t](https://a.com/#addr) ![#alt](imgs/a.png)
             costs $5 #price and $10
             > #inquote

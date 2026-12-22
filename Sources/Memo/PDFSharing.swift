@@ -53,6 +53,12 @@ final class PDFExport {
         try? file.setResourceValues(values)
     }
 
+    /// Marks a PDF as made from a note here. Saved in a notes folder, it would match its own note best of all, so the
+    /// document viewer doesn't link to it.
+    static func mark(_ file: URL) { _ = file.withUnsafeFileSystemRepresentation { setxattr($0, attribute, "1", 1, 0, 0) } }
+    static func isExport(_ file: URL) -> Bool { file.withUnsafeFileSystemRepresentation { getxattr($0, attribute, nil, 0, 0, 0) } > 0 }
+    private static let attribute = "io.github.sxwng.memo.export"
+
     /// The Mac's dialog for where a file goes and what it is called.
     static func ask(name: String, folder: URL, window: NSWindow?, done: @escaping (URL?) -> Void) {
         let panel = panel(name: name, folder: folder)

@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSWindowDelegate {
@@ -142,6 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// Undo, Redo and Select All go to the note's editor, or to a text field when one is being typed in.
     private func edit(_ command: String, _ standard: Selector) {
         if NSApp.keyWindow?.firstResponder is NSText { NSApp.sendAction(standard, to: nil, from: nil) }
+        else if let pages = sequence(first: NSApp.keyWindow?.firstResponder as? NSView, next: { $0?.superview }).first(where: { $0 is PDFView }) as? PDFView { if command == "selectAll" { pages.selectAll(nil) } } // a PDF has nothing to undo
         else if let page = workspace.history?.web { if command == "selectAll" { page.selectAll(nil) } } // the note behind it stays as it is
         else { workspace.active?.perform(command) }
     }

@@ -76,4 +76,6 @@ echo
 if (( RAN == 0 )); then echo "No test matches “$WANT”."; exit 1; fi
 if (( FAILED )); then echo "$FAILED of $RAN app tests failed. Their files are in $OUT"; BAD=1; else echo "All $RAN app tests passed."; rm -rf "$OUT"; fi
 (( BAD )) && [[ -z $WANT ]] && echo "Something is broken: see FAIL above."
+# A locked Mac shrinks pictures of windows a little, and tests that measure in them then fail.
+(( BAD )) && ioreg -n Root -d1 | grep '"CGSSessionScreenIsLocked"=Yes' >/dev/null && echo "The screen is locked: run the Layout tests again when it isn't."
 exit $BAD

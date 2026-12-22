@@ -16,7 +16,7 @@ final class PageFiles: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url, let host = url.host() else { return fail(task) }
-        let base = host == "app" ? pages : notes
+        let base = host == "app" ? pages : notes // or "document": a small picture of a page of a PDF in the notes folder
         let file = base.appendingPathComponent(url.path(percentEncoded: false)).standardizedFileURL.resolvingSymlinksInPath()
         // Only what is inside the two folders, and never Memo's own hidden data.
         guard file.path.hasPrefix(base.resolvingSymlinksInPath().path + "/"), !file.pathComponents.contains(".memo") else { return fail(task) }
@@ -24,6 +24,14 @@ final class PageFiles: NSObject, WKURLSchemeHandler {
         // Read in the background: shrinking takes a moment for each photo, and in iCloud Drive a file may still have to download.
         let id = ObjectIdentifier(task), shrink = printing && Library.isImage(file)
         waiting.insert(id)
+        if host == "document" {
+            let asked = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [], number = { (name: String) in asked.first { $0.name == name }?.value.flatMap(Double.init) ?? 0 }
+            shrinking.addOperation {
+                let picture = file.isPDF ? PagePictures.shared.picture(of: file, page: Int(number("page")), y: number("y"), width: 600) : nil
+                DispatchQueue.main.async { [self] in if waiting.remove(id) != nil { answer(task, url, file, picture, type: "image/png") } }
+            }
+            return
+        }
         shrinking.addOperation {
             let data = try? Data(contentsOf: file), small = shrink ? data.flatMap(PrintPicture.smaller) : nil
             DispatchQueue.main.async { [self] in

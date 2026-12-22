@@ -69,8 +69,8 @@ final class SearchModel: ObservableObject {
         let all = self.words, tags = all.compactMap { tag($0)?.id }, tagged = links.tagged
         let words = all.filter { tag($0) == nil }, phrase = query.trimmingCharacters(in: .whitespaces)
         let items = library.all.filter { item in
-            (kind == .all || (kind == .folders) == item.ref.isFolder)
-                && (tags.isEmpty || !item.ref.isFolder && tagged[item.ref.path]?.isSuperset(of: tags) == true)
+            (kind == .all || item.ref.kind == (kind == .folders ? .folder : .note))
+                && (tags.isEmpty || item.ref.kind == .note && tagged[item.ref.path]?.isSuperset(of: tags) == true)
                 && (scope.isEmpty || item.ref.path.hasPrefix(scope + "/"))
                 && item.modified >= range.0 && item.modified < range.1
         }
@@ -81,7 +81,7 @@ final class SearchModel: ObservableObject {
                 let name = item.name
                 let inName = words.allSatisfy { name.localizedStandardContains($0) }
                 if words.isEmpty, tags.isEmpty { return (Result(ref: item.ref, modified: item.modified, matches: 0), 0) }
-                if item.ref.isFolder { return inName ? (Result(ref: item.ref, modified: item.modified, matches: 0), 0) : nil }
+                if item.ref.kind != .note { return inName ? (Result(ref: item.ref, modified: item.modified, matches: 0), 0) : nil }
                 let text = self.text(item, urls[item.ref]!)
                 let inText = words.allSatisfy { name.localizedStandardContains($0) || text.localizedStandardContains($0) }
                 guard inName || inText else { return nil }
@@ -170,7 +170,7 @@ struct SearchResults: View {
             workspace.expanded.insert(result.ref.path)
             workspace.reveal(result.ref)
             model.clear()
-        } else {
+        } else if result.ref.kind == .document { workspace.showDocument(result.ref.path) } else {
             workspace.open(result.ref.path, newTab: false, at: result.found.map(Place.words))
         }
     }
@@ -187,7 +187,7 @@ private struct SearchRow: View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
-                    Image(systemName: result.ref.isFolder ? "folder.fill" : "doc.text").font(.system(size: 11)).foregroundStyle(theme.accent)
+                    Image(systemName: result.ref.kind.symbol).font(.system(size: 11)).foregroundStyle(theme.accent)
                     Text(result.ref.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
                 }
                 if let snippet = result.snippet { Text(snippet).font(.system(size: 11.5)).foregroundStyle(theme.muted).lineLimit(2) }

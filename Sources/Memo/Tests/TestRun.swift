@@ -18,7 +18,7 @@ struct TestFailure: Error { var message: String }
 /// time, and leave out the tests to be run alone, which --alone runs. Each test gets its own empty Memos
 /// folder and window inside <folder>. The window is off screen and never takes the keyboard.
 @MainActor enum TestRun {
-    static let all = organizationTests + writingTests + codeTests + imageTests + exportTests + settingsTests + layoutTests + searchTests + safetyTests + terminalTests + graphTests + diagramTests + historyTests + pictureTests + setupTests + claudeTests + colorTests + linkTests + definitionTests + equationTests + panelTests
+    static let all = organizationTests + writingTests + codeTests + imageTests + exportTests + settingsTests + layoutTests + searchTests + safetyTests + terminalTests + graphTests + diagramTests + historyTests + pictureTests + setupTests + claudeTests + colorTests + linkTests + definitionTests + equationTests + panelTests + documentTests
 
     /// What this process calls things that all of them can see: the clipboard for tests and the stored choices.
     private(set) static var shared = "memo-tests"
@@ -37,6 +37,9 @@ struct TestFailure: Error { var message: String }
         shared = "memo-tests-\(part[0])"
         Packages.shared.root = out.appendingPathComponent("packages", isDirectory: true) // never the real ones
         ClaudeLink.shared = ClaudeLink.testing(out.appendingPathComponent("claude", isDirectory: true)) // nor the Claude app's
+        NotesFolder.mayLook = { !NotesFolder.inside($0, FileManager.default.homeDirectoryForCurrentUser) || NotesFolder.inside($0, out) }
+        Filing.wait = 3600 // most tests put PDFs where they need them; the ones about filing make it short
+        DocumentReader.cache = out.appendingPathComponent("read", isDirectory: true)
         Replacements.mac = { [:] }
         NotesFolder.defaults = UserDefaults(suiteName: shared)! // never the choices of a Memo in use
         NotesFolder.defaults.removePersistentDomain(forName: shared)
@@ -102,6 +105,7 @@ final class TestWindow: NSWindow {
             offered.append(folder.appendingPathComponent(name))
             done(savesAs(name, folder))
         }
+        w.choosePDFs = { [weak self] _, _, done in done(self?.chosen ?? []) }
         w.sharePDFFile = { [weak self] file, _, done in self?.shared.append(file); done(true, nil) }
         w.selectInFinder = { [weak self] in self?.shownInFinder.append($0.lastPathComponent) }
         window.setFrameOrigin(NSPoint(x: -20000, y: 0))
@@ -216,6 +220,8 @@ final class TestWindow: NSWindow {
     }
     /// What the save dialog proposed, and what the person answers: at first, just Save.
     private(set) var offered: [URL] = [], shared: [URL] = []
+    /// The PDFs the person picks when asked for some.
+    var chosen: [URL] = []
     var savesAs: (String, URL) -> URL? = { $1.appendingPathComponent($0) }
 
     // MARK: keys, clicks and drops, sent as macOS would send them

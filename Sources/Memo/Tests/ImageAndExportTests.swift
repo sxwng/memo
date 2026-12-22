@@ -27,7 +27,7 @@ import PDFKit
     },
     test("Images", "several at once, other types, and files that aren't images") { t in
         let editor = try await t.open("N", "\n\n")
-        let a = try t.image("a.jpg", type: .jpeg), b = try t.image("b.gif", type: .gif), paper = t.folder.appendingPathComponent("paper.pdf")
+        let a = try t.image("a.jpg", type: .jpeg), b = try t.image("b.gif", type: .gif), paper = t.folder.appendingPathComponent("paper.txt")
         try Data("x".utf8).write(to: paper)
         await t.drop(t.board { $0.writeObjects([a as NSURL, b as NSURL, paper as NSURL]) }, at: t.middleOfPage)
         t.expect(t.has("imgs/n_img1.jpg") && t.has("imgs/n_img2.gif"), "images keep their type")

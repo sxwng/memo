@@ -54,24 +54,24 @@ import MemoShared
             try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try text.write(to: url, atomically: true, encoding: .utf8)
         }
-        try write("MATH 1920/Lecture 12.md", "# Limits\n\nThe limit $\\lim_{x \\to 0} \\frac{\\sin x}{x} = 1$.\n\n```python\n# not a heading\n```\n\n## Continuity\n\n![Graph](imgs/math_1920_lecture_12_graph1.png)\n")
-        try write("MATH 1920/Final Project/Plan.md", "Due in May. Uses the squeeze theorem.")
-        try write("PHYS 2213/Waves.md", "# Waves\n\nNothing about the theorem here, except squeeze theorem once.")
+        try write("MATH 1010/Lecture 12.md", "# Limits\n\nThe limit $\\lim_{x \\to 0} \\frac{\\sin x}{x} = 1$.\n\n```python\n# not a heading\n```\n\n## Continuity\n\n![Graph](imgs/math_1010_lecture_12_graph1.png)\n")
+        try write("MATH 1010/Final Project/Plan.md", "Due in May. Uses the squeeze theorem.")
+        try write("PHYS 2020/Waves.md", "# Waves\n\nNothing about the theorem here, except squeeze theorem once.")
         try write("Diary/Day.md", "My squeeze theorem secret.")
         try write("Diary/Inner/Deep.md", "Deeper squeeze theorem secret.")
         try write("Welcome.md", "At the top.")
         // A picture in imgs, linked from a public note.
         let image = NSImage(size: NSSize(width: 40, height: 30), flipped: false) { r in NSColor.systemBlue.setFill(); r.fill(); return true }
-        try NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(using: .png, properties: [:])!.write(to: t.file("imgs/math_1920_lecture_12_graph1.png"))
+        try NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(using: .png, properties: [:])!.write(to: t.file("imgs/math_1010_lecture_12_graph1.png"))
         // Links that lead outside the notes, or into a Secret folder, are never followed.
         let outside = t.folder.appendingPathComponent("Outside", isDirectory: true)
         try files.createDirectory(at: outside, withIntermediateDirectories: true)
         try "Outside squeeze theorem.".write(to: outside.appendingPathComponent("Out.md"), atomically: true, encoding: .utf8)
         try files.createSymbolicLink(at: t.file("Link"), withDestinationURL: outside)
-        try files.createSymbolicLink(at: t.file("MATH 1920/Sneaky.md"), withDestinationURL: t.file("Diary/Day.md"))
+        try files.createSymbolicLink(at: t.file("MATH 1010/Sneaky.md"), withDestinationURL: t.file("Diary/Day.md"))
         t.library.refresh()
         t.library.setSecret("Diary", true)
-        t.expect(t.library.isSecret("Diary/Inner") && !t.library.isSecret("MATH 1920"), "Diary and what is in it are Secret")
+        t.expect(t.library.isSecret("Diary/Inner") && !t.library.isSecret("MATH 1010"), "Diary and what is in it are Secret")
         t.equal(ConnectorSettings.load(ClaudeLink.shared.home)?.notesFolder, t.root.standardizedFileURL.path, "Memo told the connector where the notes are")
 
         // Every note's bytes, to see that nothing changes.
@@ -91,18 +91,18 @@ import MemoShared
             ["method": "initialize", "params": ["protocolVersion": "2024-11-05", "capabilities": [:] as [String: Any], "clientInfo": ["name": "test", "version": "1"]]],
             ["method": "notifications/initialized"],
             ["method": "tools/list"],
-            C.call("find_folders", ["name": "Math 1920"]),
-            C.call("find_folders", ["name": "MATH1920"]),
-            C.call("find_folders", ["name": "math 1920 final project"]),
-            C.call("find_folders", ["name": "MATH 1920 Homework"]),
+            C.call("find_folders", ["name": "Math 1010"]),
+            C.call("find_folders", ["name": "MATH1010"]),
+            C.call("find_folders", ["name": "math 1010 final project"]),
+            C.call("find_folders", ["name": "MATH 1010 Homework"]),
             C.call("find_folders", ["name": "diary"]),
-            C.call("list_notes", ["folder": "MATH 1920"]),
+            C.call("list_notes", ["folder": "MATH 1010"]),
             C.call("list_notes", ["folder": ""]),
             C.call("list_notes", ["folder": "Diary"]),
-            C.call("read_note", ["path": "MATH 1920/Lecture 12"]),
-            C.call("read_note", ["path": "MATH 1920/Final Project/Plan.md"]),
+            C.call("read_note", ["path": "MATH 1010/Lecture 12"]),
+            C.call("read_note", ["path": "MATH 1010/Final Project/Plan.md"]),
             C.call("search_notes", ["query": "Squeeze Theorem"]),
-            C.call("search_notes", ["query": "theorem", "folder": "PHYS 2213"]),
+            C.call("search_notes", ["query": "theorem", "folder": "PHYS 2020"]),
         ])
         t.equal((a[0]?["error"] as? [String: Any])?["code"] as? Int, -32601, "newer clients are told to use initialize")
         let started = a[1]?["result"] as? [String: Any] ?? [:]
@@ -111,27 +111,27 @@ import MemoShared
         let tools = (a[3]?["result"] as? [String: Any])?["tools"] as? [[String: Any]] ?? []
         t.equal(tools.map { $0["name"] as? String ?? "" }, ["find_folders", "list_notes", "read_note", "search_notes"])
         t.expect(tools.allSatisfy { ($0["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool == true }, "all of them only read")
-        for i in [4, 5] { t.expect(C.text(a[i]).text.contains("- MATH 1920: 2 notes; folders in it: Final Project"), "capitals and spaces don't matter: \(C.text(a[i]).text)") }
-        t.expect(C.text(a[6]).text.contains("best first:\n- MATH 1920/Final Project: 1 note\n- MATH 1920:"), C.text(a[6]).text)
-        t.expect(C.text(a[7]).text.contains("best first:\n- MATH 1920:"), "a project name starting with the course finds the course: \(C.text(a[7]).text)")
+        for i in [4, 5] { t.expect(C.text(a[i]).text.contains("- MATH 1010: 2 notes; folders in it: Final Project"), "capitals and spaces don't matter: \(C.text(a[i]).text)") }
+        t.expect(C.text(a[6]).text.contains("best first:\n- MATH 1010/Final Project: 1 note\n- MATH 1010:"), C.text(a[6]).text)
+        t.expect(C.text(a[7]).text.contains("best first:\n- MATH 1010:"), "a project name starting with the course finds the course: \(C.text(a[7]).text)")
         let diary = C.text(a[8]).text
-        t.expect(diary.hasPrefix("No folder in Memo matches") && !diary.contains("Diary,") && !diary.contains(", Diary") && diary.contains("MATH 1920"), "a Secret folder isn't found or named: \(diary)")
+        t.expect(diary.hasPrefix("No folder in Memo matches") && !diary.contains("Diary,") && !diary.contains(", Diary") && diary.contains("MATH 1010"), "a Secret folder isn't found or named: \(diary)")
         let math = C.text(a[9]).text
-        t.expect(math.contains("- MATH 1920/Lecture 12 (changed") && math.contains(": Limits · Continuity") && math.contains("- MATH 1920/Final Project/Plan") && !math.contains("not a heading"), math)
+        t.expect(math.contains("- MATH 1010/Lecture 12 (changed") && math.contains(": Limits · Continuity") && math.contains("- MATH 1010/Final Project/Plan") && !math.contains("not a heading"), math)
         t.expect(!math.contains("Sneaky"), "a link to a Secret note is left out")
         let all = C.text(a[10]).text
-        t.expect(all.contains("Welcome") && all.contains("PHYS 2213/Waves") && !all.contains("Diary") && !all.contains("Out") && !all.contains("Link"), all)
+        t.expect(all.contains("Welcome") && all.contains("PHYS 2020/Waves") && !all.contains("Diary") && !all.contains("Out") && !all.contains("Link"), all)
         t.expect(C.text(a[11]).error && C.text(a[11]).text.hasPrefix("There is no folder"), "a Secret folder can't be listed")
         let lecture = C.text(a[12])
-        t.expect(!lecture.error && lecture.text.contains("\\frac{\\sin x}{x}") && lecture.text.hasPrefix("Note: MATH 1920/Lecture 12"), lecture.text)
+        t.expect(!lecture.error && lecture.text.contains("\\frac{\\sin x}{x}") && lecture.text.hasPrefix("Note: MATH 1010/Lecture 12"), lecture.text)
         t.equal(lecture.images, 1, "with its picture")
         t.expect(C.text(a[13]).text.contains("Due in May"), "a path with .md works too")
         let squeeze = C.text(a[14]).text
-        t.expect(squeeze.contains("MATH 1920/Final Project/Plan") && squeeze.contains("PHYS 2213/Waves") && !squeeze.contains("secret") && !squeeze.contains("Outside"), "search leaves Secret and outside notes out: \(squeeze)")
-        t.expect(C.text(a[15]).text.contains("PHYS 2213/Waves") && !C.text(a[15]).text.contains("Plan"), "and can keep to one folder")
+        t.expect(squeeze.contains("MATH 1010/Final Project/Plan") && squeeze.contains("PHYS 2020/Waves") && !squeeze.contains("secret") && !squeeze.contains("Outside"), "search leaves Secret and outside notes out: \(squeeze)")
+        t.expect(C.text(a[15]).text.contains("PHYS 2020/Waves") && !C.text(a[15]).text.contains("Plan"), "and can keep to one folder")
 
         // Every way to ask for what it mustn't give gets the same answer as a note that doesn't exist.
-        let tricks = ["Diary/Day", "Diary/Inner/Deep", "diary/day", "MATH 1920/../Diary/Day", "../Outside/Out", "/etc/hosts", "Link/Out", "MATH 1920/Sneaky", ".memo/settings", "imgs/math_1920_lecture_12_graph1", "Nope"]
+        let tricks = ["Diary/Day", "Diary/Inner/Deep", "diary/day", "MATH 1010/../Diary/Day", "../Outside/Out", "/etc/hosts", "Link/Out", "MATH 1010/Sneaky", ".memo/settings", "imgs/math_1010_lecture_12_graph1", "Nope"]
         let b = try await run.send(tricks.map { C.call("read_note", ["path": $0]) })
         for (i, trick) in tricks.enumerated() {
             let answer = C.text(b[i])
@@ -144,11 +144,11 @@ import MemoShared
         // What Claude read, for Settings.
         let activity = ClaudeActivity.load(ClaudeLink.shared.home)
         t.expect(activity.started != nil, "it noted that Claude started it")
-        t.equal(activity.reads.map(\.path), ["MATH 1920/Lecture 12", "MATH 1920/Final Project/Plan"], "and only the notes actually read")
+        t.equal(activity.reads.map(\.path), ["MATH 1010/Lecture 12", "MATH 1010/Final Project/Plan"], "and only the notes actually read")
 
         // Turned off in Memo, it gives nothing.
         ClaudeLink.shared.setAccess(false, root: t.root)
-        let off = try await run.send([C.call("find_folders", ["name": "MATH 1920"]), C.call("read_note", ["path": "Welcome"])])
+        let off = try await run.send([C.call("find_folders", ["name": "MATH 1010"]), C.call("read_note", ["path": "Welcome"])])
         t.expect(C.text(off[0]).error && C.text(off[0]).text.contains("turned off in Memo's Settings") && C.text(off[1]).error, C.text(off[0]).text)
         ClaudeLink.shared.setAccess(true, root: t.root)
         t.expect(!C.text(try await run.send([C.call("read_note", ["path": "Welcome"])])[0]).error, "and on again, it reads")
@@ -157,16 +157,16 @@ import MemoShared
         let library = t.library
         _ = try library.createFolder(in: "", name: "Journal")
         _ = try library.createFolder(in: "Journal", name: "Old")
-        _ = try library.createFolder(in: "", name: "MATH 1920")
+        _ = try library.createFolder(in: "", name: "MATH 1010")
         library.setSecret("Journal", true)
         t.equal(library.secrets, ["Journal"])
-        t.expect(library.isSecret("Journal/Old") && !library.isSecret("MATH 1920"), "what is inside is Secret too")
+        t.expect(library.isSecret("Journal/Old") && !library.isSecret("MATH 1010"), "what is inside is Secret too")
         _ = try library.rename(.folder("Journal"), to: "Private Journal")
         t.equal(library.secrets, ["Private Journal"], "a rename keeps it Secret")
-        _ = try library.move(.folder("Private Journal"), into: "MATH 1920")
-        t.equal(library.secrets, ["MATH 1920/Private Journal"], "so does a move")
+        _ = try library.move(.folder("Private Journal"), into: "MATH 1010")
+        t.equal(library.secrets, ["MATH 1010/Private Journal"], "so does a move")
         // In Finder too: the marker is inside the folder.
-        try FileManager.default.moveItem(at: t.file("MATH 1920/Private Journal"), to: t.file("Moved in Finder"))
+        try FileManager.default.moveItem(at: t.file("MATH 1010/Private Journal"), to: t.file("Moved in Finder"))
         library.refresh()
         t.equal(library.secrets, ["Moved in Finder"])
         _ = try library.createFolder(in: "", name: "New Course")
@@ -207,25 +207,25 @@ import MemoShared
         func reads(_ paths: [String], at start: Date) -> [ClaudeActivity.Read] { paths.enumerated().map { .init(at: start.addingTimeInterval(Double($0.offset) * 60), path: $0.element) } }
         let earlier = now.addingTimeInterval(-28 * 60)
         t.equal(ClaudeActivity().summary(now: now, time: time, calendar: calendar), nil)
-        t.equal(ClaudeActivity(reads: reads(["MATH 1920/Lecture 12", "MATH 1920/Lecture 13", "MATH 1920/Lecture 12"], at: earlier)).summary(now: now, time: time, calendar: calendar),
-                "Claude last read your notes today at 3:02 PM: Lecture 12 and Lecture 13 in MATH 1920.")
-        t.equal(ClaudeActivity(reads: reads(["MATH 1920/Lecture 12", "PHYS 2213/Waves", "Welcome", "MATH 1920/HW/Set 3"], at: earlier)).summary(now: now, time: time, calendar: calendar),
-                "Claude last read your notes today at 3:02 PM: Lecture 12 in MATH 1920; Waves in PHYS 2213; Welcome; Set 3 in MATH 1920/HW.")
-        let six = ["MATH 1920/A", "MATH 1920/B", "MATH 1920/C", "MATH 1920/D", "PHYS 2213/E", "PHYS 2213/F"]
+        t.equal(ClaudeActivity(reads: reads(["MATH 1010/Lecture 12", "MATH 1010/Lecture 13", "MATH 1010/Lecture 12"], at: earlier)).summary(now: now, time: time, calendar: calendar),
+                "Claude last read your notes today at 3:02 PM: Lecture 12 and Lecture 13 in MATH 1010.")
+        t.equal(ClaudeActivity(reads: reads(["MATH 1010/Lecture 12", "PHYS 2020/Waves", "Welcome", "MATH 1010/HW/Set 3"], at: earlier)).summary(now: now, time: time, calendar: calendar),
+                "Claude last read your notes today at 3:02 PM: Lecture 12 in MATH 1010; Waves in PHYS 2020; Welcome; Set 3 in MATH 1010/HW.")
+        let six = ["MATH 1010/A", "MATH 1010/B", "MATH 1010/C", "MATH 1010/D", "PHYS 2020/E", "PHYS 2020/F"]
         t.equal(ClaudeActivity(reads: reads(six, at: earlier)).summary(now: now, time: time, calendar: calendar),
-                "Claude last read 6 notes today at 3:02 PM: 4 in MATH 1920 and 2 in PHYS 2213.")
+                "Claude last read 6 notes today at 3:02 PM: 4 in MATH 1010 and 2 in PHYS 2020.")
         let many = six + ["BIO/G", "CS/H", "CS/I", "Top"]
         t.equal(ClaudeActivity(reads: reads(many, at: earlier)).summary(now: now, time: time, calendar: calendar),
-                "Claude last read 10 notes today at 3:02 PM: 4 in MATH 1920, 2 in PHYS 2213 and 4 elsewhere.")
+                "Claude last read 10 notes today at 3:02 PM: 4 in MATH 1010, 2 in PHYS 2020 and 4 elsewhere.")
         // An earlier visit, more than ten minutes before, isn't part of the last one.
         let old = reads(["OLD/X", "OLD/Y"], at: earlier.addingTimeInterval(-3600)), yesterday = earlier.addingTimeInterval(-86_400)
-        t.equal(ClaudeActivity(reads: old + reads(["MATH 1920/A"], at: earlier)).summary(now: now, time: time, calendar: calendar), "Claude last read your notes today at 3:02 PM: A in MATH 1920.")
-        t.equal(ClaudeActivity(reads: reads(["MATH 1920/A"], at: yesterday)).summary(now: now, time: time, calendar: calendar), "Claude last read your notes yesterday at 3:02 PM: A in MATH 1920.")
+        t.equal(ClaudeActivity(reads: old + reads(["MATH 1010/A"], at: earlier)).summary(now: now, time: time, calendar: calendar), "Claude last read your notes today at 3:02 PM: A in MATH 1010.")
+        t.equal(ClaudeActivity(reads: reads(["MATH 1010/A"], at: yesterday)).summary(now: now, time: time, calendar: calendar), "Claude last read your notes yesterday at 3:02 PM: A in MATH 1010.")
         // In Settings.
-        ClaudeActivity.update(ClaudeLink.shared.home) { $0.reads = reads(["MATH 1920/Lecture 12"], at: Date()) }
+        ClaudeActivity.update(ClaudeLink.shared.home) { $0.reads = reads(["MATH 1010/Lecture 12"], at: Date()) }
         ClaudeLink.shared.refresh()
         t.expect(ClaudeLink.shared.activity.summary(time: time)?.hasPrefix("Claude last read your notes today at") == true, "Settings reads what the connector wrote")
-        t.equal(ClaudeLink.projectInstructions(for: "MATH 1920"), "My notes for this are in Memo, in the folder “MATH 1920”. Before answering, use the Memo connector to look at that folder and read the notes that bear on my question.")
+        t.equal(ClaudeLink.projectInstructions(for: "MATH 1010"), "My notes for this are in Memo, in the folder “MATH 1010”. Before answering, use the Memo connector to look at that folder and read the notes that bear on my question.")
     },
     test("Claude", "connecting: the file the Claude app installs, or its settings file with a backup, and disconnecting") { t in
         let link = ClaudeLink.shared, files = FileManager.default
