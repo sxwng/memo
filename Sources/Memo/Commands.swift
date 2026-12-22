@@ -82,7 +82,7 @@ enum Command: String, CaseIterable {
         case .saveVersion: "Save Version Now"
         case .history: "Version History"
         case .search: "Search Notes"
-        case .find: "Find in Note"
+        case .find: "Find"
         case .toggleSidebar: "Show or Hide Sidebar"
         case .outline: "Show or Hide Outline"
         case .definitions: "Show or Hide Definitions"

@@ -41,6 +41,12 @@ final class PagesView: PDFView {
     var unpin: (Documents.Heading) -> Void = { _ in }
     var clicked: (PDFPage) -> Void = { _ in }
     var theme: Theme?
+    /// What the find bar looks for in the pages, and what lies over them to mark it: see DocumentSearch.
+    weak var search: DocumentSearch?
+    let layers = NSHashTable<FoundMarks>.weakObjects()
+    var byPage: [Int: [(Int, DocumentSearch.Match)]] = [:]
+    /// Where the viewer was before typing in the find bar scrolled it, and where that went.
+    var revealed: (from: (Int, Double), to: (Int, Double))?
     private(set) var marks: [HeadingMark] = []
     private var pencils: [(view: Pencil, mark: HeadingMark, page: Int)] = []
 
@@ -51,6 +57,7 @@ final class PagesView: PDFView {
             // A topic that goes on over several pages has one on each.
             pencils = marks.flatMap { mark in (mark.page...max(mark.page, mark.last)).map { page in (Pencil(mark, self), mark, page) } }
             pencils.forEach { superview?.addSubview($0.view) }
+            layers.allObjects.forEach { $0.needsDisplay = true }
         }
         place()
     }

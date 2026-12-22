@@ -297,15 +297,25 @@ math-field.graph-field::part(content) { padding: 0 3px 0 0; }
 
 /* Find in note, and the link menu */
 .cm-editor .cm-panels { background: var(--code-bg); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; position: sticky; top: 8px; z-index: 20; margin-bottom: 10px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.12); }
-.cm-editor .cm-panel.cm-search { font: 13px -apple-system, sans-serif; padding: 8px 30px 8px 10px; }
-.cm-panel.cm-search input.cm-textfield { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; outline: none; }
-.cm-panel.cm-search input.cm-textfield:focus { border-color: var(--accent); }
-.cm-panel.cm-search button.cm-button { font: inherit; font-size: 12px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; cursor: pointer; }
-.cm-panel.cm-search label { font-size: 12px; color: var(--muted); }
-.cm-panel.cm-search input[type="checkbox"] { accent-color: var(--accent); }
-.cm-panel.cm-search [name="close"] { color: var(--muted); font-size: 18px; right: 8px; top: 6px; cursor: pointer; }
+.cm-editor .cm-panel.cm-search { font: 13px -apple-system, sans-serif; padding: 6px; }
+/* Beside a PDF there is little room, and the margins of the page have some. */
+@media (max-width: 560px) { .cm-editor .cm-panels-top { margin-left: -30px; margin-right: -30px; } }
+.find-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; } .find-row[hidden] { display: none; }
+.find-replace { padding: 6px 0 0 24px; }
+.cm-editor .cm-panel.cm-search input.cm-textfield { flex: 1 1 110px; min-width: 0; margin: 0; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; outline: none; }
+.cm-editor .cm-panel.cm-search input.cm-textfield:focus { border-color: var(--accent); } .cm-editor .cm-panel.cm-search input::placeholder { color: var(--faint); }
+.find-count { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; padding: 0 4px; } .find-count:empty { display: none; }
+.find-tools { display: flex; align-items: center; margin-left: auto; }
+.cm-editor .cm-panel.cm-search button { min-width: 24px; height: 24px; margin: 0; font: 13px/22px -apple-system, sans-serif; color: var(--muted); background: none; border: none; border-radius: 6px; padding: 0 5px; cursor: pointer; }
+.cm-editor .cm-panel.cm-search button:hover:not(:disabled) { color: var(--fg); background: var(--hover); }
+.cm-editor .cm-panel.cm-search button:disabled { opacity: 0.45; cursor: default; }
+.cm-editor .cm-panel.cm-search .find-option { font-size: 12px; } .cm-editor .cm-panel.cm-search .find-option[aria-pressed="true"] { color: var(--accent-ink); background: var(--hover); font-weight: 600; }
+.cm-editor .cm-panel.cm-search .find-more { min-width: 20px; font-size: 16px; } .find-more[aria-expanded="true"] { transform: rotate(90deg); }
+.cm-editor .cm-panel.cm-search .find-close { font-size: 17px; }
+.cm-editor .cm-panel.cm-search .find-word { font-size: 12px; padding: 0 8px; border: 1px solid var(--line); background: var(--bg); }
 .cm-searchMatch { background: color-mix(in srgb, var(--accent) 25%, transparent) !important; border-radius: 2px; }
 .cm-searchMatch-selected { background: color-mix(in srgb, var(--accent) 55%, transparent) !important; }
+.find-elsewhere .cm-searchMatch-selected { background: color-mix(in srgb, var(--accent) 25%, transparent) !important; }
 .cm-editor .cm-tooltip { background: var(--bg); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.18); overflow: hidden; }
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul { font: 13px -apple-system, sans-serif; padding: 4px; max-height: 240px; }
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li { padding: 4px 9px; border-radius: 6px; }

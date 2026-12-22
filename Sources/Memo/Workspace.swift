@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import PDFKit
 import SwiftUI
 
 struct Notice: Identifiable {
@@ -30,11 +31,13 @@ final class Workspace: ObservableObject {
     let search: SearchModel
     /// The PDFs beside notes.
     let documents: Documents
+    /// Finds words in the PDF that shows.
+    let documentSearch = DocumentSearch()
     private var watching: AnyCancellable?
     private var filing: Filing?
     let resources: URL
     @Published private(set) var tabs: [Tab] = []
-    @Published private(set) var activeID: UUID? { didSet { if activeID != oldValue { history = nil; showsLinkedFrom = false; cancelExport(); DispatchQueue.main.async { [weak self] in self?.active?.sendViewed() } } } }
+    @Published private(set) var activeID: UUID? { didSet { if activeID != oldValue { history = nil; showsLinkedFrom = false; cancelExport(); documentSearch.bar = false; documentSearch.look(for: .init()); DispatchQueue.main.async { [weak self] in self?.active?.sendViewed(); self?.active?.findAgain() } } } }
     /// The open note's version history, while it shows in place of the editor.
     @Published private(set) var history: HistoryModel?
     /// Asking for the name of a version to save.
@@ -115,7 +118,9 @@ final class Workspace: ObservableObject {
             if !search.query.isEmpty { search.refresh() }
         }
         documents.viewedChanged = { [weak self] in self?.active?.sendViewed() }
-        documents.changed = { [weak self] in self?.editors.values.forEach { $0.findInDocuments() } }
+        documents.changed = { [weak self] in self?.editors.values.forEach { $0.findInDocuments() }; self?.documentSearch.readMore() }
+        documentSearch.recognized = { [weak self] in self?.documents.text(of: $0) }
+        documentSearch.changed = { [weak self] in self?.active?.sendFound() }
         restore()
         links.refresh()
         filing = Filing(self)
@@ -225,6 +230,7 @@ final class Workspace: ObservableObject {
         } else if !newTab, let id = activeID, let i = tabs.firstIndex(where: { $0.id == id }), let editor = editors[id], !editor.touched {
             let before = tabs[i].path
             history = nil
+            documentSearch.look(for: .init())
             editor.close()
             editors[id] = EditorController(path: path, workspace: self, focus: focus)
             tabs[i].path = path
@@ -495,6 +501,15 @@ final class Workspace: ObservableObject {
         notify(said, action: ("Undo", { [documents] in documents.decide(heading, of: note, before) }))
     }
 
+    /// Opens the find bar: the note's, which searches the PDF beside it too, or that of a PDF that is open alone.
+    private func find() {
+        guard let active else { documentSearch.bar = true; documentSearch.focus += 1; return }
+        // Words that are selected in the PDF are looked for, as words selected in the note are.
+        let pages = sequence(first: window?.firstResponder as? NSView, next: { $0?.superview }).first { $0 is PDFView } as? PDFView
+        let chosen = pages?.currentSelection?.string.map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        active.find(chosen.flatMap { $0.count <= 100 ? $0 : nil } ?? "")
+    }
+
     // MARK: versions
 
     func showHistory() {
@@ -651,6 +666,7 @@ final class Workspace: ObservableObject {
         case .definition where !settings.value.definitions, .definitions where !settings.value.definitions: false
         case .definitions: active != nil && history == nil
         case .outline, .document, .addPDF: true
+        case .find where active == nil: shownDocument != nil
         case .closeTab: active != nil || shownDocument != nil
         case _ where command.isEditing: active != nil && history == nil // the history is only for looking
         default: !command.needsNote || active != nil
@@ -666,6 +682,7 @@ final class Workspace: ObservableObject {
 
     func perform(_ command: Command) {
         guard canPerform(command) else { return }
+        if command == .find { return find() }
         if command.isEditing { active?.perform(command.rawValue); return }
         switch command {
         case .newNote: newNote()

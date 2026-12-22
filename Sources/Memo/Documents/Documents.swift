@@ -313,6 +313,11 @@ final class Documents: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.announcing = false; self?.changed?() }
     }
     private var announcing = false
+    /// What was read from a document. If that isn't known yet, it is read, after which `changed` is called.
+    func text(of document: String) -> DocumentText? {
+        guard let known = indexes[document], known.stamp == Library.stamp(library.url(.document(document))) else { read([document]); return nil }
+        return known.index?.text
+    }
     /// Lets go of what was read for notes that aren't open any more.
     func keepOnly(for notes: [String]) {
         headings = headings.filter { notes.contains($0.key) }; linked = linked.filter { notes.contains($0.key) }

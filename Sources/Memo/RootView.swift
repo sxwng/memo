@@ -52,7 +52,7 @@ struct RootView: View {
             HStack(spacing: 0) {
                 ZStack(content: note).frame(width: max(0, space.size.width - width)).clipped()
                 if let document {
-                    DocumentPane(documents: workspace.documents, path: document, note: workspace.activeTab?.path, theme: theme).frame(width: width)
+                    DocumentPane(documents: workspace.documents, search: workspace.documentSearch, path: document, note: workspace.activeTab?.path, theme: theme).frame(width: width)
                         .overlay(alignment: .leading) { if !alone { Rectangle().fill(theme.line).frame(width: 1).overlay(DocumentGrip(total: space.size.width)) } }
                 }
             }

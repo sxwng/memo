@@ -39,6 +39,7 @@ Paste or drag in an image and it is saved in the `imgs` folder.
 | Shortcut | Does |
 | --- | --- |
 | ⌘N | New note |
+| ⌘F | Find in the note and the PDF beside it |
 | ⇧⌘F | Search all notes |
 | ⌘Y | Version history |
 | ⌘, | Settings |

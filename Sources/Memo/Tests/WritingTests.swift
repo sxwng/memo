@@ -399,8 +399,28 @@ import AppKit
         try await t.wait("the find bar", 3) { await t.count(editor, ".cm-search") == 1 }
         await t.type("one")
         t.equal(await t.count(editor, ".cm-searchMatch"), 2)
+        await t.press(("\r", 36)); await t.press(("\r", 36))
+        t.equal(await t.js(editor, "return [v.state.selection.main.from, document.querySelector('.find-count').textContent]") as? [AnyHashable], [8, "2 of 2"])
         await t.press(TestApp.escape)
         t.equal(await t.count(editor, ".cm-search"), 0)
+    },
+    test("Writing", "the find bar takes LaTeX as it is typed, has its choices, and replaces") { t in
+        let editor = try await t.open("N", "the $\\nabla f$ and Cat cat cats\n\n" + String(repeating: "more\n\n", count: 90) + "zebra")
+        @MainActor func look(_ words: String) async -> String {
+            await t.js(editor, "const f = document.querySelector('.cm-search input'); f.value = w; f.dispatchEvent(new Event('input')); await new Promise((r) => setTimeout(r, 120)); return document.querySelector('.find-count').textContent", ["w": words]) as? String ?? ""
+        }
+        @MainActor func press(_ title: String) async { await t.js(editor, "document.querySelector(`.cm-search [title^='${s}']`).click(); await new Promise((r) => setTimeout(r, 60))", ["s": title]) }
+        await t.key("f", 3, .command)
+        t.equal(await look("\\nabla"), "1 found"); t.equal(await look("cat"), "3 found")
+        await press("Match cap"); t.equal(await look("cat"), "2 found"); await press("Whole"); t.equal(await look("cat"), "1 found")
+        await press("Match cap"); await press("Whole"); await press("Pattern"); t.equal(await look("c.t"), "3 found"); t.equal(await look("c("), "Not a pattern"); await press("Pattern")
+        t.equal(await look("zebra"), "1 found"); await t.pause(100)
+        t.expect(await t.js(editor, "const r = document.querySelector('.cm-searchMatch')?.getBoundingClientRect(); return !!r && r.top > 0 && r.bottom < innerHeight") as? Bool == true, "typing scrolls to it")
+        t.equal(await t.js(editor, "return document.querySelector('.find-replace').hidden") as? Bool, true, "replacing is out of the way")
+        await look("cat"); await press("Replace"); await t.type("dog")
+        if let page = await t.pagePicture(editor) { t.save(page, "find-replace") }
+        await press("Replace all"); t.expect(await t.text(editor).hasPrefix("the $\\nabla f$ and dog dog dogs"), "replaced")
+        t.w.perform(.find); await t.press(TestApp.escape); t.equal(await t.count(editor, ".cm-search"), 0)
     },
 
     test("Saving", "a note saves by itself, during long typing too") { t in

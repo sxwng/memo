@@ -597,6 +597,143 @@ extension TestApp {
         t.expect(editor.linked.allSatisfy { $0.links.map(\.document) == ["Bio/Slides"] }, "only the slides")
     },
 
+    // MARK: finding
+    test("Documents", "Find looks in the note and the PDF beside it at once, and counts them together") { t in
+        try t.putPDF("Slides.pdf", cells)
+        let text = "A membrane here\n\n" + String(repeating: "words\n\n", count: 80) + "Last membrane\n"
+        let editor = try await t.open("N", text)
+        @MainActor func count() async -> String { await t.js(editor, "return document.querySelector('.find-count')?.textContent ?? 'closed'") as? String ?? "" }
+        @MainActor func counts(_ want: String, line: Int = #line) async throws { try await t.wait("“\(want)”, not “\(await count())”", 4, line: line) { await count() == want } }
+        @MainActor func selected() async -> Int { await t.js(editor, "return v.state.selection.main.from") as? Int ?? -1 }
+        let search = t.w.documentSearch, last = (text as NSString).range(of: "membrane", options: .backwards).location
+        t.window.setContentSize(NSSize(width: 1100, height: 560))
+        await t.key("f", 3, .command); await t.type("membrane")
+        try await counts("2 found") // no PDF is open
+        t.w.showDocument("Slides"); try await counts("6 found")
+        t.equal(search.matches.map(\.page), [1, 1, 2, 4]); t.equal(t.pageShown, 1, "opening a PDF doesn't scroll it")
+        for want in ["1 of 6", "2 of 6"] { await t.press(("\r", 36)); try await counts(want) }
+        t.equal(await selected(), last)
+        t.expect(await t.js(editor, "const r = v.coordsAtPos(v.state.selection.main.from); return r.top > 0 && r.bottom < innerHeight") as? Bool == true, "it is in view")
+        for (i, page) in [2, 2, 3, 5].enumerated() {
+            await t.press(("\r", 36)); try await counts("\(i + 3) of 6")
+            t.equal(search.at, i); t.expect(t.shows(page), "page \(page) shows"); t.equal(t.w.documents.viewed?.page, page - 1, "and is the one the bar names")
+        }
+        t.equal(await t.js(editor, "const all = [...document.querySelectorAll('.cm-search button:not(.find-word), .cm-search .find-count')].filter((e) => e.offsetWidth).map((e) => e.getBoundingClientRect()); return all.some((a, i) => all.some((b, j) => i < j && a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1)) || document.querySelector('.find-row').offsetHeight > 34") as? Bool, false, "the bar is one row, and nothing in it overlaps")
+        await t.pause(200)
+        if let picture = t.windowPicture() { t.save(picture, "find-both") }
+        await t.press(("\r", 36)); try await counts("1 of 6"); t.equal(search.at, nil); t.equal(await selected(), 2)
+        await t.click(editor, "document.querySelector('[title^=Previous]')"); try await counts("6 of 6"); t.equal(search.at, 3)
+        await t.click(editor, "document.querySelector('[title^=Previous]')"); try await counts("5 of 6")
+        // Typing in the note counts again, and closing the PDF leaves the note's.
+        await t.js(editor, "v.dispatch({changes: {from: 0, insert: 'membrane '}})"); try await counts("6 of 7")
+        t.w.hideDocument(); try await counts("2 of 3") // where the note was left
+        t.w.showDocument("Slides"); try await counts("2 of 7")
+        // Another note's bar is its own.
+        try await t.open("M", "x"); t.w.showDocument("Slides"); try await t.wait("nothing marked", 3) { search.matches.isEmpty }
+        t.w.open("N", newTab: true); try await t.wait("the first bar's words again", 3) { search.matches.count == 4 }
+        await t.key("f", 3, .command); await t.press(TestApp.escape)
+        try await t.wait("the marks to go", 3) { search.matches.isEmpty }
+        t.equal(await count(), "closed"); t.expect(await t.text(editor).hasSuffix(text), "the note is as it was")
+    },
+    test("Documents", "Find goes to the nearest page while typing, and only the PDF may have the words") { t in
+        try t.putPDF("Slides.pdf", cells)
+        let editor = try await t.open("N", "nothing here"), search = t.w.documentSearch
+        t.window.setContentSize(NSSize(width: 1100, height: 500))
+        t.w.showDocument("Slides"); try await t.wait("the viewer") { search.isOpen && t.pageShown == 1 }
+        await t.key("f", 3, .command); await t.type("sugar")
+        try await t.wait("the first page with it", 4) { search.matches.count == 2 }; await t.pause(200)
+        t.expect(t.shows(5), "page 5 shows, not \(t.pageShown); \(t.viewer!.frame) \(search.query)")
+        t.equal(search.at, nil)
+        for at in [0, 1, 0] { await t.press(("\r", 36)); try await t.wait("number \(at)", 3) { search.at == at && t.shows(at + 5) } }
+        // Typed on, it looks again from where the person was.
+        await t.js(editor, "const f = document.querySelector('.cm-search input'); f.select()"); t.viewer!.go(to: t.viewer!.document!.page(at: 0)!); await t.pause(100)
+        await t.type("c"); await t.pause(150); await t.type("el"); await t.pause(200)
+        t.equal(t.pageShown, 1, "Cell is on the first page")
+        // Return right after typing waits for the answer.
+        await t.js(editor, "const f = document.querySelector('.cm-search input'); f.value = 'chloro'; f.dispatchEvent(new Event('input')); f.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}))")
+        try await t.wait("page 6", 3) { search.at == 0 && t.shows(6) }
+        await t.js(editor, "const f = document.querySelector('.cm-search input'); f.value = 'zebra'; f.dispatchEvent(new Event('input'))"); await t.pause(200)
+        t.equal(await t.js(editor, "return document.querySelector('.find-count').textContent") as? String, "None"); t.expect(t.shows(6), "it stays")
+        // Words selected in the PDF are looked for.
+        let page = t.viewer!.document!.page(at: 5)!, chosen = page.selection(for: (page.string! as NSString).range(of: "Calvin"))
+        t.viewer!.setCurrentSelection(chosen, animate: false); t.window.makeFirstResponder(t.viewer!.documentView)
+        await t.key("f", 3, .command)
+        try await t.wait("the selected word", 3) { search.query.text == "Calvin" && search.matches.count == 1 }
+        t.equal(await t.js(editor, "return document.activeElement.value") as? String, "Calvin", "and the bar has the keyboard")
+    },
+    test("Documents", "words are found however the PDF writes them") { t in
+        @MainActor func found(_ words: String, _ page: String, matchCase: Bool = false, wholeWord: Bool = false, pattern: Bool = false, loose: Bool = false) -> [String] {
+            guard let made = DocumentSearch.pattern(.init(text: words, matchCase: matchCase, wholeWord: wholeWord, pattern: pattern), loose: loose) else { return ["not a pattern"] }
+            return PageWords(page).places(of: made) { false }.map { (page as NSString).substring(with: $0) }
+        }
+        t.equal(found("chain rule", "the chain\nrule and the Chain  Rule"), ["chain\nrule", "Chain  Rule"])
+        t.equal(found("derivative", "a deriva-\ntive"), ["deriva-\ntive"], "divided at the end of a line")
+        t.equal(found("well-known", "a well-\nknown and a well–known fact"), ["well-\nknown", "well–known"])
+        t.equal(found("field", "the electric ﬁeld"), ["ﬁeld"], "joined letters")
+        t.equal(found("Green's", "Green’s theorem"), ["Green’s"]); t.equal(found("poincare", "by Poincaré"), ["Poincaré"]); t.equal(found("naïve", "naive"), ["naive"])
+        t.equal(found("x", "𝑥 + 1"), ["𝑥"], "letters of formulas")
+        t.equal(found("a.b", "a.b acb"), ["a.b"]); t.equal(found("a.b", "a.b acb", pattern: true), ["a.b", "acb"]); t.equal(found("(", "f(x)"), ["("]); t.equal(found("(", "f(x)", pattern: true), ["not a pattern"])
+        t.equal(found("Cell", "cell Cell cells", matchCase: true), ["Cell"]); t.equal(found("cell", "cell cells (cell)", wholeWord: true), ["cell", "cell"])
+        t.equal(found("global extrema", "Globalextrema of f"), []); t.equal(found("global extrema", "Globalextrema of f", loose: true), ["Globalextrema"], "in a PDF without spaces")
+        t.equal(found("x*", "abc", pattern: true), [], "nothing isn't found")
+        t.equal(found("b", "🙂 a b"), ["b"])
+    },
+    test("Documents", "what is found is marked where it is, on turned and recognized pages too") { t in
+        try t.putPDF("Slides.pdf", cells)
+        // The same page, turned as a scanner may leave it, and cropped.
+        let turned = PDFDocument(data: pdf([cells[1]]))!; turned.page(at: 0)!.rotation = 90; turned.page(at: 0)!.setBounds(CGRect(x: 20, y: 30, width: 600, height: 370), for: .cropBox)
+        turned.write(to: t.file("Turned.pdf")); t.library.refresh()
+        try await t.open("N", "x")
+        for (name, number) in [("Slides", 1), ("Turned", 0)] {
+            t.w.showDocument(name, page: number)
+            t.w.documentSearch.look(for: .init(text: "double layer"))
+            try await t.wait("it in \(name)", 4) { t.w.documentSearch.matches.count == 1 && t.viewer?.document?.page(at: number)?.string?.contains("double") == true }
+            await t.pause(400)
+            let view = t.viewer as! PagesView, page = view.document!.page(at: number)!, box = view.convert(t.w.documentSearch.boxes(t.w.documentSearch.matches[0], on: page)[0], from: page)
+            guard let picture = t.windowPicture() else { t.expect(false, "no picture"); return }
+            t.save(picture, "find-\(name)")
+            // How much of the box, and of the same box beside it, has the color of the marks.
+            @MainActor func tinted(_ rect: NSRect) -> Double {
+                let place = view.convert(rect, to: nil), scale = Double(picture.pixelsWide) / t.window.frame.width; var seen = 0, all = 0
+                for x in stride(from: place.minX + 1, to: place.maxX - 1, by: 2) { for y in stride(from: place.minY + 1, to: place.maxY - 1, by: 2) {
+                    guard let color = picture.colorAt(x: Int(x * scale), y: picture.pixelsHigh - 1 - Int(y * scale))?.usingColorSpace(.sRGB) else { continue }
+                    all += 1; if color.blueComponent - color.greenComponent > 0.04 { seen += 1 }
+                } }
+                return all == 0 ? -1 : Double(seen) / Double(all)
+            }
+            let away = box.width > box.height ? box.offsetBy(dx: 0, dy: box.height * 3) : box.offsetBy(dx: box.width * 3, dy: 0)
+            t.expect(tinted(box) > 0.6 && tinted(away) < 0.05, "\(name): \(tinted(box)) there, \(tinted(away)) beside it")
+        }
+    },
+    test("Documents", "words in a scan are found where they are", alone: true) { t in
+        try t.putPDF("Scan.pdf", cells, picture: true)
+        try await t.open("N", "no headings"); t.w.showDocument("Scan")
+        let search = t.w.documentSearch
+        search.look(for: .init(text: "diffusion"))
+        try await t.wait("the pages to be read", 120) { search.matches.count == 2 }
+        t.equal(search.matches.map(\.page), [2, 3])
+        // Where the same words are in the PDF that has them as text.
+        let page = PDFDocument(data: pdf([cells[2]]))!.page(at: 0)!, real = page.selection(for: (page.string! as NSString).range(of: "Diffusion"))!.bounds(for: page)
+        let box = search.boxes(search.matches[0], on: t.viewer!.document!.page(at: 2)!).first ?? .zero
+        t.expect(abs(box.minX - real.minX) < 12 && abs(box.maxX - real.maxX) < 12 && abs(box.midY - real.midY) < 10, "\(box), not \(real)")
+    },
+    test("Documents", "a PDF that is open alone has its own find bar") { t in
+        try t.putPDF("Slides.pdf", cells)
+        t.expect(!t.w.canPerform(.find), "nothing to find in")
+        t.w.showDocument("Slides"); try await t.wait("the viewer") { t.w.documentSearch.isOpen }
+        await t.key("f", 3, .command); t.expect(t.w.documentSearch.bar, "it opens")
+        try await t.wait("the cursor in it", 3) { t.window.firstResponder is NSText }
+        await t.type("cell"); let search = t.w.documentSearch
+        try await t.wait("what is found", 3) { search.matches.count == 3 }
+        await t.press(("\r", 36)); t.equal(search.at, 0); await t.press(("\r", 36)); t.equal(search.at, 1)
+        await t.pause(200); if let picture = t.windowPicture() { t.save(picture, "find-alone") }
+        search.step(-1); search.step(-1); t.equal(search.at, 2, "round to the last"); let last = search.matches[2], place = t.viewer!.convert(search.boxes(last, on: t.viewer!.document!.page(at: last.page)!)[0], from: t.viewer!.document!.page(at: last.page)!)
+        t.expect(last.page == 3 && t.viewer!.bounds.contains(place), "which shows: \(last) \(place)")
+        await t.press(TestApp.escape); t.expect(!search.bar && search.matches.isEmpty, "Escape closes it")
+        await t.key("f", 3, .command); await t.pause(100); await t.type("cell"); try await t.open("N", "x")
+        t.expect(!search.bar && search.matches.isEmpty, "and so does opening a note")
+    },
+
     // MARK: adding, moving, removing
     test("Documents", "a PDF dropped on a note is copied to its folder and opens beside it") { t in
         let source = t.folder.appendingPathComponent("Week 1.pdf")

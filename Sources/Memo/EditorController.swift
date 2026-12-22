@@ -130,6 +130,13 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
             if body["type"] as? String == "unlink" { workspace.unlink(heading, of: path, from: document) }
             else if body["type"] as? String == "unpin" { workspace.unpin(heading, of: path, from: document) }
             else if let page = body["page"] as? Int { workspace.pin(heading, of: path, to: document, page: page, y: body["y"] as? Double) }
+        case "find":
+            guard workspace.active === self else { break }
+            workspace.documentSearch.look(for: .init(text: text, matchCase: body["matchCase"] as? Bool ?? false, wholeWord: body["wholeWord"] as? Bool ?? false, pattern: body["pattern"] as? Bool ?? false),
+                                          asked: body["id"] as? Int ?? 0, reveal: body["reveal"] as? Bool ?? false)
+        case "findGo":
+            guard workspace.active === self, body["id"] as? Int == workspace.documentSearch.asked else { break }
+            if body["nearest"] as? Bool == true { workspace.documentSearch.goToNearest() } else { workspace.documentSearch.go(to: body["at"] as? Int) }
         case "panel":
             if let kind = body["kind"] as? String { workspace.showsDefinitions = kind == "definitions" }
             if let width = body["width"] as? Int { workspace.panelWidth = width }
@@ -162,6 +169,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
             findInDocuments()
             sentViewed = nil
             sendViewed()
+            findAgain()
             if let place { show(place) }
             if focus != nil { web.window?.makeFirstResponder(web) }
         }
@@ -207,6 +215,18 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         guard viewed != sentViewed else { return }
         sentViewed = viewed
         call("memo.setViewed(place)", ["place": viewed.map { ["path": $0.document, "name": Ref.document($0.document).name, "page": $0.page, "pages": $0.label, "y": $0.y as Any? ?? NSNull()] as [String: Any] } ?? NSNull()])
+    }
+    /// Opens the find bar, to look for `words` if there are any.
+    func find(_ words: String) {
+        web.window?.makeFirstResponder(web)
+        call("memo.find(words)", ["words": words])
+    }
+    /// Has the page say what its find bar looks for, if that is open, once the PDF beside it may be another one.
+    func findAgain() { if isReady, workspace.active === self { call("memo.findAgain()") } }
+    /// How many places the find bar's words are in the PDF beside the note, and which of them shows, or null without a PDF.
+    func sendFound() {
+        let search = workspace.documentSearch
+        call("memo.found(state)", ["state": search.isOpen ? ["id": search.asked, "count": search.matches.count, "at": search.at ?? -1] as [String: Any] : NSNull()])
     }
     private var sentViewed: Documents.Viewed?
     /// Goes to a heading a PDF's pencil stands for.

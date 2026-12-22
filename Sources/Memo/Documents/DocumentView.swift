@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct DocumentPane: View {
     @EnvironmentObject var workspace: Workspace
     @ObservedObject var documents: Documents
+    @ObservedObject var search: DocumentSearch
     var path: String, note: String?, theme: Theme
     @StateObject private var state = DocumentState()
 
@@ -49,6 +50,7 @@ struct DocumentPane: View {
                 IconButton(symbol: "xmark", help: "Close PDF", theme: theme, size: 11) { workspace.hideDocument() }
             }
             .padding(.leading, 12).padding(.trailing, 6).frame(height: 32).ruled(.bottom, theme)
+            if search.bar, note == nil { DocumentFindBar(search: search, theme: theme) }
             ZStack {
                 DocumentPages(state: state, documents: documents, url: workspace.library.url(.document(path)), path: path, note: note, stamp: Library.stamp(workspace.library.url(.document(path))), target: documents.target, theme: theme,
                               marks: note.map { HeadingMark.all(documents.linked[$0] ?? [], in: path) } ?? [], headings: note.flatMap { documents.headings[$0] } ?? [], workspace: workspace)
@@ -57,6 +59,41 @@ struct DocumentPane: View {
         }
         .background(theme.side)
         .accessibilityElement(children: .contain).accessibilityLabel("PDF: \(name)")
+    }
+}
+
+/// The find bar of a PDF that is open alone. Beside a note, the bar in the note searches both.
+private struct DocumentFindBar: View {
+    @ObservedObject var search: DocumentSearch
+    var theme: Theme
+    @State private var query = DocumentSearch.Query()
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        HStack(spacing: 2) {
+            TextField("Find", text: $query.text, prompt: Text("")).textFieldStyle(.plain).font(.system(size: 13)).focused($typing)
+                .overlay(alignment: .leading) { if query.text.isEmpty { Text("Find").font(.system(size: 13)).foregroundStyle(theme.muted).allowsHitTesting(false).accessibilityHidden(true) } }
+                .onKeyPress(keys: [.return]) { press in search.step(press.modifiers.contains(.shift) ? -1 : 1); return .handled }
+                .onExitCommand { search.bar = false }
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(theme.page, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(typing ? theme.accent : theme.line))
+                .padding(.trailing, 6)
+            if !query.text.isEmpty {
+                Text(search.matches.isEmpty ? "None" : search.at.map { "\($0 + 1) of \(search.matches.count)" } ?? "\(search.matches.count) found")
+                    .font(.system(size: 12)).monospacedDigit().foregroundStyle(theme.muted).fixedSize().padding(.trailing, 4)
+            }
+            IconButton(symbol: "arrow.up", help: "Previous", theme: theme, size: 11) { search.step(-1) }.disabled(search.matches.isEmpty)
+            IconButton(symbol: "arrow.down", help: "Next", theme: theme, size: 11) { search.step(1) }.disabled(search.matches.isEmpty)
+            IconButton(symbol: "textformat", help: "Match capitals", theme: theme, size: 12, on: query.matchCase) { query.matchCase.toggle() }
+            IconButton(symbol: "textformat.abc.dottedunderline", help: "Whole words", theme: theme, size: 12, on: query.wholeWord) { query.wholeWord.toggle() }
+            IconButton(symbol: "asterisk", help: "Pattern (regular expression)", theme: theme, size: 11, on: query.pattern) { query.pattern.toggle() }
+            IconButton(symbol: "xmark", help: "Close", theme: theme, size: 11) { search.bar = false }
+        }
+        .padding(.leading, 12).padding(.trailing, 6).frame(height: 38).ruled(.bottom, theme)
+        .onAppear { typing = true }
+        .onChange(of: search.focus) { typing = true }
+        .onChange(of: query) { search.look(for: query, reveal: true) }
     }
 }
 
@@ -110,7 +147,7 @@ final class DocumentState: ObservableObject {
 }
 
 /// The pages themselves.
-private struct DocumentPages: NSViewRepresentable {
+struct DocumentPages: NSViewRepresentable {
     var state: DocumentState, documents: Documents
     var url: URL, path: String, note: String?, stamp: Date?
     var target: Documents.Target?
@@ -125,12 +162,18 @@ private struct DocumentPages: NSViewRepresentable {
         view.minScaleFactor = 0.1; view.maxScaleFactor = 8
         view.delegate = context.coordinator
         view.clipsToBounds = true
+        view.pageOverlayViewProvider = view
         view.unregisterDraggedTypes() // files dropped here belong to the note
         context.coordinator.watch(view)
         return frame
     }
+    static func dismantleNSView(_ frame: PagesFrame, coordinator: Coordinator) {
+        let view = frame.pages, search = view.search
+        DispatchQueue.main.async { search?.closed(view) } // not while the window is being drawn
+    }
     func updateNSView(_ frame: PagesFrame, context: Context) {
         let view = frame.pages
+        view.search = workspace.documentSearch
         view.backgroundColor = NSColor(theme.side)
         view.headings = headings
         frame.strip = note == nil ? 0 : Pencil.strip
@@ -175,7 +218,11 @@ private struct DocumentPages: NSViewRepresentable {
                     view.document = pdf
                     let state = pages.state
                     state.fit()
-                    DispatchQueue.main.async { state.isBroken = pdf == nil; state.note(view) } // not while the window is being drawn
+                    let search = pages.workspace.documentSearch, path = pages.path, url = pages.url, stamp = pages.stamp
+                    DispatchQueue.main.async { // not while the window is being drawn
+                        state.isBroken = pdf == nil; state.note(view)
+                        if let view = view as? PagesView, view.document === pdf { search.opened(path, url, stamp, in: view) }
+                    }
                     if let scroll = view.documentView?.enclosingScrollView {
                         let clip = scroll.contentView
                         scroll.autohidesScrollers = true // no empty track along the bottom

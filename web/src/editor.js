@@ -4,7 +4,6 @@ import { EditorView, Decoration, keymap, placeholder, dropCursor } from "@codemi
 import { syntaxHighlighting, indentUnit, bracketMatching, syntaxTree, ensureSyntaxTree } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
 import { history, isolateHistory, defaultKeymap, historyKeymap, undo, redo, selectAll, insertNewlineAndIndent } from "@codemirror/commands";
-import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 import { memoMarkdown, readFence, readTag, dedent, runnable, embedded, counts } from "./syntax.js";
 import { preview, blocksIn, placeCell, dropCell, cellPlaces, commitCell, showLine, showHeading, usesHere, codeLook, ownEquations } from "./preview.js";
@@ -21,6 +20,7 @@ import { autoMath, mathBefore } from "./automath.js";
 import { replaced, replacementBefore, setReplacements } from "./replace.js";
 import { folds, foldHere, foldAll } from "./folds.js";
 import { linkedHeadings, setLinked, setViewed, placeOf, fillPages } from "./documents.js";
+import { findBar, openFind, foundInPDF, findAgain } from "./find.js";
 import { embedHTML, focusWhenShown, leaveBlock } from "./embed.js";
 import { pictures, setDrawers, resetPictures, setPicturesOn, pictureSaved } from "./pictures.js";
 import { graphPicture, setGraphTyping } from "./graph.js";
@@ -403,13 +403,13 @@ function makeState(text) {
       replaced,
       autocompletion({ override: [noteLinks, tagNames, highlightColors], icons: false, addToOptions: [{ position: 20, render: colorBlock }, { position: 21, render: equationPicture }], optionClass: (o) => (o.unnamed ? "unnamed" : "") }),
       codeScroll,
-      keymap.of([...completionKeymap, ...keys, ...searchKeymap, ...historyKeymap, ...standard]),
+      keymap.of([...completionKeymap, ...keys, ...historyKeymap, ...standard]),
       memoMarkdown,
       syntaxHighlighting(classHighlighter),
       bracketMatching({ brackets: "()[]{}", renderMatch: (m, s) => (inCode(s, m.start.from) ? [matchMark.range(m.start.from, m.start.to), ...(m.end ? [matchMark.range(m.end.from, m.end.to)] : [])] : []) }),
       preview,
       linkedHeadings,
-      search({ top: true }),
+      findBar,
       dropCursor(),
       placeholder("Start writing…"),
       EditorView.lineWrapping,
@@ -507,7 +507,7 @@ const COMMANDS = {
   fold: foldHere, foldAll,
   table: command.insertTable, codeBlock: (v) => command.insertCode(codeLanguage)(v), terminal: command.insertCode("terminal"), graph: insertEmbed("graph"), diagram: insertEmbed("diagram"), definition,
   runBlock: () => runHere(false), runAll,
-  find: (v) => { openSearchPanel(v); return true; },
+  find: (v) => openFind(v),
   undo, redo, selectAll,
 };
 for (const id of [...HIGHLIGHTS.map((h) => h.id), "none"]) COMMANDS["highlight-" + id] = (v) => command.highlight(v, id);
@@ -558,6 +558,11 @@ window.memo = {
   setViewed(place) { setViewed(view, place); },
   /** Goes to the heading that a pencil in the PDF viewer stands for. */
   goToLinked(heading, nth) { const at = placeOf(view.state.doc, heading, nth); if (at != null) showLine(view, at); },
+  /** Opens the find bar, to look for these words if there are any. */
+  find(words) { card.close(); commitCell(); return openFind(view, words); },
+  /** What the find bar looks for is in the PDF beside the note {count} times, and `at` is the one gone to; null without a PDF. */
+  found(state) { foundInPDF(state); },
+  findAgain() { findAgain(); },
   /** Goes to the heading that is number `i` in the outline. */
   goToHeading(i) { return outline.go(i); },
   /** The tags in use in all notes, to suggest. */

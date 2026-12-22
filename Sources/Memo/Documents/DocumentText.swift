@@ -3,8 +3,9 @@ import PDFKit
 import Vision
 
 /// A line of a page: what it says, how far down the page it starts (0 is the top, 1 the bottom), how high it is, and the
-/// size of its type, which is 0 when the words were read from a picture.
-struct DocumentLine: Codable, Equatable { var text: String, y: Double, height: Double, size: Double }
+/// size of its type, which is 0 when the words were read from a picture. Of those, `edges` says where each word starts and
+/// ends across the page, from 0 to 1, two numbers for each part between spaces.
+struct DocumentLine: Codable, Equatable { var text: String, y: Double, height: Double, size: Double; var edges: [Double]? }
 
 struct DocumentPage: Codable, Equatable {
     /// The number printed on it, when the PDF says; otherwise its place in the PDF.
@@ -29,7 +30,7 @@ struct DocumentText: Codable, Equatable {
 /// is read only once.
 final class DocumentReader {
     /// Raised when reading changes, so that files kept from before are read again.
-    private static let edition = 2
+    private static let edition = 3
     static var cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent(Bundle.main.bundleIdentifier ?? "Memo", isDirectory: true).appendingPathComponent("documents", isDirectory: true)
 
@@ -131,7 +132,11 @@ final class DocumentReader {
         try VNImageRequestHandler(cgImage: picture).perform([request])
         return (request.results ?? []).compactMap { found in
             guard let best = found.topCandidates(1).first else { return nil }
-            return DocumentLine(text: best.string, y: 1 - found.boundingBox.maxY, height: found.boundingBox.height, size: 0)
+            let edges = best.string.split(separator: " ", omittingEmptySubsequences: false).flatMap { word -> [Double] in
+                let box = (word.isEmpty ? nil : try? best.boundingBox(for: word.startIndex..<word.endIndex))?.boundingBox ?? found.boundingBox
+                return [box.minX, box.maxX]
+            }
+            return DocumentLine(text: best.string, y: 1 - found.boundingBox.maxY, height: found.boundingBox.height, size: 0, edges: edges)
         }.sorted { $0.y < $1.y }
     }
     static func picture(of page: PDFPage, scale: CGFloat, grey: Bool = false) -> CGImage? {
