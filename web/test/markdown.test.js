@@ -112,8 +112,8 @@ test("tables: uneven rows, alignment, code and round trips", () => {
 });
 
 test("every language is known by its usual names", () => {
-  for (const [name, id] of [["python", "python"], ["py", "python"], ["Python", "python"], ["java", "java"], ["c++", "cpp"], ["cpp", "cpp"], ["js", "javascript"], ["javascript", "javascript"], ["html", "html"], ["css", "css"], ["r", "r"], ["R", "r"], ["python title=x", "python"]]) assert.equal(runnable(name)?.id, id, name);
-  for (const name of ["", "json", "bash", "nonsense"]) assert.equal(runnable(name), null, name);
+  for (const [name, id] of [["python", "python"], ["py", "python"], ["Python", "python"], ["java", "java"], ["c++", "cpp"], ["cpp", "cpp"], ["js", "javascript"], ["javascript", "javascript"], ["html", "html"], ["css", "css"], ["c", "c"], ["ts", "typescript"], ["TypeScript", "typescript"], ["sql", "sql"], ["sqlite", "sql"], ["swift", "swift"], ["rb", "ruby"], ["ruby", "ruby"], ["r", "r"], ["R", "r"], ["python title=x", "python"]]) assert.equal(runnable(name)?.id, id, name);
+  for (const name of ["", "json", "bash", "h", "nonsense"]) assert.equal(runnable(name), null, name);
   assert.ok(codeLanguage("json"));
   assert.equal(dedent("    a\n      b\n\nc", 4), "a\n  b\n\nc");
 });

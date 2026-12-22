@@ -111,7 +111,8 @@ struct Settings: Codable, Equatable {
 
     static let lastUsed = "last"
     /// The languages a new code block can have. The page's list is RUNNABLE in syntax.js.
-    static let codeLanguages: [(id: String, label: String)] = [("python", "Python"), ("java", "Java"), ("cpp", "C++"), ("javascript", "JavaScript"), ("r", "R"), ("html", "HTML"), ("css", "CSS")]
+    static let codeLanguages: [(id: String, label: String)] = [("python", "Python"), ("java", "Java"), ("c", "C"), ("cpp", "C++"), ("javascript", "JavaScript"), ("typescript", "TypeScript"),
+        ("html", "HTML"), ("css", "CSS"), ("r", "R"), ("sql", "SQL"), ("swift", "Swift"), ("ruby", "Ruby")]
     static let codeIdleChoices = [30, 60, 120, 0], pdfTextSizes = 9...14
     static let versionMinuteChoices = [5, 10, 30, 60, 0], versionLimitChoices = [25, 50, 100, 200, 0]
 
@@ -242,7 +243,7 @@ final class SettingsStore: ObservableObject {
         looks += 1
         let look = looks, chosen = value.programs
         Task.detached { [weak self] in
-            let missing = Toolchain.installable.map(\.id).filter { Toolchain.shared.find($0, chosen: chosen[$0]) == nil }
+            let missing = Toolchain.needing.map(\.id).filter { Toolchain.shared.find($0, in: chosen) == nil }
             await MainActor.run { [weak self] in
                 guard let self, look == looks, missing != self.missing else { return }
                 self.missing = missing

@@ -116,6 +116,146 @@ import PDFKit
         r = try await c.run("javascript", "require('os').EOL.length")
         t.equal(r.result, "1")
     },
+    test("Code", "C: includes, functions, structs and typedefs carry over") { t in
+        let c = t.session()
+        var r = try await c.run("c", "#include <stdio.h>\n#include <math.h>\nstruct point { int x, y; };\ntypedef struct { double re; } num;\n#define N 3\nint sq(int n) { return n * n; }")
+        t.expect(r.ok, r.all)
+        r = try await c.run("c", "struct point p = {1, 2};\nnum z = {2.5};\nint *q = &p.y;\nint class = N;\nprintf(\"%d %d %.1f %d %.0f\\n\", sq(p.x + 3), *q, z.re, class, sqrt(16));")
+        t.equal(r.out, "16 2 2.5 3 4\n", "real C, where class is only a name: \(r.all)")
+        r = try await c.run("c", "struct point flip(struct point p) { struct point r = {p.y, p.x}; return r; }\nint main(void) {\n  struct point a = flip((struct point){5, 6});\n  printf(\"%d\\n\", a.x);\n  return 0;\n}")
+        t.equal(r.out, "6\n", "a whole program: \(r.all)")
+        r = try await c.run("c", "typedef struct { int im; } num;\nnum w = {7};\nprintf(\"%d\", w.im);")
+        t.equal(r.out, "7", "a typedef can be written again: \(r.all)")
+        r = try await c.run("cpp", "sq(2);")
+        t.expect(!r.ok, "C++ blocks are apart from C blocks")
+    },
+    test("Code", "C: errors, crashes and input") { t in
+        let c = t.session()
+        var r = try await c.run("c", "#include <stdio.h>\nint a = missing;")
+        t.expect(!r.ok && r.error.contains("Line 2: int a = missing;"), r.error)
+        r = try await c.run("c", "int *p = 0;\n*p = 1;")
+        t.expect(!r.ok && r.error.contains("crashed"), r.error)
+        let id = c.start("c", "#include <stdio.h>\nint n;\nprintf(\"how many? \");\nscanf(\"%d\", &n);\nprintf(\"%d\\n\", n + 1);")
+        try await t.wait("the question", 20) { c.results[id]?.out == "how many? " }
+        c.session.input("41")
+        t.equal(try await c.finish(id).out, "how many? 42\n")
+    },
+    test("Code", "TypeScript: types, enums, variables, await and errors") { t in
+        let c = t.session()
+        var r = try await c.run("typescript", "import { basename } from 'path'\nimport type { Stats } from 'fs'\ninterface Pet { name: string }\nconst pet: Pet = { name: 'Rex' }\nfunction first<T>(list: T[]): T { return list[0] }")
+        t.expect(r.ok && r.result.isEmpty, r.all)
+        r = try await c.run("typescript", "console.log(basename('/a/b.ts'), pet.name)\nfirst<number>([4, 5]) as number")
+        t.equal([r.out, r.result], ["b.ts Rex\n", "4"], r.all)
+        r = try await c.run("typescript", "const pet: number = await Promise.resolve(2)\npet * 2")
+        t.equal(r.result, "4", "const can be run again, and await works")
+        r = try await c.run("typescript", "enum Color {\n  red,\n  green,\n}\ninterface Gone {\n  a: number\n}\nconsole.log(Color[1])\nthrow new Error('oops')")
+        t.expect(r.out == "green\n" && r.error.contains("oops") && r.error.contains("line 9"), "the block's own lines, though enums add code: \(r.all)")
+        r = try await c.run("typescript", "let a = 1\nlet = : 3")
+        t.expect(!r.ok && r.error.contains("SyntaxError") && r.error.contains("line 2: let = : 3"), r.error)
+        r = try await c.run("typescript", "null!.x")
+        t.expect(!r.ok && r.error.contains("TypeError"), r.error)
+        r = try await c.run("javascript", "typeof pet")
+        t.equal(r.result, "'undefined'", "JavaScript blocks are apart")
+        r = try await c.run("javascript", "let n: number = 1")
+        t.expect(!r.ok && r.error.contains("SyntaxError"), "and don't take types")
+    },
+    test("Code", "SQL: tables, queries and changes") { t in
+        let c = t.session()
+        var r = try await c.run("sql", "-- a; comment\nCREATE TABLE pets (name TEXT, age INTEGER, note TEXT);\nINSERT INTO pets VALUES ('Rex; <b>', 3, NULL), ('Tom', 12, 'é🙂');")
+        t.expect(r.ok && r.html.isEmpty && r.result == "2 rows changed", r.all)
+        r = try await c.run("sql", "SELECT name, age, note FROM pets ORDER BY age DESC;\n/* and */ select count(*) as n from pets")
+        t.expect(r.ok && r.html.contains("Rex; &lt;b&gt;") && r.html.contains("é🙂") && r.html.contains(">NULL<"), "tables carry over: \(r.html)")
+        t.equal(r.html.components(separatedBy: "<table").count, 3, "one table for each query")
+        t.expect(r.html.contains("<th style=\"text-align:left\">name") && r.html.contains("<th>age</th>") && r.html.contains("<td>12</td>"), "numbers line up at the right: \(r.html)")
+        r = try await c.run("sql", "SELECT * FROM pets WHERE age > 99")
+        t.expect(r.html.contains("No rows") && r.html.contains("name"), r.html)
+        r = try await c.run("sql", "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) SELECT i FROM n")
+        t.expect(r.html.contains("<td>500</td>") && !r.html.contains("<td>501</td>") && r.html.contains("Only the first 500"), "long answers are cut")
+        r = try await c.run("sql", ".headers on\n.tables\n.schema pets")
+        t.expect(r.ok && r.result.hasPrefix("pets") && r.result.contains("CREATE TABLE pets"), r.all)
+        t.expect((try await c.run("sql", "SELECT 1; SELECT 2;")).html.contains("<td>2</td>"), "every statement runs")
+        t.expect((try await t.session().run("sql", "SELECT * FROM pets")).error.contains("no such table"), "each note has its own")
+    },
+    test("Code", "SQL: errors name their line, and files are kept beside the note") { t in
+        try t.put("Data/N.md", "x")
+        let c = t.session("Data")
+        var r = try await c.run("sql", "CREATE TABLE a (x UNIQUE);\nINSERT INTO a VALUES (1);\n\nSELECT x,\n  nope FROM a;")
+        t.expect(!r.ok && r.error.contains("Line 5: nope FROM a;") && r.error.contains("no such column: nope"), r.error)
+        r = try await c.run("sql", "INSERT INTO a VALUES (2);\nINSERT INTO a VALUES (1);")
+        t.expect(!r.ok && r.error.contains("Line 2") && r.error.contains("UNIQUE"), r.error)
+        r = try await c.run("sql", "SELECT 1;\n.import x.csv y")
+        t.expect(!r.ok && r.error.contains(".import isn't available"), r.error)
+        r = try await c.run("sql", ".open class.db\nCREATE TABLE b (y);\nINSERT INTO b VALUES (7);")
+        t.expect(r.ok && t.has("Data/class.db"), r.all)
+        r = try await t.session("Data").run("sql", ".open class.db\nSELECT y FROM b")
+        t.expect(r.html.contains("<td>7</td>"), "the file is there next time: \(r.all)")
+    },
+    test("Code", "Swift: variables, functions, types and values carry over") { t in
+        let c = t.session()
+        var r = try await c.run("swift", "import Foundation\nvar x = 5\nstruct Pet { var name: String }\nfunc sq(_ n: Int) -> Int { n * n }\nextension Int { var twice: Int { self * 2 } }", cell: "one")
+        t.expect(r.ok && r.all.contains("result= "), "a definition shows nothing: \(r.all)")
+        r = try await c.run("swift", "x += 1\nvar pets = [Pet(name: \"Rex\")]\nprint(sq(x), String(format: \"%.1f\", 2.0))\npets[0]")
+        t.equal([r.out, r.result], ["36 2.0\n", "Pet(name: \"Rex\")"], r.all)
+        r = try await c.run("swift", "func sq(_ n: Int) -> Int { -n }\nfunc sq(_ s: String) -> String { s + s }\nlet x = \"text\"\nsq(3)")
+        t.equal(r.result, "-3", r.all)
+        r = try await c.run("swift", "print(x, sq(2), sq(\"a\"), 4.twice, pets.count)\nx == \"text\"")
+        t.equal([r.out, r.result], ["text -2 aa 8 1\n", "true"], "the later ones are used from then on: \(r.all)")
+        r = try await c.run("swift", "struct Pet { var name: String }\nextension Int { var twice: Int { self + self + 1 } }", cell: "one")
+        t.equal(try await c.run("swift", "[4.twice, pets.count]").result, "[9, 1]", "a block with an extension can be edited and run again: \(r.all)")
+        r = try await c.run("swift", "let list = [3, 1, 2]\nlist\n    .sorted()\n    .map { $0 * 10 } // tens\n")
+        t.equal(r.result, "[10, 20, 30]", r.all)
+        r = try await c.run("swift", "pets.append(Pet(name: \"Tom\"))")
+        t.expect(!r.ok && r.error.contains("Run the block that makes it again"), "a value of the earlier Pet: \(r.error)")
+        t.expect(try await c.run("swift", "var pets = [Pet(name: \"Rex\")]").ok, "made again")
+        r = try await c.run("swift", "pets.append(Pet(name: \"(\\\"Tom\\\") // {\"))\npets.count")
+        t.equal(r.result, "2", r.all)
+        r = try await c.run("swift", "func later() async throws -> Int { try await Task.sleep(nanoseconds: 1_000_000); return 3 }\nlet n = try await later()\nprint(\"waited\", n)")
+        t.equal(r.out, "waited 3\n", "await works: \(r.all)")
+        t.equal(try await c.run("swift", "pets.count").result, "2", "and the session goes on")
+    },
+    test("Code", "Swift: errors, exit, crashes and input") { t in
+        let c = t.session()
+        var r = try await c.run("swift", "let kept = 7\nlet a = 1\nlet b: Int = a + missing")
+        t.expect(!r.ok && r.error.contains("Line 3: let b: Int = a + missing") && r.error.contains("missing"), r.error)
+        r = try await c.run("swift", "let kept = 7\nstruct Bad: Error { var code = 1 }\nfunc fail() throws { throw Bad() }")
+        t.expect(r.ok, r.all)
+        r = try await c.run("swift", "print(\"before\")\ntry fail()\nprint(\"after\")")
+        t.expect(!r.ok && r.out == "before\n" && r.error == "Uncaught error: Bad(code: 1)", r.all)
+        r = try await c.run("swift", "import Foundation\nexit(0)")
+        t.expect(r.ok, "leaving quietly isn't an error: \(r.all)")
+        let id = c.start("swift", "print(\"who? \", terminator: \"\")\nlet name = readLine() ?? \"\"\nprint(\"hi\", name, kept)")
+        try await t.wait("the question", 20) { c.results[id]?.out == "who? " }
+        c.session.input("Ada")
+        t.equal(try await c.finish(id).out, "who? hi Ada 7\n", "variables survive errors and exit")
+        r = try await c.run("swift", "let none: [Int] = []\nprint(none[0])")
+        t.expect(!r.ok && r.err.contains("Index out of range") && r.error.contains("ended unexpectedly"), r.all)
+        t.equal(try await c.run("swift", "1 + 1").result, "2", "it starts again after a crash")
+    },
+    test("Code", "Ruby: variables, methods, values, errors and input") { t in
+        try t.put("Data/N.md", "x"); try t.put("Data/helper.rb", "HELP = 'helped'\n")
+        let c = t.session("Data")
+        var r = try await c.run("ruby", "x = [3, 1]\ndef sq(n)\n  n * n\nend")
+        t.expect(r.ok && r.result.isEmpty, "a definition shows nothing: \(r.all)")
+        r = try await c.run("ruby", "puts \"é🙂 #{sq(3)}\"\nx.sort")
+        t.equal([r.out, r.result], ["é🙂 9\n", "[1, 3]"])
+        r = try await c.run("ruby", "x.each { |i| print i }")
+        t.equal([r.out, r.result], ["31", ""], "nor does a loop")
+        t.equal(try await c.run("ruby", "x.map { |i| i + 1 }").result, "[4, 2]")
+        t.equal(try await c.run("ruby", "require_relative 'helper'\nrequire 'json'\nJSON.dump(HELP)").result, "\"\\\"helped\\\"\"")
+        r = try await c.run("ruby", "def bad\n  nil.nope\nend\nbad")
+        t.expect(!r.ok && r.error.hasPrefix("NoMethodError") && r.error.contains("line 2") && r.error.contains("line 4") && !r.error.contains("kernel.rb"), r.error)
+        r = try await c.run("ruby", "y = (1 +")
+        t.expect(!r.ok && r.error.contains("SyntaxError"), r.error)
+        r = try await c.run("ruby", "require 'no_such_gem_here'")
+        t.expect(!r.ok && r.error.contains("gem install no_such_gem_here"), r.error)
+        t.expect((try await c.run("ruby", "exit")).ok, "leaving quietly isn't an error")
+        r = try await c.run("ruby", "if __FILE__ == $0\n  puts 'main'\nend")
+        t.equal(r.out, "main\n")
+        let id = c.start("ruby", "print 'who? '\nname = gets.chomp\nputs \"hi #{name} #{x.size}\"")
+        try await t.wait("the question") { c.results[id]?.prompts.count == 1 }
+        c.session.input("Ada")
+        t.equal(try await c.finish(id).out, "who? hi Ada 2\n", "variables survive errors and exit")
+    },
     test("Code", "R: libraries, variables, plots and errors") { t in
         let c = t.session()
         var r = try await c.run("r", "library(stats)\nx <- c(1, 2, 6)")
@@ -142,7 +282,7 @@ import PDFKit
     },
     test("Code", "empty, blank and comment-only blocks are fine") { t in
         let c = t.session()
-        for (language, comment) in [("python", "# note"), ("java", "// note"), ("cpp", "// note"), ("javascript", "// note"), ("r", "# note")] {
+        for (language, comment) in [("python", "# note"), ("java", "// note"), ("cpp", "// note"), ("c", "// note"), ("javascript", "// note"), ("typescript", "// note"), ("r", "# note"), ("sql", "-- note"), ("swift", "// note"), ("ruby", "# note")] {
             for code in ["", "\n  \n", comment] {
                 let r = try await c.run(language, code)
                 t.expect(r.ok && r.out.isEmpty && r.error.isEmpty, "\(language) \(code.debugDescription): \(r.all)")
@@ -163,10 +303,12 @@ import PDFKit
     test("Code", "Stop ends endless code in every language") { t in
         let c = t.session()
         _ = try await c.run("python", "kept = 7")
-        for (language, code) in [("python", "while True: print('x')"), ("python", "import time\ntime.sleep(60)"), ("java", "while (true) { Thread.sleep(5); }"), ("cpp", "while (true) {}"), ("javascript", "while (true) {}"), ("javascript", "await new Promise(() => {})"), ("r", "repeat {}")] {
+        let more = [("c", "while (1) {}"), ("typescript", "while (true) {}"), ("sql", "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT max(i) FROM n"), ("swift", "while true {}"), ("ruby", "loop {}")]
+        _ = try await c.run("sql", "CREATE TABLE kept (x)")
+        for (language, code) in [("python", "while True: print('x')"), ("python", "import time\ntime.sleep(60)"), ("java", "while (true) { Thread.sleep(5); }"), ("cpp", "while (true) {}"), ("javascript", "while (true) {}"), ("javascript", "await new Promise(() => {})"), ("r", "repeat {}")] + more {
             let id = c.start(language, code)
             try await t.wait("\(language) to start") { c.session.current?.cell == id }
-            await t.pause(language == "java" || language == "cpp" ? 1800 : 700)
+            await t.pause(["java", "cpp", "c", "swift"].contains(language) ? 1800 : 700)
             let asked = Date()
             c.session.stop(id)
             let r = try await c.finish(id)
@@ -175,6 +317,7 @@ import PDFKit
         }
         let r = try await c.run("python", "kept")
         t.equal(r.result, "7", "stopping Python keeps its variables")
+        t.equal(try await c.run("sql", ".tables").result, "kept", "and stopping a query keeps the tables")
     },
     test("Code", "Run All goes in order and stops at an error") { t in
         let editor = try await t.open("N", "```python\na = 1\n```\n```javascript\nconsole.log('js')\n```\n```python\nnope\n```\n```python\nprint('never')\n```\n```text\nnot code\n```\n")
@@ -394,7 +537,7 @@ import PDFKit
     test("Code", "files are read and written beside the note") { t in
         try t.put("Data/N.md", "x"); try t.put("Data/in.csv", "5")
         let c = t.session("Data")
-        for (language, code) in [("python", "print(open('in.csv').read())"), ("javascript", "console.log(require('fs').readFileSync('in.csv', 'utf8'))"), ("r", "cat(readLines('in.csv', warn = FALSE), '\\n', sep = '')"), ("java", "System.out.println(Files.readString(Path.of(\"in.csv\")));"), ("cpp", "#include <fstream>\n#include <iostream>\nint n;\nstd::ifstream(\"in.csv\") >> n;\nstd::cout << n << std::endl;")] {
+        for (language, code) in [("python", "print(open('in.csv').read())"), ("javascript", "console.log(require('fs').readFileSync('in.csv', 'utf8'))"), ("r", "cat(readLines('in.csv', warn = FALSE), '\\n', sep = '')"), ("java", "System.out.println(Files.readString(Path.of(\"in.csv\")));"), ("cpp", "#include <fstream>\n#include <iostream>\nint n;\nstd::ifstream(\"in.csv\") >> n;\nstd::cout << n << std::endl;"), ("c", "#include <stdio.h>\nputchar(fgetc(fopen(\"in.csv\", \"r\")));\nputs(\"\");"), ("typescript", "console.log(require('fs').readFileSync('in.csv', 'utf8') as string)"), ("swift", "import Foundation\nprint(try String(contentsOfFile: \"in.csv\", encoding: .utf8))"), ("ruby", "puts File.read('in.csv')")] {
             let r = try await c.run(language, code)
             t.equal(r.out, "5\n", language)
         }
@@ -421,6 +564,18 @@ import PDFKit
         let foot = await t.js(editor, "return document.querySelector('.memo-output-foot span').textContent") as? String
         t.equal(foot, "Not run, because Memo can't find Java at /nowhere/java")
         t.expect(!editor.isRunning, "nothing is left running")
+    },
+    test("Code", "C, TypeScript, SQL, Swift and Ruby run in a note") { t in
+        let editor = try await t.open("N", "```c\n#include <stdio.h>\nprintf(\"C %d\\n\", 1);\n```\n\n```ts\nconst n: number = 2;\nconsole.log(`TypeScript ${n}`);\n```\n\n```sql\nCREATE TABLE courses (name TEXT, credits INTEGER, room TEXT);\nINSERT INTO courses VALUES ('MATH 1920', 4, 'Malott'), ('CS 2110', 4, NULL);\nSELECT * FROM courses;\n```\n\n```swift\nlet words = [\"Swift\", \"4\"]\nwords.joined(separator: \" \")\n```\n\n```ruby\nputs \"Ruby #{[2, 3].sum}\"\n```\n\nend")
+        await t.blur(editor)
+        let r = try await t.runAll(editor)
+        t.equal(r.map(\.status), ["done", "done", "done", "done", "done"])
+        t.equal(r.map(\.text), ["C 1", "TypeScript 2", "<html>", "\"Swift 4\"", "Ruby 5"])
+        t.equal(editor.languages, ["C", "TypeScript", "SQL", "Swift", "Ruby"], "in the code menu")
+        let menus = await t.count(editor, ".md-fence-bar select"), colored = await t.count(editor, ".cm-code span[class]")
+        t.expect(menus > 0 && colored > 10, "colored, with menus: \(menus), \(colored)")
+        await t.pause(300)
+        if let page = await t.pagePicture(editor) { t.save(page, "new-languages") }
     },
     test("Code", "languages that are missing come last in the menus") { t in
         let editor = try await t.open("N", "```python\nx\n```\n\nend")
@@ -473,6 +628,11 @@ import PDFKit
             ("#define A(x) \\\n  x;\nint y = A(1);", [.preprocessor, .variable]),
             ("int main(int argc, char** argv) { return 0; }", [.main]),
             ("int f(int a) const noexcept { return a; }", [.declaration]),
+            ("struct P p = {1, 2};\nstruct P *q = &p;", [.variable, .variable]),
+            ("typedef struct { int x; } P;\nP a;", [.declaration, .variable]),
+            ("typedef enum { A, B } E;", [.declaration]),
+            ("struct P make(int x) { struct P p = {x}; return p; }", [.declaration]),
+            ("struct P;\nclass Q : public P { };", [.declaration, .declaration]),
         ]
         for (code, want) in cases { t.equal(kinds(code), want, code) }
     },

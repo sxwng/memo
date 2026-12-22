@@ -1,7 +1,7 @@
 import Foundation
 
 /// Memo's own place for packages installed from a note, so terminal blocks add to this Mac without changing what is
-/// already on it. Python, Node and R code blocks look here first and then where they always did.
+/// already on it. Python, Node, R and Ruby code blocks look here first and then where they always did.
 final class Packages {
     static let shared = Packages()
     /// Without spaces, which many install scripts can't handle.
@@ -53,6 +53,7 @@ final class Packages {
         }
         prepend([path("node/node_modules"), path("node/lib/node_modules")], to: "NODE_PATH")
         prepend([rLibrary], to: "R_LIBS")
+        environment["GEM_HOME"] = path("ruby")
         environment["PIP_REQUIRE_VIRTUALENV"] = "1" // pip refuses to change any other Python
         environment["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
     }
@@ -66,7 +67,6 @@ final class Packages {
         let own = [tools.path] + (python.map { [($0 as NSString).deletingLastPathComponent] } ?? []) + [path("node/node_modules/.bin"), path("node/bin"), path("ruby/bin")]
         environment["PATH"] = (own + Toolchain.shared.path).joined(separator: ":")
         if let python { environment["VIRTUAL_ENV"] = URL(fileURLWithPath: python).deletingLastPathComponent().deletingLastPathComponent().path }
-        environment["GEM_HOME"] = path("ruby")
         environment["MEMO_PACKAGES"] = root.path
         environment["MEMO_PROTECTED"] = protected ? "1" : nil
         // Output goes to a note, not to a window programs could draw in.

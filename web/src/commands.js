@@ -251,6 +251,9 @@ export const renumberLists = EditorState.transactionFilter.of((tr) => {
   return changes.length ? [tr, { changes, sequential: true }] : tr;
 });
 
+/** Whether a line of Ruby starts something that a later `end` closes. */
+const opensRuby = (line) => !/\bend\b/.test(line) && (/^\s*(def|class|module|if|unless|while|until|for|case|begin|else|elsif|when|in|rescue|ensure)\b/.test(line) || /\bdo\s*(\|[^|]*\|)?\s*$/.test(line));
+
 export function smartEnter(tab) {
   return (view) => {
     const { state } = view, { main } = state.selection;
@@ -264,8 +267,8 @@ export function smartEnter(tab) {
     const code = codeAt(state, main.from);
     if (code) {
       const indent = /^\s*/.exec(before)[0], unit = " ".repeat(tab());
-      const python = /^[`~]+\s*(python|py)/i.test(state.sliceDoc(code.from, code.from + 20));
-      const opens = /[{([]\s*$/.test(before) || (python && /:\s*(#.*)?$/.test(before));
+      const info = state.sliceDoc(code.from, code.from + 20), python = /^[`~]+\s*(python|py)/i.test(info), ruby = /^[`~]+\s*(ruby|rb)\b/i.test(info);
+      const opens = /[{([]\s*$/.test(before) || (python && /:\s*(#.*)?$/.test(before)) || (ruby && opensRuby(before));
       if (opens && /^\s*[})\]]/.test(after)) return put(`\n${indent}${unit}\n${indent}`, 1 + indent.length + unit.length);
       return put(`\n${indent}${opens ? unit : ""}`);
     }

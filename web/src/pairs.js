@@ -29,6 +29,8 @@ export const closersAt = (places) => placed.of(places);
 function opensAngle(language, before) {
   if (language == "html") return true;
   if (language == "cpp") return /#\s*include\s*$|\b(template|std::\w+|vector|array|deque|list|map|set|multimap|multiset|unordered_\w+|pair|tuple|queue|priority_queue|stack|optional|variant|function|span|\w+_ptr|\w+_cast|make_\w+|numeric_limits|hash|less|greater)\s*$/.test(before);
+  if (language == "c") return /#\s*include\s*$/.test(before);
+  if (language == "typescript" || language == "swift") return /(^|[^\w.])[A-Z]\w*[a-z]\w*$|\b(function|func|type|interface|class|struct|enum)\s+\w+$/.test(before);
   if (language == "java") return /(^|[^\w.])[A-Z]\w*[a-z]\w*$|\b(public|private|protected|static|final)\s$/.test(before);
   return false;
 }

@@ -8,26 +8,43 @@ final class Toolchain {
     private var loginPath: [String] = []
     private static let fallback = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
 
-    struct Language { var id: String; var label: String; var help: String }
+    struct Language {
+        var id: String, label: String, help: String
+        /// The language whose program also runs this one, so Settings and setup list the two together.
+        var owner: String? = nil
+        /// Its name where it stands for the others that its program runs too.
+        var together: String? = nil
+        var row: String { together ?? label }
+        /// Comes with Apple's command line tools, which macOS installs by itself.
+        var isApples: Bool { id == "cpp" || id == "swift" }
+    }
     static let languages = [
         Language(id: "python", label: "Python", help: "Install Python from python.org or Anaconda."),
         Language(id: "java", label: "Java", help: "Install a Java Development Kit, for example with: brew install openjdk"),
-        Language(id: "cpp", label: "C++", help: "Install Apple's command line tools with: xcode-select --install"),
-        Language(id: "javascript", label: "JavaScript", help: "Install Node.js from nodejs.org."),
+        Language(id: "c", label: "C", help: "Install Apple's command line tools with: xcode-select --install", owner: "cpp"),
+        Language(id: "cpp", label: "C++", help: "Install Apple's command line tools with: xcode-select --install", together: "C, C++"),
+        Language(id: "javascript", label: "JavaScript", help: "Install Node.js from nodejs.org.", together: "JavaScript, TypeScript"),
+        Language(id: "typescript", label: "TypeScript", help: "Install Node.js from nodejs.org.", owner: "javascript"),
         Language(id: "r", label: "R", help: "Install R from r-project.org."),
+        Language(id: "sql", label: "SQL", help: ""),
+        Language(id: "swift", label: "Swift", help: "Install Apple's command line tools with: xcode-select --install"),
+        Language(id: "ruby", label: "Ruby", help: "Install Ruby from ruby-lang.org, or with: brew install ruby"),
         Language(id: "terminal", label: "Terminal", help: ""),
     ]
 
-    /// The ones that are programs of their own. The terminal's shell is part of macOS.
-    static let installable = languages.filter { $0.id != "terminal" }
+    /// The ones that need a program. The terminal's shell and SQLite are part of macOS.
+    static let needing = languages.filter { $0.id != "terminal" && $0.id != "sql" }
+    /// Those programs, one for each: what Settings and setup list.
+    static let installable = needing.filter { $0.owner == nil }
     static func language(_ id: String) -> Language? { languages.first { $0.id == id } }
 
-    /// Where a language can be downloaded, for the setup window. C++ comes with Apple's command line tools instead.
+    /// Where a language can be downloaded, for the setup window. C++ and Swift come with Apple's command line tools instead.
     static let downloadPage: [String: URL] = [
         "python": URL(string: "https://www.python.org/downloads/macos/")!,
         "java": URL(string: "https://adoptium.net/")!,
         "javascript": URL(string: "https://nodejs.org/en/download")!,
         "r": URL(string: "https://cran.r-project.org/bin/macosx/")!,
+        "ruby": URL(string: "https://www.ruby-lang.org/en/downloads/")!,
     ]
 
     func prepare() {
@@ -62,6 +79,12 @@ final class Toolchain {
     }
     private func onPath(_ name: String) -> [String] { path.map { $0 + "/" + name } }
 
+    /// The program for a language, given the ones picked in Settings.
+    func find(_ id: String, in programs: [String: String]) -> String? {
+        let owner = Self.language(id)?.owner ?? id
+        return find(owner, chosen: programs[owner])
+    }
+
     #if MEMO_TESTS
     /// Languages the tests pretend this Mac doesn't have.
     static var hidden: Set<String> = []
@@ -91,6 +114,11 @@ final class Toolchain {
                 + installed.map { "/Library/Java/JavaVirtualMachines/\($0)/Contents/Home/bin/java" } + onPath("java").filter { $0 != "/usr/bin/java" })
         case "javascript": return first(onPath("node"))
         case "terminal": return "/bin/zsh"
+        case "sql": return Bundle.main.executablePath // Memo itself; see SQLSession
+        case "swift":
+            guard first(["/Library/Developer/CommandLineTools/usr/bin/swiftc", "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"]) == nil else { return "/usr/bin/swiftc" }
+            return first(onPath("swiftc").filter { $0 != "/usr/bin/swiftc" })
+        case "ruby": return first(["/opt/homebrew/opt/ruby/bin/ruby", "/usr/local/opt/ruby/bin/ruby"] + onPath("ruby"))
         case "r": return first(onPath("Rscript") + ["/Library/Frameworks/R.framework/Resources/bin/Rscript"])
         case "cpp":
             guard let clang = first(["/Library/Developer/CommandLineTools/usr/bin/clang++", "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang++"] + onPath("clang++").filter { $0 != "/usr/bin/clang++" }) else { return nil }

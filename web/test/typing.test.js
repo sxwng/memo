@@ -104,6 +104,9 @@ test("Return in code keeps and adds indentation", () => table(enter, [
   ["```python\n    y = 1¦\n```", "```python\n    y = 1\n    ¦\n```"],
   ["```cpp\nint main() {¦}\n```", "```cpp\nint main() {\n    ¦\n}\n```"],
   ["```java\nlabel:¦\n```", "```java\nlabel:\n¦\n```"],
+  ["```ruby\ndef sq(n)¦\n```", "```ruby\ndef sq(n)\n    ¦\n```"],
+  ["```ruby\n3.times do |i|¦\n```", "```ruby\n3.times do |i|\n    ¦\n```"],
+  ["```ruby\ndef a; 1; end¦\n```", "```ruby\ndef a; 1; end\n¦\n```"],
   ["```python\n- not a list¦\n```", "```python\n- not a list\n¦\n```"],
 ]));
 

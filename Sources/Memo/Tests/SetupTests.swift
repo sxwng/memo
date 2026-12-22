@@ -160,7 +160,7 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
         snap("setup-4-code")
         var asked: [String] = []
         model.install = { asked.append($0.id) }
-        model.install(Toolchain.languages[2])
+        model.install(Toolchain.language("cpp")!)
         t.equal(asked, ["cpp"])
         model.next()
         t.equal(model.page, 4, "then Claude")

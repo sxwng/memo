@@ -92,9 +92,9 @@ final class SetupModel: ObservableObject {
         finish?()
     }
 
-    /// Opens where a language can be downloaded; Apple's command line tools (C++) install by themselves.
+    /// Opens where a language can be downloaded; Apple's command line tools (C++ and Swift) install by themselves.
     static func installLanguage(_ language: Toolchain.Language) {
-        if language.id == "cpp" {
+        if language.isApples {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/xcode-select")
             process.arguments = ["--install"]
@@ -306,11 +306,11 @@ private struct SetupCode: View {
             let looked = found.keys.contains(language.id), place = found[language.id] ?? nil
             Image(systemName: !looked ? "circle.dotted" : place == nil ? "xmark.circle" : "checkmark.circle.fill")
                 .foregroundStyle(place == nil ? theme.muted : theme.good).font(.system(size: 15))
-            Text(language.label).font(.system(size: 13, weight: .medium)).frame(width: 90, alignment: .leading)
+            Text(language.row).font(.system(size: 13, weight: .medium)).lineLimit(1).frame(width: 156, alignment: .leading)
             Text(!looked ? "Looking…" : place.map(Self.short) ?? "").note(theme).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 6)
             if looked, place == nil {
-                Button(language.id == "cpp" ? "Install…" : "Get \(language.label)…") { model.install(language) }.controlSize(.small)
+                Button(language.isApples ? "Install…" : "Get \(language.label)…") { model.install(language) }.controlSize(.small)
             }
         }.frame(height: 24)
     }

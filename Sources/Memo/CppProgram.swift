@@ -1,6 +1,6 @@
 import Foundation
 
-/// C++ has no interpreter, so each C++ block is compiled into a small program and run. To let blocks build on each
+/// For C and C++. They have no interpreter, so each block is compiled into a small program and run. To let blocks build on each
 /// other, the #includes, using lines, types and functions of earlier blocks are put in front of the next one.
 /// Values of variables do not carry over: every block is its own run.
 struct CppProgram {
@@ -139,8 +139,8 @@ struct CppProgram {
                 if after == ";" { while i <= next { step() }; finish() }
                 else if sawAssign || ["else", "catch"].contains(follows) || (follows == "while" && firstWord(head) == "do") { break }
                 else if after == "," || after == ")" || after == "." || after == "(" || after == "[" { break }
-                else if ["struct", "class", "enum", "union"].contains(firstWord(head)), isWord(after) || after == "*" , !follows.isEmpty,
-                        !head.contains("(") || head.hasPrefix("enum") { break }  // struct A { } a;
+                else if ["struct", "class", "enum", "union", "typedef"].contains(firstWord(head)), isWord(after) || after == "*",
+                        !head.contains("(") || head.hasPrefix("enum") || head.hasPrefix("typedef") { break }  // struct A { } a;
                 else { finish() }
             default: step()
             }
@@ -176,11 +176,12 @@ struct CppProgram {
         let bare = flat
         while let m = flat.prefixMatch(of: /(template ?<[^;{(]*?> ?(?=[a-z])|\[\[[^\]]*\]\] ?)/) { flat = String(flat[m.range.upperBound...]) }
         if flat.contains(/^(using|typedef|namespace|extern|static_assert|concept)\b/) {
+            // Written again in another block, a type replaces the earlier one.
+            if flat.hasPrefix("typedef"), let m = flat.firstMatch(of: /(\w+) ?(?:\[[^\]]*\] ?)*;$/) { return chunk(.declaration, "y:\(m.1)") }
             return chunk(.declaration, flat.hasPrefix("namespace") ? "n:" + UUID().uuidString : "u:" + bare)
         }
-        if let m = flat.prefixMatch(of: /(?:struct|class|union|enum(?: class| struct)?) (\w+)/), flat.contains("{") || flat.hasSuffix(String(m.1) + ";") {
-            return chunk(.declaration, flat.contains("{") ? "t:\(m.1)" : "forward:\(m.1)")
-        }
+        if let m = flat.prefixMatch(of: /(?:struct|class|union|enum(?: class| struct)?) (\w+) ?(?:final ?)?(?::[^={;]*)?\{/) { return chunk(.declaration, "t:\(m.1)") }
+        if let m = flat.wholeMatch(of: /(?:struct|class|union|enum(?: class| struct)?) (\w+) ?;/) { return chunk(.declaration, "forward:\(m.1)") }
         let words: Set = ["if", "for", "while", "do", "switch", "try", "else", "return", "case", "default", "goto", "delete", "throw", "new", "co_return", "break", "continue"]
         if words.contains(firstWord(flat)) { return chunk(.statement, "") }
         // type name(parameters) ... { body }
@@ -193,6 +194,8 @@ struct CppProgram {
         }
         if flat.contains(/^constexpr\b/), let m = flat.firstMatch(of: /(\w+) ?[={\[]/) { return chunk(.declaration, "v:\(m.1)") }
         if let m = flat.firstMatch(of: /^const [\w:<>, ]+? (\w+) ?= ?(?:[-\d.'a-fxA-FXuUlL]+|"[^"]*"|true|false|'[^']*');$/) { return chunk(.declaration, "v:\(m.1)") }
+        // struct point p = {1, 2};
+        flat = flat.replacing(/^((?:static |const )*)(?:struct|union|enum) (?=\w)/) { $0.1 }
         if let m = flat.firstMatch(of: /^(?:(?:static|const|unsigned|signed|long|short|inline|volatile) )*[A-Za-z_][\w:]*(?: ?<.*?>)?(?: (?:int|long|double|char))*[ &*]+(\w+) ?(?:=|\{|\(|\[|;|,)/), firstWord(flat) != "cout" {
             return chunk(.variable, "v:\(m.1)")
         }

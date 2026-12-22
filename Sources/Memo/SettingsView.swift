@@ -187,7 +187,7 @@ struct ProgramList: View {
                     HStack(spacing: 6) {
                         Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).rotationEffect(.degrees(open ? 90 : 0)).frame(width: 10)
                         Text("Not installed").font(.system(size: 13)).fixedSize()
-                        if !open { Text(missing.map(\.label).joined(separator: ", ")).note(theme).lineLimit(1) }
+                        if !open { Text(missing.map(\.row).joined(separator: ", ")).note(theme).lineLimit(1) }
                         Spacer(minLength: 0)
                     }.foregroundStyle(theme.muted).contentShape(Rectangle())
                 }.buttonStyle(.plain)
@@ -210,11 +210,11 @@ private struct ProgramRow: View {
         let chosen = settings.value.programs[language.id] ?? ""
         VStack(alignment: .leading, spacing: 3) {
             HStack {
-                Text(language.label).font(.system(size: 13)).frame(width: 130, alignment: .leading)
+                Text(language.row).font(.system(size: 13)).lineLimit(1).frame(width: 150, alignment: .leading)
                 TextField(found ?? "", text: Binding(get: { chosen }, set: { settings.value.programs[language.id] = $0.isEmpty ? nil : $0 }), prompt: Text(found ?? (looked ? "Not installed" : "Looking…")))
                     .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
             }
-            if looked, found == nil { Text(chosen.isEmpty ? language.help : "There is no program at this location.").font(.system(size: 11.5)).foregroundStyle(theme.muted).padding(.leading, 138) }
+            if looked, found == nil { Text(chosen.isEmpty ? language.help : "There is no program at this location.").font(.system(size: 11.5)).foregroundStyle(theme.muted).padding(.leading, 158) }
         }
         .task(id: chosen) {
             let id = language.id

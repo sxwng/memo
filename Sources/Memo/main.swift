@@ -164,6 +164,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 }
 
+if CommandLine.arguments.dropFirst().first == SQLSession.argument { SQLSession.run() }
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

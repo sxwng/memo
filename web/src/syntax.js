@@ -11,27 +11,37 @@ import { htmlLanguage } from "@codemirror/lang-html";
 import { cssLanguage } from "@codemirror/lang-css";
 import { r as rMode } from "@codemirror/legacy-modes/mode/r";
 import { shell as shellMode } from "@codemirror/legacy-modes/mode/shell";
+import { sqlite as sqlMode } from "@codemirror/legacy-modes/mode/sql";
+import { swift as swiftMode } from "@codemirror/legacy-modes/mode/swift";
+import { ruby as rubyMode } from "@codemirror/legacy-modes/mode/ruby";
 import { withoutDots } from "./highlight.js";
 
 const rLanguage = StreamLanguage.define(rMode);
 const shellLanguage = StreamLanguage.define(shellMode);
+const sqlLanguage = StreamLanguage.define(sqlMode);
+const swiftLanguage = StreamLanguage.define(swiftMode);
+const rubyLanguage = StreamLanguage.define(rubyMode);
 
 /** The languages Memo can run. `id` is what the app's kernels are called. */
 export const RUNNABLE = [
   { id: "python", label: "Python", names: ["python", "py", "python3"], language: pythonLanguage },
   { id: "java", label: "Java", names: ["java"], language: javaLanguage },
+  { id: "c", label: "C", names: ["c"], language: cppLanguage },
   { id: "cpp", label: "C++", names: ["cpp", "c++", "cc", "cxx"], language: cppLanguage },
   { id: "javascript", label: "JavaScript", names: ["javascript", "js", "node", "mjs"], language: javascriptLanguage },
+  { id: "typescript", label: "TypeScript", names: ["typescript", "ts", "mts"], language: typescriptLanguage },
   { id: "html", label: "HTML", names: ["html"], language: htmlLanguage },
   { id: "css", label: "CSS", names: ["css"], language: cssLanguage },
   { id: "r", label: "R", names: ["r"], language: rLanguage },
+  { id: "sql", label: "SQL", names: ["sql", "sqlite"], language: sqlLanguage },
+  { id: "swift", label: "Swift", names: ["swift"], language: swiftLanguage },
+  { id: "ruby", label: "Ruby", names: ["ruby", "rb"], language: rubyLanguage },
   { id: "terminal", label: "Terminal", names: ["terminal"], language: shellLanguage },
 ];
 /** Blocks that show as something to work with instead of text. They are always live, so they have no Run. */
 export const EMBEDDED = [{ id: "graph", label: "Graph", names: ["graph"] }, { id: "diagram", label: "Diagram", names: ["diagram"] }];
 const HIGHLIGHT_ONLY = [
-  { names: ["c", "h", "hpp"], language: cppLanguage },
-  { names: ["typescript", "ts"], language: typescriptLanguage },
+  { names: ["h", "hpp"], language: cppLanguage },
   { names: ["json"], language: javascriptLanguage },
   { names: ["bash", "sh", "zsh", "shell"], language: shellLanguage },
 ];

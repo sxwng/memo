@@ -56,6 +56,9 @@ test("delete removes an empty pair, and only an empty one", () => {
 test("pairs in code depend on the language", () => {
   cases("python", [["¦", "f(x[0])", "f(x[0])¦"], ["¦", "s = 'a'", "s = 'a'¦"], ["¦", 'f"{x}"', 'f"{x}"¦'], ["¦", '"""', '"""¦"""'], ["¦", '"""a"""', '"""a"""¦'], ["¦", '""', '""¦'], ["¦", "a<b", "a<b¦"]]);
   cases("cpp", [["¦", "#include <map>", "#include <map>¦"], ["¦", "std::vector<int> v", "std::vector<int> v¦"], ["¦", "a<b", "a<b¦"], ["¦", "cout << x", "cout << x¦"], ["¦", "template<", "template<¦>"]]);
+  cases("c", [["¦", "#include <stdio.h>", "#include <stdio.h>¦"], ["¦", "map<b", "map<b¦"]]);
+  cases("typescript", [["¦", "Array<number> a", "Array<number> a¦"], ["¦", "function f<", "function f<¦>"], ["¦", "i<n", "i<n¦"]]);
+  cases("swift", [["¦", "Set<", "Set<¦>"], ["¦", "i<n", "i<n¦"]]);
   cases("java", [["¦", "List<String> a", "List<String> a¦"], ["¦", "List<", "List<¦>"], ["¦", "i<n", "i<n¦"], ["¦", "N<", "N<¦"]]);
   cases("html", [["¦", "<p>", "<p>¦"], ["¦", "<", "<¦>"]]);
   cases("js", [["¦", "a<b", "a<b¦"], ["¦", "x => {", "x => {¦}"], ["¦", "`${", "`${¦}`"]]);

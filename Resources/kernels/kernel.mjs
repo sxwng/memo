@@ -1,8 +1,8 @@
-// Memo's JavaScript session: runs code blocks one after another in this Node process. See PROTOCOL.md.
+// Memo's JavaScript and TypeScript sessions: run code blocks one after another in this Node process. See PROTOCOL.md.
 // Blocks go through the inspector's REPL mode, as in a browser console, so const and let can be run again
 // and await works at the top level.
 import { Session } from "node:inspector";
-import { createRequire } from "node:module";
+import module, { createRequire } from "node:module";
 import { readFileSync, writeFileSync, writeSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,6 +12,7 @@ const { MEMO_TOKEN: token, MEMO_DIR: folder } = process.env;
 delete process.env.MEMO_TOKEN; delete process.env.MEMO_DIR;
 const RS = "\x1e";
 let count = 0;
+const typed = process.argv[2] == "typescript";
 
 const writeAll = (fd, text) => {
   const data = Buffer.from(text);
@@ -71,8 +72,31 @@ Object.defineProperty(globalThis, "__memo", { value: tools, enumerable: false })
 function explain(error) {
   if (!(error instanceof Error) && !(error && error.stack)) return "Uncaught " + util.inspect(error);
   const lines = String(error.stack).split("\n").filter((l) => !/node:|kernel\.mjs|at new Promise \(<anonymous>\)/.test(l));
-  const text = lines.join("\n").replace(/<anonymous>:(\d+):\d+/g, "line $1");
+  const text = lines.join("\n").replace(/<anonymous>:(\d+):(\d+)/g, (_, line, column) => `line ${ownLine(+line, +column)}`);
   return text.includes(error.message) ? text : `${error.name}: ${error.message}\n${text}`;
+}
+
+/** Where a line of the JavaScript that ran is in the block. They differ only for TypeScript that adds code, such as enum. */
+let lines = null;
+const ownLine = (line, column = 1) => { const at = lines?.findEntry(line - 1, column - 1)?.originalLine; return at == null ? line : at + 1; };
+
+/** Takes the types out, as Node does for .ts files. They aren't checked. */
+function withoutTypes(code) {
+  lines = null;
+  const strip = module.stripTypeScriptTypes;
+  if (!strip) throw Object.assign(new Error(), { stack: "", memo: `TypeScript blocks need Node.js 22.13 or later. This is ${process.version}.` });
+  try { return strip(code, { mode: "strip" }); } catch (e) {
+    if (e.code != "ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX") throw mistake(e, code);
+  }
+  try {
+    const made = strip(code, { mode: "transform", sourceMap: true }), map = /\n*\/\/# sourceMappingURL=data:application\/json;base64,(\S+)\s*$/.exec(made);
+    if (map) lines = new module.SourceMap(JSON.parse(Buffer.from(map[1], "base64").toString()));
+    return map ? made.slice(0, map.index) : made;
+  } catch (e) { throw mistake(e, code); }
+}
+function mistake(e, code) {
+  const line = +(/^[^\n]*:(\d+)\n/.exec(String(e.stack))?.[1] ?? 0), source = code.split("\n")[line - 1];
+  return Object.assign(e, { memo: `SyntaxError: ${e.message}` + (source != null ? `\n    line ${line}: ${source.trim()}` : "") });
 }
 
 /** Turns import statements into awaits, since a block isn't a module file. Keeps the line count. */
@@ -104,14 +128,14 @@ process.on("uncaughtException", (e) => send("error", explain(e)));
 process.on("unhandledRejection", (e) => send("error", explain(e)));
 
 async function run(code) {
-  const source = imports(code);
+  const source = imports(typed ? withoutTypes(code) : code);
   const stopped = new Promise((ok) => { stop = () => ok("stopped"); });
   const answer = await Promise.race([stopped, post("Runtime.evaluate", { expression: source, replMode: true, awaitPromise: true, generatePreview: false, userGesture: false })]);
   stop = null;
   if (answer == "stopped") { send("error", "Stopped."); return false; }
   const { result, exceptionDetails } = answer;
   if (exceptionDetails) {
-    const thrown = exceptionDetails.exception, line = exceptionDetails.lineNumber + 1;
+    const thrown = exceptionDetails.exception, line = ownLine(exceptionDetails.lineNumber + 1, exceptionDetails.columnNumber + 1);
     if (thrown?.subtype == "error" && !/^(SyntaxError)/.test(thrown.className || "")) {
       const text = await post("Runtime.callFunctionOn", { objectId: thrown.objectId, functionDeclaration: "function () { return __memo.explain(this); }", returnByValue: true });
       send("error", text.result.value);
@@ -142,7 +166,7 @@ process.stdin.on("data", async (data) => {
     const start = `${RS}${token}\trun\t`;
     if (!line.startsWith(start)) continue;
     let ok = false;
-    try { ok = await run(readFileSync(line.slice(start.length), "utf8")); } catch (e) { send("error", explain(e)); }
+    try { ok = await run(readFileSync(line.slice(start.length), "utf8")); } catch (e) { send("error", e?.memo ?? explain(e)); }
     writeAll(2, `${RS}${token}\tdone\t${RS}`);
     frame("done", ok ? "ok" : "error");
   }

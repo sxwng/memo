@@ -27,9 +27,10 @@ final class CodeSession {
     private(set) var queue: [Job] = []
     private(set) var current: Job?
     private var kernels: [String: Kernel] = [:]
-    private var cpp = CppProgram()
-    private var cppRunner: Runner?
-    private var cppUsed = false
+    /// C and C++: what earlier blocks declared, and the program that is compiling or running.
+    private var compiled: [String: CppProgram] = [:]
+    private var programRunner: Runner?
+    private static func isCompiled(_ language: String) -> Bool { language == "c" || language == "cpp" }
     private var started = Date()
     private var lastCell: [String: String] = [:]
     private var stopRequested = false
@@ -59,10 +60,10 @@ final class CodeSession {
 
     var isBusy: Bool { current != nil }
     /// The languages with something loaded, for the status bar.
-    var active: [String] { Toolchain.languages.filter { kernels[$0.id] != nil || ($0.id == "cpp" && cppUsed) }.map(\.label) }
+    var active: [String] { Toolchain.languages.filter { kernels[$0.id] != nil || compiled[$0.id] != nil }.map(\.label) }
 
     #if MEMO_TESTS
-    var processes: [Int32] { kernels.values.map(\.runner.process.processIdentifier) + [cppRunner?.process.processIdentifier].compactMap { $0 } }
+    var processes: [Int32] { kernels.values.map(\.runner.process.processIdentifier) + [programRunner?.process.processIdentifier].compactMap { $0 } }
     var temporaryFolder: URL { temporary }
     #endif
 
@@ -92,7 +93,7 @@ final class CodeSession {
         statusChanged?()
         do {
             try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
-            if job.language == "cpp" { try runCpp(job) } else { try runKernel(job) }
+            if Self.isCompiled(job.language) { try runProgram(job) } else { try runKernel(job) }
         } catch let missing as Missing {
             // Nothing went wrong in the code, so the blocks after it still run.
             if job.amongAll { post(["cell": job.cell, "type": "skipped", "text": "Not run, because \(missing.short)"]) }
@@ -106,9 +107,9 @@ final class CodeSession {
     }
 
     private func program(_ language: String) throws -> String {
-        if let found = Toolchain.shared.find(language, chosen: programs[language]) { return found }
+        if let found = Toolchain.shared.find(language, in: programs) { return found }
         let info = Toolchain.language(language)!
-        if let chosen = programs[language], !chosen.isEmpty {
+        if let chosen = programs[info.owner ?? language], !chosen.isEmpty {
             let short = "Memo can't find \(info.label) at \(chosen)"
             throw Missing(short: short, help: "\(short). Check its location in Settings → Code.")
         }
@@ -119,7 +120,7 @@ final class CodeSession {
     private func runKernel(_ job: Job) throws {
         let kernel = try kernels[job.language] ?? start(job.language)
         kernel.outDone = nil; kernel.errDone = false
-        let file = temporary.appendingPathComponent("block-\(UUID().uuidString)")
+        let file = temporary.appendingPathComponent("block-\(job.cell)-\(UUID().uuidString)")
         // Commands are often copied with the "$ " or "% " that a terminal shows before them.
         let code = job.language == "terminal" ? job.code.replacing(/(?m)^[ \t]*[$%] +(?=\S)/, with: "") : job.code
         try Data(code.utf8).write(to: file)
@@ -137,11 +138,15 @@ final class CodeSession {
         var arguments: [String] = switch language {
         case "python": ["-u", file("kernel.py")]
         case "java": ["--add-modules", "jdk.jshell", "-Dfile.encoding=UTF-8", file("MemoKernel.java")]
-        case "javascript": ["--no-warnings", file("kernel.mjs")]
+        case "javascript", "typescript": ["--no-warnings", file("kernel.mjs"), language]
+        case "ruby": [file("kernel.rb")]
+        case "sql": [SQLSession.argument]
+        case "swift": [file("swift/kernel.sh"), program]
         case "terminal": ["-f", file("kernel.zsh")]
         default: ["--no-save", "--no-restore", file("kernel.R")]
         }
         var environment = Toolchain.shared.environment(for: program)
+        if language == "swift" { program = "/bin/sh" }
         Packages.shared.addPlaces(to: &environment)
         if language == "terminal" {
             environment = Packages.shared.terminalEnvironment(python: python, tools: kernelFolder.appendingPathComponent("terminal"), protected: !terminalChangesMac)
@@ -164,7 +169,11 @@ final class CodeSession {
             kernels[language] = nil
             if language == "terminal" { kernel.runner.endGroup() } // what it left running in the background
             if current?.language == language {
-                let again = language == "terminal" ? "Folders and variables set by earlier blocks are gone." : "Run your imports again to continue."
+                let again = switch language {
+                case "terminal": "Folders and variables set by earlier blocks are gone."
+                case "sql": "Tables that aren't in a file are gone."
+                default: "Run your imports again to continue."
+                }
                 fail(stopRequested ? "Stopped. The \(label(language)) session was restarted. \(again)" : "The \(label(language)) session ended unexpectedly. \(again)")
             }
             statusChanged?()
@@ -200,13 +209,14 @@ final class CodeSession {
         }
     }
 
-    private func runCpp(_ job: Job) throws {
-        let compiler = try program("cpp")
-        cppUsed = true
-        let source = temporary.appendingPathComponent("block.cpp"), binary = temporary.appendingPathComponent("block-\(UUID().uuidString)")
-        try Data(cpp.source(for: job.code, cell: job.cell).utf8).write(to: source)
-        let arguments = ["-std=c++20", "-O1", "-fno-color-diagnostics", "-fno-caret-diagnostics", "-I", kernelFolder.appendingPathComponent("include").path, "-x", "c++",
-            source.path, kernelFolder.appendingPathComponent("memo_io.cc").path, "-o", binary.path]
+    private func runProgram(_ job: Job) throws {
+        let compiler = try program(job.language), isC = job.language == "c"
+        var program = compiled[job.language] ?? CppProgram()
+        compiled[job.language] = program
+        let source = temporary.appendingPathComponent(isC ? "block.c" : "block.cpp"), binary = temporary.appendingPathComponent("block-\(UUID().uuidString)")
+        try Data(program.source(for: job.code, cell: job.cell).utf8).write(to: source)
+        let arguments = ["-std=\(isC ? "gnu17" : "c++20")", "-O1", "-fno-color-diagnostics", "-fno-caret-diagnostics", "-I", kernelFolder.appendingPathComponent("include").path, "-x", isC ? "c" : "c++",
+            source.path, kernelFolder.appendingPathComponent("memo_io.c").path, "-o", binary.path]
         let environment = Toolchain.shared.environment(for: compiler)
         let compile = Runner(compiler, arguments, environment: environment, folder: workingFolder)
         var messages = Data()
@@ -216,7 +226,8 @@ final class CodeSession {
             if stopRequested { return fail("Stopped.") }
             let text = String(decoding: messages, as: UTF8.self)
             if status != 0 { return fail(Self.compilerMessages(text, code: job.code)) }
-            cpp.remember(job.code, cell: job.cell)
+            program.remember(job.code, cell: job.cell)
+            compiled[job.language] = program
             let run = Runner(binary.path, [], environment: environment, folder: workingFolder)
             var out = FrameReader(token: UUID().uuidString), err = out
             run.onData = { [weak self] isError, data in
@@ -225,16 +236,16 @@ final class CodeSession {
             run.onExit = { [weak self] status, crashed in
                 try? FileManager.default.removeItem(at: binary)
                 guard let self, current?.cell == job.cell else { return }
-                cppRunner = nil
+                programRunner = nil
                 if stopRequested { fail("Stopped.") }
                 else if crashed { fail("The program crashed: \(String(cString: strsignal(status))).") }
                 else if status != 0 { fail("The program ended with exit code \(status).") }
                 else { finish(ok: true) }
             }
-            cppRunner = run
+            programRunner = run
             do { try run.start() } catch { fail(error.localizedDescription) }
         }
-        cppRunner = compile
+        programRunner = compile
         try compile.start()
     }
 
@@ -278,7 +289,7 @@ final class CodeSession {
     func input(_ text: String) {
         touch()
         guard let job = current else { return }
-        (job.language == "cpp" ? cppRunner : kernels[job.language]?.runner)?.write(text + "\n")
+        (Self.isCompiled(job.language) ? programRunner : kernels[job.language]?.runner)?.write(text + "\n")
     }
 
     /// Stops a block: politely first, then by ending its language session if it doesn't respond.
@@ -290,7 +301,7 @@ final class CodeSession {
         }
         guard let job = current, cell == nil || job.cell == cell else { return }
         stopRequested = true
-        if job.language == "cpp" { cppRunner?.signal(SIGKILL); return }
+        if Self.isCompiled(job.language) { programRunner?.signal(SIGKILL); return }
         guard let runner = kernels[job.language]?.runner else { return }
         runner.signal(SIGINT)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
@@ -310,11 +321,10 @@ final class CodeSession {
         }
         for kernel in kernels.values { kernel.runner.onExit = nil; kernel.runner.onData = nil; kernel.runner.signal(SIGKILL) }
         kernels = [:]
-        cppRunner?.onExit = nil
-        cppRunner?.signal(SIGKILL)
-        cppRunner = nil
-        cpp = CppProgram()
-        cppUsed = false
+        programRunner?.onExit = nil
+        programRunner?.signal(SIGKILL)
+        programRunner = nil
+        compiled = [:]
         try? FileManager.default.removeItem(at: temporary)
         statusChanged?()
     }
