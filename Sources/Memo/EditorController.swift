@@ -134,6 +134,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
             if let kind = body["kind"] as? String { workspace.showsDefinitions = kind == "definitions" }
             if let width = body["width"] as? Int { workspace.panelWidth = width }
             if let sort = body["sort"] as? String { workspace.panelSort = sort }
+            if let sort = body["sortAll"] as? String { workspace.panelSortAll = sort }
         case "pasteImage": paste(fallback: text)
         case "picture":
             guard let hash = body["hash"] as? String, let kind = body["kind"] as? String, let encoded = body["data"] as? String, let data = Data(base64Encoded: encoded) else { break }
@@ -183,7 +184,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     }
     func sendTags() { call("memo.setTags(tags)", ["tags": tagNames]) }
     func sendNotes() { call("memo.setNotes(notes)", ["notes": library.notes]) }
-    func sendPanel() { call("memo.setPanel(look)", ["look": ["kind": workspace.definitionsShown(for: path) ? "definitions" : "", "width": workspace.panelWidth, "sort": workspace.panelSort]]) }
+    func sendPanel() { call("memo.setPanel(look)", ["look": ["kind": workspace.definitionsShown(for: path) ? "definitions" : "", "width": workspace.panelWidth, "sort": workspace.panelSort, "sortAll": workspace.panelSortAll]]) }
     /// The headings that are in PDFs, as the page has them.
     private(set) var linked: [LinkedHeading] = []
     private var finding = 0

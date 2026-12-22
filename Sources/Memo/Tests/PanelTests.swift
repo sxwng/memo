@@ -145,6 +145,27 @@ private let physics = """
             }
         }
     },
+    test("Equations", "the scroll bar of a long one can be dragged, and a click on the equation still edits it") { t in
+        let editor = try await t.open("N", "top\n\n$$" + (1...60).map { "x_{\($0)}" }.joined(separator: " + ") + "$$\n\nend")
+        await t.blur(editor)
+        guard let box = await t.js(editor, "const r = document.querySelector('.md-math-block').getBoundingClientRect(); return [r.left, r.bottom, r.width]") as? [Double] else { return t.expect(false, "no equation") }
+        @MainActor func event(_ type: NSEvent.EventType, _ x: Double, _ y: Double) -> NSEvent {
+            let web = editor.web, point = web.convert(NSPoint(x: x, y: web.isFlipped ? y : web.bounds.height - y), to: nil)
+            return NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: t.window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+        let y = box[1] - 6
+        editor.web.mouseDown(with: event(.leftMouseDown, box[0] + 30, y)); await t.pause(80)
+        for step in 1...5 { editor.web.mouseDragged(with: event(.leftMouseDragged, box[0] + 30 + Double(step) * 30, y)); await t.pause(30) }
+        t.equal(await t.count(editor, ".md-math-block"), 1, "it isn't opened while it is dragged")
+        editor.web.mouseUp(with: event(.leftMouseUp, box[0] + 180, y)); await t.pause(200)
+        t.equal(await t.count(editor, ".md-math-source, .md-math-lines"), 0, "nor after that")
+        // Where the Mac only shows scroll bars while scrolling, there is none to drag here.
+        let state = await t.js(editor, "const b = document.querySelector('.md-math-block'); return [b.offsetHeight - b.clientHeight, b.scrollLeft]") as? [Double] ?? []
+        t.expect(state.count == 2 && (state[0] == 0 || state[1] > 50), "it scrolled: \(state)")
+        await t.js(editor, "document.querySelector('.md-math-block').scrollLeft = 0")
+        await t.click(editor, "document.querySelector('.md-math-block .katex-base')")
+        t.expect(await t.count(editor, ".md-math-lines") > 0, "a click on the equation edits it")
+    },
     test("Equations", "a long one keeps its number clear of it") { t in
         let editor = try await t.open("N", "$$" + (1...40).map { "x_{\($0)}" }.joined(separator: " + ") + " \\label{long}$$\n\n$$\n\\begin{align}\na &= b + \\frac{1}{2} \\\\\nc &= d\n\\end{align}\n$$\n\nend")
         await t.blur(editor)
@@ -219,7 +240,12 @@ private let course = "# Limits\nThe kernel is here.\n## One-sided $x \\to 0^+$\n
         t.equal(t.w.panelSort, "note")
         if let page = await t.pagePicture(editor) { t.save(page, "panel-definitions") }
         await t.click(editor, "document.querySelectorAll('.panel-scope button')[1]")
-        t.equal(await t.js(editor, "return document.querySelector('.panel-order').offsetWidth") as? Int, 0, "all notes are always by course")
+        t.equal(await t.js(editor, "const s = document.querySelector('.panel-order'); return [s.value, ...[...s.options].map((o) => o.text)]") as? [String], ["name", "A–Z", "By folder"], "all notes have an order of their own")
+        t.equal(await texts(t, editor, ".panel-term .card-names"), ["Énzyme", "Image", "Kernel, k", "σ", "Table word", "Unused"], "from A to Z, whatever folder they are in")
+        t.equal(await t.count(editor, ".panel-course"), 0)
+        if let page = await t.pagePicture(editor) { t.save(page, "panel-all") }
+        await t.js(editor, "const s = document.querySelector('.panel-order'); s.value = 'folder'; s.dispatchEvent(new Event('change'))")
+        t.equal([t.w.panelSortAll, t.w.panelSort], ["folder", "note"], "and this note keeps its own")
         t.equal(await texts(t, editor, ".panel-course"), ["MATH", "BIO"], "this course first")
         t.equal(await texts(t, editor, ".panel-term .card-names"), ["Image", "Kernel, k", "σ", "Table word", "Unused", "Énzyme"])
         await t.click(editor, "document.querySelector('.panel-filter')")

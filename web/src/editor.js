@@ -548,7 +548,7 @@ window.memo = {
     view.dispatch({ effects: redraw.of(null) });
   },
   setNotes(notes) { if (setNotes(notes)) { view.dispatch({ effects: redraw.of(null) }); panel.soon(); outline.changed(); } },
-  /** Whether the panel beside the note shows ("definitions" or ""), how wide it is, and how it sorts ("name" or "note"). */
+  /** Whether the panel beside the note shows ("definitions" or ""), how wide it is, and how it sorts this note's terms ("name" or "note") and all notes' ("name" or "folder"). */
   setPanel(look) { panel.set(look); },
   /** Whether the sidebar shows this note's outline, which the page then sends it. */
   setOutline(on) { outlineOn = on; outline.set(on); },

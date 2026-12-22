@@ -20,8 +20,10 @@ const shownPath = (path) => path.replaceAll("/", " › ");
  * a link in one, `define()` starts one at the cursor, and `figure` draws graphs and diagrams.
  */
 export function makePanel({ root, view, figure, go, follow, define }) {
-  let open = false, everywhere = false, byName = true, timer = 0, drawn = "", limit = AT_ONCE;
+  let open = false, everywhere = false, timer = 0, drawn = "", limit = AT_ONCE;
   const opened = new Set(), bodies = new Map();
+  /** How the terms of this note are sorted, "name" or "note", and those of all notes, "name" or "folder". */
+  const sorts = { sort: "name", sortAll: "name" }, which = () => (everywhere ? "sortAll" : "sort");
 
   const grip = make(root, "div", "panel-grip"), top = make(root, "div", "panel-top");
   make(top, "div", "panel-title", "Definitions");
@@ -35,13 +37,18 @@ export function makePanel({ root, view, figure, go, follow, define }) {
   Object.assign(filter, { type: "search", placeholder: "Find a term", spellcheck: false });
   filter.setAttribute("aria-label", "Find a term");
   filter.addEventListener("input", () => { limit = AT_ONCE; draw(); });
-  // How the terms of this note are listed. All notes' are always by course, then from A to Z.
   const order = make(find, "select", "panel-order");
   order.title = "Sort the terms";
   order.setAttribute("aria-label", "Sort the terms");
   order.add(new Option("A–Z", "name"));
   order.add(new Option("Order in note", "note"));
-  order.addEventListener("change", () => { byName = order.value == "name"; send("panel", { sort: order.value }); draw(); });
+  order.addEventListener("change", () => { sorts[which()] = order.value; send("panel", { [which()]: order.value }); limit = AT_ONCE; draw(); list.scrollTop = 0; });
+  /** The second choice is another one for all notes. */
+  function drawOrder() {
+    const [value, name] = everywhere ? ["folder", "By folder"] : ["note", "Order in note"], other = order.options[1];
+    if (other.value != value) { other.value = value; other.text = name; }
+    order.value = sorts[which()];
+  }
   filter.addEventListener("keydown", (e) => {
     if (e.key != "Escape") return;
     e.preventDefault();
@@ -51,9 +58,12 @@ export function makePanel({ root, view, figure, go, follow, define }) {
   function show(everything) { everywhere = everything; limit = AT_ONCE; draw(); list.scrollTop = 0; }
 
   /** Shows the panel ("definitions") or hides it (""), and sets its width and order. */
-  function set({ kind, width, sort }) {
+  function set({ kind, width, sort, sortAll }) {
     if (width) document.documentElement.style.setProperty("--panel", width + "px");
-    if (sort && (sort == "name") != byName) { byName = sort == "name"; order.value = sort; drawn = ""; draw(); }
+    if ((sort && sort != sorts.sort) || (sortAll && sortAll != sorts.sortAll)) {
+      sorts.sort = sort || sorts.sort; sorts.sortAll = sortAll || sorts.sortAll;
+      drawOrder(); drawn = ""; draw();
+    }
     if (kind == null || !!kind == open) return;
     open = !!kind;
     root.hidden = !open;
@@ -82,14 +92,14 @@ export function makePanel({ root, view, figure, go, follow, define }) {
   function drawDefinitions() {
     const { doc } = view().state, wanted = plain(filter.value);
     here.classList.toggle("on", !everywhere);
-    order.hidden = everywhere;
+    drawOrder();
     all.classList.toggle("on", everywhere);
     const found = (d) => !wanted || d.names.some((n) => plain(n).includes(wanted)) || fold(d.body).includes(wanted);
     const every = termsOf(doc).definitions, mine = everywhere ? every : definitionsOnPage(doc, usesHere(doc));
     let some = mine.filter(found), html = "", course = null;
     const count = some.length;
     shown = [];
-    if (everywhere) {
+    if (everywhere && sorts.sortAll == "folder") {
       const names = new Map(some.map((d) => [d, plain(d.names[0])])), top = (d) => (d.path.includes("/") ? d.path.slice(0, d.path.indexOf("/")) : ""), own = top(context);
       // This note's course comes first, and in each course the terms go from A to Z.
       some.sort((a, b) => (top(b) == own) - (top(a) == own) || top(a).localeCompare(top(b), undefined, { numeric: true }) || names.get(a).localeCompare(names.get(b), undefined, { numeric: true }));
@@ -98,7 +108,7 @@ export function makePanel({ root, view, figure, go, follow, define }) {
         html += row(d);
       }
     } else {
-      if (byName) some = some.map((d) => [plain(d.names[0]), d]).sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([, d]) => d);
+      if (sorts[which()] == "name") some = some.map((d) => [plain(d.names[0]), d]).sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([, d]) => d);
       html = some.slice(0, limit).map(row).join("");
     }
     if (count > limit) html += `<button type="button" class="panel-more">Show ${Math.min(AT_ONCE, count - limit)} more of ${count - limit}</button>`;

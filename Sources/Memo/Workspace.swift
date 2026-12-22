@@ -19,7 +19,7 @@ final class Workspace: ObservableObject {
     private struct Saved: Codable { var tabs: [String] = []; var active: Int?; var expanded: [String] = []; var sidebar = true; var width = 250.0
         // Not in files from before there was a choice.
         var order: String?; var reversed: Bool?
-        var panel: String?; var panelWidth: Int?; var panelSort: String?
+        var panel: String?; var panelWidth: Int?; var panelSort: String?, panelSortAll: String?
         var notesOpen: Bool?; var outlineOpen: Bool?; var outlineHeight: Double?
         var pdfFolder: String?, documentShare: Double?
     }
@@ -57,6 +57,8 @@ final class Workspace: ObservableObject {
     var panelWidth = 280 { didSet { if panelWidth != oldValue { panelChanged() } } }
     /// How it lists a note's terms: from A to Z, or as the note uses them.
     var panelSort = "name" { didSet { if panelSort != oldValue { panelChanged() } } }
+    /// And all notes' terms: from A to Z, or by folder.
+    var panelSortAll = "name" { didSet { if panelSortAll != oldValue { panelChanged() } } }
     /// Only while definitions are turned on. A PDF takes the panel's place.
     var definitionsShown: Bool { definitionsShown(for: activeTab?.path) }
     func definitionsShown(for note: String?) -> Bool { showsDefinitions && settings.value.definitions && documents.shown(for: note) == nil }
@@ -133,6 +135,7 @@ final class Workspace: ObservableObject {
         sorting = Sorting(order: saved.order.flatMap(Sorting.Order.init) ?? .name, reversed: saved.reversed ?? false)
         showsDefinitions = saved.panel == "definitions"
         panelSort = saved.panelSort == "note" ? "note" : "name"
+        panelSortAll = saved.panelSortAll == "folder" ? "folder" : "name"
         notesOpen = saved.notesOpen ?? true
         outlineOpen = saved.outlineOpen ?? true
         outlineHeight = max(60, saved.outlineHeight ?? outlineHeight)
@@ -172,7 +175,7 @@ final class Workspace: ObservableObject {
 
     func remember() {
         guard !restoring, library.problem == nil else { return }
-        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth, order: sorting.order.rawValue, reversed: sorting.reversed, panel: showsDefinitions ? "definitions" : nil, panelWidth: panelWidth, panelSort: panelSort, notesOpen: notesOpen, outlineOpen: outlineOpen, outlineHeight: outlineHeight, pdfFolder: lastPDFFolder, documentShare: documentShare)
+        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth, order: sorting.order.rawValue, reversed: sorting.reversed, panel: showsDefinitions ? "definitions" : nil, panelWidth: panelWidth, panelSort: panelSort, panelSortAll: panelSortAll, notesOpen: notesOpen, outlineOpen: outlineOpen, outlineHeight: outlineHeight, pdfFolder: lastPDFFolder, documentShare: documentShare)
         try? JSONEncoder().encode(saved).write(to: stateFile, options: .atomic)
     }
 

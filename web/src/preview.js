@@ -76,6 +76,9 @@ export const cellPlaces = StateField.define({
 
 // MARK: widgets
 
+/** Whether the mouse is on the scroll bar along the bottom of something too wide. One that only shows while scrolling takes no room of its own. */
+const onScrollBar = (box, e) => box.scrollWidth > box.clientWidth && e.clientY >= box.getBoundingClientRect().bottom - Math.max(10, box.offsetHeight - box.clientHeight);
+
 class MathWidget extends WidgetType {
   /** `marked` is the equation with its defined symbols marked, from drawMath. `first` has those used here first. */
   constructor(tex, display, editing = false, marked = null, first = null) {
@@ -93,6 +96,7 @@ class MathWidget extends WidgetType {
     if (problem) { dom.classList.add("md-math-problem"); dom.textContent = problem.message; } else dom.innerHTML = this.html ?? (renderMath(this.tex, this.display) || "");
     if (this.whole && !problem) { const box = dom.querySelector(".katex") || dom; box.dataset.term = this.whole; if (this.isFirst) box.dataset.first = ""; }
     dom.addEventListener("mousedown", (e) => {
+      if (this.display && onScrollBar(dom, e)) return;
       e.preventDefault();
       const pos = view.posAtDOM(dom);
       view.dispatch({ selection: { anchor: pos + (this.display ? 2 : 1) } });
