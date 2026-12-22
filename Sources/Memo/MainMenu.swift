@@ -39,7 +39,7 @@ enum MainMenu {
         let groups: [[Command]] = [[.bold, .italic, .underline, .highlight, .strike, .code, .link], [.body, .heading1, .heading2, .heading3], [.bullets, .numbers, .checkbox, .quote], [.table, .math, .codeBlock, .terminal, .graph, .diagram], [.definition]]
         menu("Format", Array(groups.map { $0.map(command) + [line()] }.joined().dropLast()))
         menu("Code", [command(.runBlock), command(.runAll), line(), command(.stop), command(.restart)])
-        menu("View", [command(.toggleSidebar), command(.outline), command(.definitions), command(.document), line(), command(.fold), command(.foldAll), line(), item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])])
+        menu("View", [command(.toggleSidebar), command(.outline), command(.definitions), command(.document), command(.archive), line(), command(.fold), command(.foldAll), line(), item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])])
         let numbers = (1...9).map { n in
             let made = item(n == 9 ? "Last Tab" : "Tab \(n)", #selector(AppDelegate.selectTab(_:)), "\(n)", to: target)
             made.tag = n

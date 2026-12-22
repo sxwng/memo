@@ -52,6 +52,9 @@ final class Library: ObservableObject {
     @Published private(set) var colors: [String: String] = [:]
     /// Folders made Secret, which the Claude app can't see (see ClaudeLink). Folders inside them are Secret too.
     @Published private(set) var secrets: Set<String> = []
+    /// What was archived: it stays where it is, with everything that belongs to it, and only the sidebar leaves it out.
+    /// Written as files are, "Math/Lecture 1.md"; everything in an archived folder is archived too.
+    @Published private(set) var archived: Set<String> = []
     var changed: (() -> Void)?
 
     private let files = FileManager.default
@@ -86,6 +89,7 @@ final class Library: ObservableObject {
         colors = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: colorsFile))) ?? [:]
         items = Self.scan(root, path: "")
         secrets = findSecrets()
+        archived = ((try? JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: archiveFile))) ?? []).filter { files.fileExists(atPath: root.appendingPathComponent($0).path) }
         watch()
     }
 
@@ -146,6 +150,26 @@ final class Library: ObservableObject {
         secrets = findSecrets()
     }
 
+    // MARK: the archive
+
+    private var archiveFile: URL { dataFolder.appendingPathComponent("archive.json") }
+    private func setArchived(_ now: Set<String>) {
+        guard now != archived else { return }
+        archived = now
+        try? JSONEncoder().encode(now.sorted()).write(to: archiveFile, options: .atomic)
+    }
+    func archive(_ ref: Ref) { if !ref.path.isEmpty { setArchived(archived.union([ref.file])) } }
+    func unarchive(_ ref: Ref) { setArchived(archived.subtracting([ref.file])) }
+    /// What was archived that this is, or is in: the outermost folder, if there are several. nil if it isn't archived.
+    func archivedRoot(of ref: Ref) -> Ref? {
+        guard !archived.isEmpty else { return nil }
+        var root = archived.contains(ref.file) ? ref : nil, folder = ref.parent
+        while !folder.isEmpty { if archived.contains(folder) { root = .folder(folder) }; folder = Ref.folder(folder).parent }
+        return root
+    }
+    /// Something new has this place now, which isn't what was archived there once.
+    private func isNew(_ ref: Ref) { unarchive(ref) }
+
     private func flat(_ items: [Item]) -> [Item] { items.flatMap { [$0] + flat($0.children) } }
     var all: [Item] { flat(items) }
     var notes: [String] { all.filter { $0.ref.kind == .note }.map(\.ref.path) }
@@ -191,7 +215,7 @@ final class Library: ObservableObject {
     }
     private func requireFree(_ ref: Ref, except old: Ref? = nil) throws {
         if let old, old.path.folded == ref.path.folded { return } // only capitals changed
-        if exists(ref) { throw MemoError("There is already a \(ref.kind.word) called “\(ref.name)” in \(ref.parent.isEmpty ? "Memos" : "“\(Ref.folder(ref.parent).name)”").") }
+        if exists(ref) { throw MemoError("There is already a \(ref.kind.word) called “\(ref.name)” in \(ref.parent.isEmpty ? "Memos" : "“\(Ref.folder(ref.parent).name)”").\(archivedRoot(of: ref) == nil ? "" : " It is archived.")") }
     }
 
     func freeName(_ base: String, in folder: String, _ kind: Ref.Kind) -> String {
@@ -204,12 +228,14 @@ final class Library: ObservableObject {
         let ref = Ref.note(joinPath(folder, freeName(name, in: folder, .note)))
         try Data(text.utf8).write(to: url(ref), options: .withoutOverwriting)
         history.setAside(ref)
+        isNew(ref)
         refresh()
         return ref
     }
     func createFolder(in folder: String, name: String = "New Folder") throws -> Ref {
         let ref = Ref.folder(joinPath(folder, freeName(name, in: folder, .folder)))
         try files.createDirectory(at: url(ref), withIntermediateDirectories: false)
+        isNew(ref)
         refresh()
         return ref
     }
@@ -253,6 +279,7 @@ final class Library: ObservableObject {
         let ref = Ref.document(joinPath(folder, freeName(name, in: folder, .document)))
         try files.createDirectory(at: url(.folder(folder)), withIntermediateDirectories: true)
         try files.copyItem(at: source, to: url(ref))
+        isNew(ref)
         refresh()
         return ref
     }
@@ -287,6 +314,7 @@ final class Library: ObservableObject {
         try requireFree(new, except: old)
         let before = notes
         try files.moveItem(at: url(old), to: url(new))
+        setArchived(Set(archived.map { $0 == old.file ? new.file : old.isFolder && $0.hasPrefix(old.path + "/") ? new.path + $0.dropFirst(old.path.count) : $0 }))
         if old.kind == .document { refresh(); return new }
         history.moved(from: old, to: new)
         if old.isFolder {
@@ -315,6 +343,7 @@ final class Library: ObservableObject {
 
     func trash(_ ref: Ref) throws {
         try discard(url(ref))
+        setArchived(archived.filter { $0 != ref.file && !(ref.isFolder && $0.hasPrefix(ref.path + "/")) })
         if ref.isFolder { colors = colors.filter { $0.key != ref.path && !$0.key.hasPrefix(ref.path + "/") }; saveColors() }
         refresh()
     }

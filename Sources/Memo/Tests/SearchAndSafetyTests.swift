@@ -67,6 +67,75 @@ import AppKit
         await t.js(editor, "const s = v.state.selection.main; v.dispatch({changes: {from: s.from, to: s.to, insert: 'thread'}})")
         try await t.wait("the result to go") { t.w.search.results.isEmpty }
     },
+    test("Archive", "what is archived leaves the sidebar, stays as it is, and is found by search") { t in
+        try t.put("Math/Lecture 1.md", "limits and [Lecture 2]"); try t.put("Math/Lecture 2.md", "limits again"); try t.put("Bio.md", "limits of growth, see [Lecture 1]"); try t.put("Math.md", "a note of the same name")
+        let editor = try await t.open("Math/Lecture 1"); try await t.open("Bio")
+        let before = [t.saved("Math/Lecture 1.md"), t.saved("Bio.md")]
+        await t.type("x") // not saved yet
+        t.w.archive(.folder("Math")); await t.pause(400)
+        t.equal(t.w.tabs.map(\.path), ["Bio"], "its notes are closed"); t.expect(t.has("Math/Lecture 1.md") && t.has("Math/Lecture 2.md"), "and nothing is moved")
+        t.equal([t.saved("Math/Lecture 1.md")], [before[0]])
+        // The first row is now the note called Math, not the folder.
+        if let picture = t.windowPicture() { t.save(picture, "archive-sidebar") }
+        t.expect(t.library.archivedRoot(of: .note("Math")) == nil && t.library.archivedRoot(of: .note("Math/Lecture 2")) == .folder("Math"), "only the folder and what is in it")
+        let found = await find(t) { $0.query = "limits" }
+        t.equal(found.first, "Bio", "archived ones come last"); t.equal(found.dropFirst().sorted(), ["Math/Lecture 1", "Math/Lecture 2"])
+        t.equal(t.w.search.results.map { $0.archived?.path }, [nil, "Math", "Math"])
+        if let picture = t.windowPicture() { t.save(picture, "archive-search") }
+        t.w.search.clear()
+        // An archived note opens and saves like any other, and links to it work.
+        t.w.open("Math/Lecture 2", newTab: true); try await t.wait("it to open") { t.w.active?.isReady == true && t.w.active?.path == "Math/Lecture 2" }
+        await t.js(t.w.active!, "v.dispatch({changes: {from: 0, insert: 'new '}})")
+        try await t.wait("saving") { t.saved("Math/Lecture 2.md") == "new limits again" }
+        await t.pause(200); if let picture = t.windowPicture() { t.save(picture, "archive-note") }
+        // Nothing new is put where it wouldn't show.
+        t.w.newNote(); t.equal(t.w.activeTab?.path, "Untitled"); t.w.selection = .folder("Math"); t.w.newFolder(); t.expect(t.has("New Folder"), "at the top")
+        await t.quit(); t.launch()
+        t.equal(t.library.archived, ["Math"], "after a relaunch")
+        t.w.unarchive(.folder("Math"))
+        t.expect(t.library.archived.isEmpty && t.said("back in the sidebar"), "back again")
+        _ = editor
+    },
+    test("Archive", "can be listed, looked into, and undone") { t in
+        try t.put("Old/Week 1/a.md", "alpha"); try t.put("Old/b.md", "beta"); try t.put("c.md", "gamma"); try t.put("d.md", "delta")
+        t.expect(!t.w.canPerform(.archive), "nothing to show yet")
+        t.w.archive(.folder("Old")); t.w.archive(.note("c"))
+        t.w.perform(.archive); await t.pause(200)
+        t.equal(Set(t.w.search.results.map(\.ref)), [.folder("Old"), .note("c")], "what was archived, not all that is in it")
+        if let picture = t.windowPicture() { t.save(picture, "archive-list") }
+        t.w.search.query = "alpha"; await t.pause(200); t.equal(t.w.search.results.map(\.ref.path), ["Old/Week 1/a"], "search looks inside")
+        t.w.search.clear(); await t.pause(100)
+        t.w.archive(.note("d")); t.expect(t.library.archived.contains("d.md"), "archived")
+        t.w.notice?.action?.run(); t.expect(!t.library.archived.contains("d.md"), "Undo")
+        _ = try await t.open("d"); t.w.archive(.note("d")); await t.pause(100); t.equal(t.w.active == nil, true)
+        t.w.notice?.action?.run(); t.equal(t.w.activeTab?.path, "d", "Undo opens it again")
+        t.w.perform(.archive); t.w.unarchive(.folder("Old")); await t.pause(200); t.equal(t.w.search.results.map(\.ref), [.note("c")])
+        t.w.unarchive(.note("c")); t.expect(!t.w.search.isActive, "an empty archive isn't shown")
+    },
+    test("Archive", "follows renames, and its names can be used again once it is gone") { t in
+        try t.put("A/B/n.md", "x"); try t.put("A/m.md", "y"); try t.put("k.md", "z")
+        t.library.archive(.folder("A/B")); t.library.archive(.note("A/m")); t.library.archive(.note("k"))
+        _ = try t.library.rename(.folder("A"), to: "C"); t.equal(t.library.archived, ["C/B", "C/m.md", "k.md"])
+        do { _ = try t.library.rename(.folder("C"), to: "k"); _ = try t.library.move(.folder("k"), into: "") } catch { t.expect(false, "a folder may be called like a note: \(error)") }
+        try t.put("other.md", "o")
+        do { _ = try t.library.rename(.note("other"), to: "k"); t.expect(false, "taken") } catch { t.expect(error.localizedDescription.hasSuffix("It is archived."), error.localizedDescription) }
+        t.equal(try t.library.createNote(in: "", name: "k").path, "k 2")
+        try t.library.trash(.note("k")); t.expect(!t.library.archived.contains("k.md"), "forgotten")
+        let fresh = try t.library.createNote(in: "", name: "k"); t.equal(fresh.path, "k"); t.expect(t.library.archivedRoot(of: fresh) == nil, "a new note shows")
+        // One that is deleted in Finder, and made again there.
+        t.library.archive(fresh); try FileManager.default.removeItem(at: t.file("k.md")); t.library.refresh()
+        let again = try t.library.createNote(in: "", name: "k"); t.expect(t.library.archivedRoot(of: again) == nil, "so does one made in its place")
+    },
+    test("Archive", "a PDF can be archived, and a PDF open alone closes with its folder") { t in
+        let pdf = NSMutableData(); var box = CGRect(x: 0, y: 0, width: 300, height: 200)
+        let canvas = CGContext(consumer: CGDataConsumer(data: pdf)!, mediaBox: &box, nil)!; canvas.beginPDFPage(nil); canvas.endPDFPage(); canvas.closePDF()
+        try FileManager.default.createDirectory(at: t.file("Bio/docs"), withIntermediateDirectories: true)
+        try (pdf as Data).write(to: t.file("Bio/docs/Slides.pdf")); try t.put("Bio/n.md", "x")
+        t.w.showDocument("Bio/docs/Slides"); t.w.archive(.folder("Bio")); t.equal(t.w.shownDocument, nil)
+        t.equal(await find(t) { $0.query = "slides" }, ["Bio/docs/Slides"])
+        t.w.unarchive(.folder("Bio")); t.w.archive(.document("Bio/docs/Slides"))
+        t.equal(t.library.archived, ["Bio/docs/Slides.pdf"]); t.expect(t.w.documents.has("Bio/n"), "it still belongs to its notes")
+    },
 ]
 
 /// Nothing leaves Memos, and what is inside a note can't act on the app.

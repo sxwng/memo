@@ -26,7 +26,7 @@ struct RootView: View {
                             if workspace.active == nil { welcome(theme) }
                             if let history = workspace.history { HistoryView(model: history, theme: theme).id(ObjectIdentifier(history)) }
                         }
-                        if let editor = workspace.active, workspace.history == nil { StatusBar(editor: editor, theme: theme) }
+                        if let editor = workspace.active, workspace.history == nil { StatusBar(editor: editor, library: library, theme: theme) }
                     }.background(theme.page)
                 }
             }
@@ -257,6 +257,7 @@ struct StatusBar: View {
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var settings: SettingsStore
     @ObservedObject var editor: EditorController
+    @ObservedObject var library: Library
     var theme: Theme
 
     var body: some View {
@@ -270,6 +271,10 @@ struct StatusBar: View {
                 } label: {
                     Text(editor.languages.isEmpty ? "Code" : "\(editor.languages.joined(separator: ", ")) \(editor.isRunning ? "running" : "ready")").font(.system(size: 11))
                 }.menuStyle(.borderlessButton).fixedSize().help("Imports and variables are kept until this note is closed\(Settings.idleTime(s.codeIdleMinutes).map { " or left alone for \($0)" } ?? "")")
+            }
+            if let root = library.archivedRoot(of: .note(editor.path)) {
+                Menu { Button("Unarchive “\(root.name)”") { workspace.unarchive(root) } } label: { Text("Archived").font(.system(size: 11)) }
+                    .menuStyle(.borderlessButton).fixedSize().help("This note isn’t in the sidebar")
             }
             LinkedFrom(links: workspace.links, path: editor.path, theme: theme)
             Spacer()

@@ -11,9 +11,13 @@ final class SearchModel: ObservableObject {
         /// What was found in the text, and the line it is on.
         var found: String?, snippet: String?
         var matches: Int
+        /// What was archived that this is, or is in.
+        var archived: Ref?
         var id: Ref { ref }
     }
 
+    /// Stands for the archive where a folder is chosen. No folder can be called this.
+    static let archive = ":archive"
     @Published var query = "" { didSet { refresh() } }
     @Published var kind = Kind.all { didSet { refresh() } }
     @Published var folder = "" { didSet { refresh() } }
@@ -64,14 +68,17 @@ final class SearchModel: ObservableObject {
     func refresh() {
         round += 1
         guard isActive else { if !results.isEmpty { results = [] }; return }
-        if !folder.isEmpty, !library.exists(.folder(folder)) { folder = ""; return }
+        if !folder.isEmpty, folder != Self.archive, !library.exists(.folder(folder)) { folder = ""; return }
         let id = round, range = range, kind = kind, scope = folder
         let all = self.words, tags = all.compactMap { tag($0)?.id }, tagged = links.tagged
         let words = all.filter { tag($0) == nil }, phrase = query.trimmingCharacters(in: .whitespaces)
+        let archived = Dictionary(uniqueKeysWithValues: library.all.compactMap { item in library.archivedRoot(of: item.ref).map { (item.ref, $0) } })
+        // Without anything to look for, the archive is what was put there, not all that is in it.
+        let whole = scope == Self.archive && all.isEmpty && kind == .all && when == .any
         let items = library.all.filter { item in
             (kind == .all || item.ref.kind == (kind == .folders ? .folder : .note))
                 && (tags.isEmpty || item.ref.kind == .note && tagged[item.ref.path]?.isSuperset(of: tags) == true)
-                && (scope.isEmpty || item.ref.path.hasPrefix(scope + "/"))
+                && (scope.isEmpty || (scope == Self.archive ? archived[item.ref].map { !whole || $0 == item.ref } ?? false : item.ref.path.hasPrefix(scope + "/")))
                 && item.modified >= range.0 && item.modified < range.1
         }
         let urls = Dictionary(uniqueKeysWithValues: items.map { ($0.ref, library.url($0.ref)) })
@@ -90,7 +97,14 @@ final class SearchModel: ObservableObject {
                 return (Result(ref: item.ref, modified: item.modified, found: best.map { String(text[$0]) }, snippet: best.map { Self.snippet(text, $0) }, matches: count), inName ? 0 : 1)
             }
             // Names first, then the most recently modified.
-            let sorted = found.sorted { $0.1 != $1.1 ? $0.1 < $1.1 : $0.0.modified > $1.0.modified }.map(\.0)
+            let sorted = found.map { result, rank in
+                var result = result
+                result.archived = archived[result.ref]
+                return (result, rank)
+            }.sorted { a, b in
+                if (a.0.archived == nil) != (b.0.archived == nil) { return a.0.archived == nil } // what is archived comes last
+                return a.1 != b.1 ? a.1 < b.1 : a.0.modified > b.0.modified
+            }.map(\.0)
             DispatchQueue.main.async { if self.round == id, self.results != sorted { self.results = sorted } }
         }
     }
@@ -123,7 +137,8 @@ struct SearchFilters: View {
             row("In") {
                 Picker("In", selection: $model.folder) {
                     Text("All of Memos").tag("")
-                    ForEach(library.folders, id: \.self) { Text($0.replacingOccurrences(of: "/", with: " › ")).tag($0) }
+                    if !library.archived.isEmpty || model.folder == SearchModel.archive { Text("Archive").tag(SearchModel.archive) }
+                    ForEach(library.folders.filter { $0 == model.folder || library.archivedRoot(of: .folder($0)) == nil }, id: \.self) { Text($0.replacingOccurrences(of: "/", with: " › ")).tag($0) }
                 }.labelsHidden()
             }
             if !links.tags.isEmpty {
@@ -158,14 +173,33 @@ struct SearchResults: View {
         let theme = settings.theme
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                Text(model.results.isEmpty ? "Nothing found" : counted(model.results.count, "result"))
-                    .font(.system(size: 11)).foregroundStyle(theme.muted).padding(.horizontal, 8).padding(.bottom, 2)
-                ForEach(model.results) { result in SearchRow(result: result, theme: theme, date: settings.value.dayAndTime(result.modified)) { open(result) } }
+                let live = model.results.filter { $0.archived == nil }, archived = model.results.filter { $0.archived != nil }
+                if !live.isEmpty || archived.isEmpty { title(model.results.isEmpty ? "Nothing found" : counted(live.count, "result"), theme) }
+                ForEach(live) { row($0, theme) }
+                if !archived.isEmpty { title("Archived · \(archived.count)", theme).padding(.top, live.isEmpty ? 0 : 10) }
+                ForEach(archived) { row($0, theme) }
             }.padding(.horizontal, 8).padding(.vertical, 6)
         }
     }
+    private func title(_ text: String, _ theme: Theme) -> some View {
+        Text(text).font(.system(size: 11)).foregroundStyle(theme.muted).padding(.horizontal, 8).padding(.bottom, 2)
+    }
+    private func row(_ result: SearchModel.Result, _ theme: Theme) -> some View {
+        SearchRow(result: result, theme: theme, date: settings.value.dayAndTime(result.modified)) { open(result) }
+            .contextMenu {
+                Button("Open") { open(result) }
+                Button("Show in Finder") { workspace.showInFinder(result.ref) }
+                Divider()
+                if let root = result.archived { Button(root == result.ref ? "Unarchive" : "Unarchive “\(root.name)”") { workspace.unarchive(root) } }
+                else { Button("Archive") { workspace.archive(result.ref) } }
+            }
+    }
     private func open(_ result: SearchModel.Result) {
-        if result.ref.isFolder {
+        if result.ref.isFolder, result.archived != nil {
+            // It has no row in the sidebar to go to, so what is in it is listed here.
+            model.clear()
+            model.folder = result.ref.path
+        } else if result.ref.isFolder {
             workspace.selection = result.ref
             workspace.expanded.insert(result.ref.path)
             workspace.reveal(result.ref)

@@ -51,7 +51,7 @@ extension Hotkey {
 /// Everything in Memo's menus. Each can be given another shortcut in Settings.
 enum Command: String, CaseIterable {
     case newNote, newFolder, closeTab, nextTab, previousTab, addPDF, exportPDF, saveVersion, history
-    case search, find, toggleSidebar, outline, definitions, document, settings
+    case search, find, archive, toggleSidebar, outline, definitions, document, settings
     case bold, italic, underline, highlight, strike, code, link
     case heading1, heading2, heading3, body, bullets, numbers, checkbox, quote, fold, foldAll
     case table, math, codeBlock, terminal, graph, diagram, definition
@@ -62,7 +62,7 @@ enum Command: String, CaseIterable {
     var group: Group {
         switch self {
         case .newNote, .newFolder, .closeTab, .nextTab, .previousTab, .addPDF, .exportPDF, .saveVersion, .history: .notes
-        case .search, .find, .toggleSidebar, .outline, .definitions, .document, .settings: .find
+        case .search, .find, .archive, .toggleSidebar, .outline, .definitions, .document, .settings: .find
         case .bold, .italic, .underline, .highlight, .strike, .code, .link: .format
         case .heading1, .heading2, .heading3, .body, .bullets, .numbers, .checkbox, .quote, .fold, .foldAll: .lines
         case .table, .math, .codeBlock, .terminal, .graph, .diagram, .definition: .insert
@@ -83,6 +83,7 @@ enum Command: String, CaseIterable {
         case .history: "Version History"
         case .search: "Search Notes"
         case .find: "Find"
+        case .archive: "Show Archive"
         case .toggleSidebar: "Show or Hide Sidebar"
         case .outline: "Show or Hide Outline"
         case .definitions: "Show or Hide Definitions"
@@ -132,6 +133,7 @@ enum Command: String, CaseIterable {
         case .history: Hotkey("y")
         case .search: Hotkey("f", [.command, .shift])
         case .find: Hotkey("f")
+        case .archive: .none
         case .toggleSidebar: Hotkey("\\")
         case .outline: Hotkey("o", [.command, .option])
         case .definitions: Hotkey("l", [.command, .option])

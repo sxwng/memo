@@ -27,6 +27,8 @@ struct Ref: Hashable {
     static func document(_ path: String) -> Ref { Ref(path: path, kind: .document) }
 
     /// How a row travels when it is dragged.
+    /// Its file, from the notes folder.
+    var file: String { path + kind.ending }
     var token: String { "memo-item:" + kind.rawValue + ":" + path }
     init?(token: String) {
         let parts = token.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)

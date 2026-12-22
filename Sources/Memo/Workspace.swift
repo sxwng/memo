@@ -306,7 +306,9 @@ final class Workspace: ObservableObject {
     /// New things go in the selected folder, or beside the selected note.
     private var currentFolder: String {
         guard let selection, library.exists(selection) else { return "" }
-        return selection.isFolder ? selection.path : selection.parent
+        let folder = selection.isFolder ? selection.path : selection.parent
+        // Nothing new goes in the archive, where it wouldn't show.
+        return library.archivedRoot(of: .folder(folder))?.parent ?? folder
     }
     /// Expands the folders something is in, so its row shows.
     func reveal(_ ref: Ref) {
@@ -399,6 +401,35 @@ final class Workspace: ObservableObject {
                 notify("“\(ref.name)” was moved to the Trash.")
             } catch { show(error) }
         }
+    }
+    /// Takes something out of the sidebar, and closes it. Its files stay as they are, and the search still finds it.
+    func archive(_ ref: Ref) {
+        options = nil
+        let closing = tabs.filter { ref == .note($0.path) || ref.isFolder && $0.path.hasPrefix(ref.path + "/") }.map(\.path), open = activeTab?.path
+        library.archive(ref)
+        for tab in tabs where closing.contains(tab.path) { close(tab.id) }
+        if active == nil, let alone = shownDocument, library.archivedRoot(of: .document(alone)) != nil { hideDocument() }
+        if let selection, library.archivedRoot(of: selection) != nil { self.selection = activeTab.map { .note($0.path) } }
+        search.refresh()
+        notify("“\(ref.name)” is archived. Search still finds it.", action: ("Undo", { [weak self] in
+            guard let self else { return }
+            unarchive(ref, saying: false)
+            for path in closing where library.exists(.note(path)) { self.open(path, newTab: true, focus: nil) }
+            if let open, let tab = tabs.first(where: { $0.path == open }) { activate(tab.id) }
+        }))
+    }
+    /// Puts something back in the sidebar, where it was.
+    func unarchive(_ ref: Ref, saying: Bool = true) {
+        library.unarchive(ref)
+        reveal(ref)
+        if library.archived.isEmpty, search.folder == SearchModel.archive { search.clear() } else { search.refresh() }
+        if saying { selection = ref; notify("“\(ref.name)” is back in the sidebar.") }
+    }
+    /// Lists what was archived, where the search shows what it finds.
+    private func showArchive() {
+        sidebarVisible = true; notesOpen = true
+        search.clear()
+        search.folder = SearchModel.archive
     }
     func showInFinder(_ ref: Ref) { selectInFinder(library.url(ref)) }
 
@@ -666,6 +697,7 @@ final class Workspace: ObservableObject {
         case .definition where !settings.value.definitions, .definitions where !settings.value.definitions: false
         case .definitions: active != nil && history == nil
         case .outline, .document, .addPDF: true
+        case .archive: !library.archived.isEmpty
         case .find where active == nil: shownDocument != nil
         case .closeTab: active != nil || shownDocument != nil
         case _ where command.isEditing: active != nil && history == nil // the history is only for looking
@@ -695,6 +727,7 @@ final class Workspace: ObservableObject {
         case .exportPDF: exportPDF()
         case .history: if history == nil { showHistory() } else { closeHistory() }
         case .saveVersion: savingVersion = true
+        case .archive: showArchive()
         case .search: sidebarVisible = true; notesOpen = true; searchFocus += 1
         case .toggleSidebar: withAnimation(.easeOut(duration: 0.16)) { sidebarVisible.toggle() }
         case .outline: if showsOutline { outlineOpen = false } else { outlineOpen = true; if !sidebarVisible { withAnimation(.easeOut(duration: 0.16)) { sidebarVisible = true } } }

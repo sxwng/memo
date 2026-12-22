@@ -36,6 +36,8 @@ Drag a PDF onto a note, such as a lecture's slides, and it opens beside it. Head
 
 Paste or drag in an image and it is saved in the `imgs` folder.
 
+When you are done with a note or folder, right-click it and choose Archive. It leaves the sidebar, but nothing is erased: Search still finds it, and it can be put back.
+
 | Shortcut | Does |
 | --- | --- |
 | ⌘N | New note |

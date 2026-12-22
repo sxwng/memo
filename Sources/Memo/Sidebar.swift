@@ -10,7 +10,7 @@ struct Sidebar: View {
 
     private struct Row: Identifiable { var item: Item; var depth: Int; var id: Ref { item.ref } }
     private func rows(_ items: [Item], depth: Int = 0) -> [Row] {
-        workspace.sorting.sort(items).flatMap { [Row(item: $0, depth: depth)] + ($0.ref.isFolder && workspace.expanded.contains($0.ref.path) ? rows($0.children, depth: depth + 1) : []) }
+        workspace.sorting.sort(items).filter { !library.archived.contains($0.ref.file) }.flatMap { [Row(item: $0, depth: depth)] + ($0.ref.isFolder && workspace.expanded.contains($0.ref.path) ? rows($0.children, depth: depth + 1) : []) }
     }
 
     var body: some View {
@@ -74,7 +74,7 @@ struct Sidebar: View {
                 VStack(alignment: .leading, spacing: 1) {
                     ForEach(rows) { SidebarRow(item: $0.item, depth: $0.depth, theme: theme, color: library.colors[$0.item.ref.path]) }
                     if rows.isEmpty {
-                        Text("No notes yet.\nPress ⌘N to write one.").note(theme).padding(12)
+                        Text(library.archived.isEmpty ? "No notes yet.\nPress ⌘N to write one." : "Everything is archived.\nPress ⌘N to write a new note.").note(theme).padding(12)
                     }
                     // The empty space below the list is the top level: drop here to take something out of its folder.
                     Color.clear.frame(minHeight: max(40, space.size.height - CGFloat(rows.count) * 27 - 10)).contentShape(Rectangle())
@@ -84,6 +84,7 @@ struct Sidebar: View {
                             Button("New Folder") { workspace.newFolder(in: "") }
                             Button("Add PDF…") { workspace.addPDFs(to: "") }
                             Divider()
+                            if !library.archived.isEmpty { Button(Command.archive.title) { workspace.perform(.archive) } }
                             Button("Show Memos in Finder") { workspace.showInFinder(.folder("")) }
                         }
                         .dropDestination(for: Dropped.self) { things, _ in workspace.drop(things, into: "") } isTargeted: { rootTargeted = $0 }
@@ -326,6 +327,7 @@ struct SidebarRow: View {
                 Button("Copy Instructions for a Claude Project") { NSPasteboard.put(ClaudeLink.projectInstructions(for: ref.path)) }.disabled(library.isSecret(ref.path))
             }
             Divider()
+            Button("Archive") { workspace.archive(ref) }
             Button("Move to Trash") { workspace.trash(ref) }
         }
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
@@ -360,6 +362,7 @@ struct ItemOptions: View {
             Divider()
             if ref.kind == .note { action("Open in New Tab", "plus.square.on.square") { workspace.open(ref.path, newTab: true) } }
             action("Show in Finder", "folder") { workspace.showInFinder(ref) }
+            action("Archive", "archivebox") { workspace.archive(ref) }
             action("Move to Trash", "trash") { workspace.trash(ref) }
             Divider()
             VStack(alignment: .leading, spacing: 2) {
