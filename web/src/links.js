@@ -45,6 +45,16 @@ function findNote(target, folder, index) {
   return hits.length == 1 ? hits[0] : null;
 }
 
+/**
+ * [[Note|words]], as Obsidian writes a link with words of its own: {target, from}, with where the words start. null if it
+ * has none, or if a note is really called that. In a table the | is written \|. Mirrored by NoteIndex.labelled in Links.swift.
+ */
+export function splitLabel(text, folder, index) {
+  const bar = text.indexOf("|");
+  if (bar < 1 || !text.slice(bar + 1).trim() || findNote(text, folder, index)) return null;
+  return { target: text.slice(0, bar).replace(/\\$/, ""), from: bar + 1 };
+}
+
 // MARK: headings
 
 /** What two spellings of a heading have in common: capitals, spacing and formatting symbols don't matter. */

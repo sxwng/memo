@@ -5,10 +5,13 @@ import UniformTypeIdentifiers
 /// Serves the editor page (memo://app/…) and the files in Memos (memo://files/…), so nothing needs a web server.
 final class PageFiles: NSObject, WKURLSchemeHandler {
     private let pages: URL, notes: URL, printing: Bool
+    /// Finds the file that an image's link means in a note of some folder.
+    private let find: (_ link: String, _ folder: String) -> String?
     private var waiting: Set<ObjectIdentifier> = []
     private let shrinking = OperationQueue()
     /// When printing, pictures come no larger than a page needs.
-    init(pages: URL, notes: URL, printing: Bool = false) {
+    init(pages: URL, notes: URL, printing: Bool = false, find: @escaping (_ link: String, _ folder: String) -> String? = { _, _ in nil }) {
+        self.find = find
         self.pages = pages.standardizedFileURL; self.notes = notes.standardizedFileURL; self.printing = printing
         shrinking.maxConcurrentOperationCount = 4 // each holds a whole photo in memory
         shrinking.qualityOfService = .userInitiated
@@ -16,8 +19,10 @@ final class PageFiles: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url, let host = url.host() else { return fail(task) }
+        let asked = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [], text = { (name: String) in asked.first { $0.name == name }?.value }
+        let found = host == "files" ? text("link").flatMap { find($0, text("from") ?? "") } : nil
         let base = host == "app" ? pages : notes // or "document": a small picture of a page of a PDF in the notes folder
-        let file = base.appendingPathComponent(url.path(percentEncoded: false)).standardizedFileURL.resolvingSymlinksInPath()
+        let file = base.appendingPathComponent(found ?? url.path(percentEncoded: false)).standardizedFileURL.resolvingSymlinksInPath()
         // Only what is inside the two folders, and never Memo's own hidden data.
         guard file.path.hasPrefix(base.resolvingSymlinksInPath().path + "/"), !file.pathComponents.contains(".memo") else { return fail(task) }
         if host == "app" { return answer(task, url, file, try? Data(contentsOf: file)) }
@@ -25,7 +30,7 @@ final class PageFiles: NSObject, WKURLSchemeHandler {
         let id = ObjectIdentifier(task), shrink = printing && Library.isImage(file)
         waiting.insert(id)
         if host == "document" {
-            let asked = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [], number = { (name: String) in asked.first { $0.name == name }?.value.flatMap(Double.init) ?? 0 }
+            let number = { (name: String) in text(name).flatMap(Double.init) ?? 0 }
             shrinking.addOperation {
                 let picture = file.isPDF ? PagePictures.shared.picture(of: file, page: Int(number("page")), y: number("y"), width: 600) : nil
                 DispatchQueue.main.async { [self] in if waiting.remove(id) != nil { answer(task, url, file, picture, type: "image/png") } }

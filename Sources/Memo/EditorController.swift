@@ -64,7 +64,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     static func configuration(_ workspace: Workspace, printing: Bool = false) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent() // nothing is kept outside Memos
-        configuration.setURLSchemeHandler(PageFiles(pages: workspace.resources.appendingPathComponent("web"), notes: workspace.library.root, printing: printing), forURLScheme: "memo")
+        configuration.setURLSchemeHandler(PageFiles(pages: workspace.resources.appendingPathComponent("web"), notes: workspace.library.root, printing: printing) { [weak library = workspace.library] link, folder in library?.fileIndex.find(link, from: folder) }, forURLScheme: "memo")
         return configuration
     }
 
@@ -432,7 +432,16 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
             if !documents.isEmpty { workspace.addDocuments(documents, to: folder, for: path) }
             if !dropped.isEmpty, files.isEmpty { return true }
             if !files.isEmpty {
-                insert(try files.map { Library.isImage($0) ? try library.addImage($0, note: path, move: true) : "[\($0.path)]" }, at: point)
+                let before = library.fileIndex
+                var moves: [String: String] = [:]
+                insert(try files.map { file in
+                    guard Library.isImage(file) else { return "[\(file.path)]" }
+                    let old = library.path(of: file), image = try library.fileImage(file, note: path, move: true)
+                    if let old, let new = library.path(of: image), old != new { moves[old] = new }
+                    return library.link(image)
+                }, at: point)
+                // It was in another folder of Memos, where notes may show it already.
+                if !moves.isEmpty { library.refresh(); workspace.followFiles(before, moves) }
                 return true
             }
             if let (data, type) = Self.imageData(on: board) {

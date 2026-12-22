@@ -176,6 +176,27 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
         t.equal(t.library.notes.filter { $0.hasPrefix("Welcome") }, ["Welcome to Memo"])
         t.equal(NSApp.mainMenu?.items.last?.submenu?.items.map(\.title), ["Welcome Note", "Set Up Memo…"], "the Help menu")
     },
+    test("Setup", "the Claude page lists folders only when there are some") { t in
+        @MainActor func page(compact: Bool) -> ClaudeSettings { ClaudeSettings(library: t.library, theme: t.w.settings.theme, compact: compact) }
+        @MainActor func snap(_ name: String) async {
+            t.app.showSetup(firstTime: true)
+            guard let setup = t.app.setupWindow else { return t.expect(false, "no setup window") }
+            setup.model.page = 4
+            await t.pause(200)
+            let view = setup.window.contentView!
+            view.layoutSubtreeIfNeeded()
+            if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) { view.cacheDisplay(in: view.bounds, to: rep); t.save(rep, name) }
+            setup.window.close()
+        }
+        t.expect(!page(compact: true).showsFolders, "a new user gets one line instead of an empty box")
+        t.expect(page(compact: false).showsFolders, "Settings always has the list")
+        await snap("setup-5-claude-new")
+        // Someone who chose a folder with notes in it can make folders Secret before Claude reads them.
+        try t.put("Journal/Monday.md", "Dear diary")
+        t.library.refresh()
+        t.expect(page(compact: true).showsFolders, "the list is there once there are folders")
+        await snap("setup-5-claude-folders")
+    },
     test("Setup", "everything in the Welcome note works") { t in
         t.w.settings.value.savePictures = true
         t.w.openWelcome()

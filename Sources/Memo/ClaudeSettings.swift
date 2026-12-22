@@ -10,6 +10,8 @@ struct ClaudeSettings: View {
     var theme: Theme
     /// On the setup window: shorter, and the folders in a smaller box.
     var compact = false
+    /// A new user has no folders yet, so the setup window only says how to make one Secret later.
+    var showsFolders: Bool { !compact || !library.folders.isEmpty }
     @State private var problem: String?
     @State private var restart = false
     private static let buttonWidth: CGFloat = 145
@@ -23,11 +25,16 @@ struct ClaudeSettings: View {
             connection
             if let problem { Text(problem).font(.system(size: 12)).foregroundStyle(theme.error) }
             Divider()
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Folders").font(.system(size: 13, weight: .semibold))
-                Text("Double-click a folder to make it Secret or Public. Claude can't see Secret folders or anything in them. New folders are Public.")
+            if showsFolders {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Folders").font(.system(size: 13, weight: .semibold))
+                    Text("Double-click a folder to make it Secret or Public. Claude can't see Secret folders or anything in them. New folders are Public.")
+                        .note(theme).fixedSize(horizontal: false, vertical: true)
+                    SecretFolderList(library: library, theme: theme).frame(height: compact ? 120 : nil)
+                }
+            } else {
+                Text("Claude can see new folders unless you make them Secret: right-click a folder in the sidebar, or go to Settings → Claude.")
                     .note(theme).fixedSize(horizontal: false, vertical: true)
-                SecretFolderList(library: library, theme: theme).frame(height: compact ? 120 : nil)
             }
             if !compact {
                 Divider()

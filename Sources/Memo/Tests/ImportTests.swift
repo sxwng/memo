@@ -1,0 +1,159 @@
+#if MEMO_TESTS
+import AppKit
+
+/// Notes that come from another app, mostly Obsidian: they show as they should, and files move without breaking links.
+@MainActor private func putImage(_ t: TestApp, _ path: String, width: CGFloat = 60) throws {
+    let file = t.file(path)
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try TestApp.imageData(width: width).write(to: file)
+    t.library.refresh()
+}
+/// The widths of the images that show in a note, and how many are missing.
+@MainActor private func shownImages(_ t: TestApp, _ editor: EditorController) async -> [Int] {
+    await t.pause(400)
+    return await t.js(editor, "return [...document.querySelectorAll('.md-image-wrap')].map((e) => e.classList.contains('missing') ? -1 : e.querySelector('img').naturalWidth)") as? [Int] ?? []
+}
+@MainActor private func idle(_ t: TestApp) async { await withCheckedContinuation { go in t.w.flushAll { go.resume() } }; await t.pause(250) }
+
+@MainActor let importTests: [TestCase] = [
+    test("Import", "images are found however another app wrote them, and Memo's own as before") { t in
+        try putImage(t, "imgs/bio_cells_img1.png", width: 40); try putImage(t, "attachments/photo.png", width: 50)
+        try putImage(t, "Bio/near.png", width: 60); try putImage(t, "Bio/files/deep one.png", width: 70)
+        let editor = try await t.open("Bio/Cells", "![](imgs/bio_cells_img1.png)\n\n![[photo.png]]\n\n![](near.png)\n\n![](./files/deep%20one.png)\n\n![](../attachments/photo.png)\n\n![[deep one.png|100]]\n\n![[nowhere.png]]\n\nend")
+        await t.blur(editor)
+        t.equal(await shownImages(t, editor).map { $0 > 0 }, [true, true, true, true, true, true, false])
+        let widths = await shownImages(t, editor)
+        t.expect(Set([widths[0], widths[1], widths[2], widths[3]]).count == 4 && widths[1] == widths[4] && widths[3] == widths[5], "each is the right one: \(widths)")
+        t.equal(await t.js(editor, "return [...document.querySelectorAll('.md-image')].at(-1).style.width") as? String, "100px")
+        if let page = await t.pagePicture(editor) { t.save(page, "import-images") }
+        let html = await t.js(editor, "return memo.exportHTML()") as? String ?? ""
+        t.equal(html.components(separatedBy: "<img ").count, 8, "all are in the PDF too")
+        t.equal(t.saved("Bio/Cells.md").contains("![[photo.png]]"), true, "opening it changes nothing")
+        t.equal(t.library.items.map(\.name), ["attachments", "Bio"], "the sidebar lists folders and notes, not images")
+    },
+    test("Import", "which file a link means") { t in
+        let index = FileIndex(["imgs/a.png", "photo.png", "Bio/photo.png", "Bio/x/one.png", "Chem/two.png", "Art/two.png", "Bio/docs/s.pdf"])
+        t.equal(index.find("photo.png", from: "Bio"), "photo.png", "from the top first, as Memo writes them")
+        t.equal(index.find("./photo.png", from: "Bio"), "Bio/photo.png"); t.equal(index.find("../photo.png", from: "Bio"), "photo.png")
+        t.equal(index.find("ONE.png", from: ""), "Bio/x/one.png"); t.equal(index.find("x/one.png", from: ""), "Bio/x/one.png")
+        t.equal(index.find("two.png", from: "Bio"), nil, "two have this name"); t.equal(index.find("two.png", from: "Art"), "Art/two.png")
+        t.equal(index.find("../../secret.png", from: "Bio"), nil); t.equal(index.find("s.pdf", from: ""), "Bio/docs/s.pdf")
+    },
+    test("Import", "[[Note|words]] shows its words, opens the note, and follows a rename") { t in
+        try t.put("Bio/Cells.md", "# Cells\n## Wall\nx")
+        let text = "See [[Cells|the cell]], [[Cells#Wall|its wall]] and [[Cells]].\n\n| a |\n| --- |\n| [[Cells\\|in a table]] |\n\n`[[Cells|code]]` [[Gone|nothing]]\n\nend"
+        let editor = try await t.open("Bio/Plan", text)
+        await t.blur(editor)
+        let shown = await t.visible(editor)
+        t.expect(shown.contains("See the cell, its wall and Cells."), shown); t.expect(shown.contains("in a table") && !shown.contains("|in a table"), shown); t.expect(shown.contains("[[Gone|nothing]]"), shown)
+        await t.click(editor, "document.querySelectorAll('.cm-content .md-link')[1]")
+        try await t.wait("the note") { t.w.active?.path == "Bio/Cells" }
+        t.w.links.refresh()
+        try await t.wait("the note to know what links to it") { t.w.links.sources(of: "Bio/Cells").first?.links.count == 4 }
+        t.equal(t.w.links.sources(of: "Bio/Cells").first?.links.map { [$0.before, $0.text, $0.after] }.first, ["See ", "the cell", ", its wall and Cells."])
+        t.w.rename(.note("Bio/Cells"), to: "Cell biology")
+        try await t.wait("the links") { t.saved("Bio/Plan.md").contains("[[Bio/Cell biology|the cell]]") }
+        t.equal(t.saved("Bio/Plan.md"), "See [[Bio/Cell biology|the cell]], [[Bio/Cell biology#Wall|its wall]] and [[Bio/Cell biology]].\n\n| a |\n| --- |\n| [[Bio/Cell biology\\|in a table]] |\n\n`[[Cells|code]]` [[Gone|nothing]]\n\nend")
+    },
+    test("Import", "images move to imgs, notes still show them, and Undo puts everything back") { t in
+        try putImage(t, "imgs/photo.png", width: 40); try putImage(t, "attachments/photo.png", width: 50); try putImage(t, "attachments/cell.png", width: 60)
+        try putImage(t, "Bio/near (1).png", width: 70); try putImage(t, "loose.png", width: 80)
+        let texts = ["Bio/Cells.md": "![[cell.png|90]] ![[attachments/photo.png|big]]\n\n![a](../attachments/photo.png) ![](<near (1).png>) ![](near%20%281%29.png \"title\")\n\n`![[attachments/photo.png]]`\n```\n![](loose.png)\n```\nend",
+                     "Top.md": "![](imgs/photo.png) ![](loose.png) [open](attachments/cell.png)", "Plain.md": "nothing here"]
+        for (path, text) in texts { try t.put(path, text) }
+        let past = Date(timeIntervalSinceNow: -86400 * 30)
+        try FileManager.default.setAttributes([.modificationDate: past], ofItemAtPath: t.file("Top.md").path)
+        let editor = try await t.open("Bio/Cells")
+        await t.blur(editor)
+        let before = await shownImages(t, editor)
+        t.expect(before.count == 5 && !before.contains(-1), "\(before)")
+        t.equal(t.library.looseImages(), ["Bio/near (1).png", "attachments/cell.png", "attachments/photo.png", "loose.png"]); t.equal(t.library.looseImages(in: "attachments").count, 2)
+        t.w.fileImages()
+        try await t.wait("the images to move") { t.library.looseImages().isEmpty && t.said("4 images moved to imgs.") }
+        t.equal(t.library.images, ["imgs/cell.png", "imgs/loose.png", "imgs/near (1).png", "imgs/photo 2.png", "imgs/photo.png"])
+        t.equal(t.saved("Bio/Cells.md"), "![[cell.png|90]] ![[imgs/photo 2.png|big]]\n\n![a](imgs/photo%202.png) ![](imgs/near%20%281%29.png) ![](imgs/near%20%281%29.png \"title\")\n\n`![[attachments/photo.png]]`\n```\n![](loose.png)\n```\nend")
+        t.equal(t.saved("Top.md"), "![](imgs/photo.png) ![](imgs/loose.png) [open](imgs/cell.png)")
+        t.expect(abs(t.library.dates("Top")!.modified.timeIntervalSince(past)) < 2, "it isn't an edit by the person")
+        t.expect(!t.has("attachments") && t.has("Bio"), "the folder that had only images is gone")
+        t.equal(await shownImages(t, editor), before, "the open note shows the same images"); t.equal(await t.text(editor), t.saved("Bio/Cells.md"))
+        t.w.notice?.action?.run()
+        try await t.wait("Undo") { t.library.looseImages().count == 4 && t.saved("Bio/Cells.md") == texts["Bio/Cells.md"] }
+        for (path, text) in texts { t.equal(t.saved(path), text, path) }
+        t.equal(t.library.images.filter { $0.hasPrefix("imgs") }, ["imgs/photo.png"]); await idle(t)
+        t.equal(await shownImages(t, editor), before)
+        t.expect(t.library.notes.count == 3, "no copies of notes were made: \(t.library.notes)")
+    },
+    test("Import", "Undo keeps what was typed after the images moved") { t in
+        try putImage(t, "Bio/a.png")
+        let editor = try await t.open("Bio/N", "![](./a.png)\n\nend")
+        t.w.fileImages(in: "Bio")
+        try await t.wait("the move") { t.saved("Bio/N.md").hasPrefix("![](imgs/a.png)") }
+        await t.js(editor, "v.dispatch({changes: {from: v.state.doc.length, insert: ' more'}})")
+        t.w.notice?.action?.run()
+        try await t.wait("Undo") { t.has("Bio/a.png") && t.saved("Bio/N.md").hasSuffix("end more") && !t.saved("Bio/N.md").contains("imgs") }
+        t.equal(FileIndex(t.library.images).find(String(t.saved("Bio/N.md").dropFirst(4).prefix(9)), from: "Bio"), "Bio/a.png", t.saved("Bio/N.md"))
+        await t.blur(editor); t.expect(await shownImages(t, editor).allSatisfy { $0 > 0 }, "it still shows")
+    },
+    test("Import", "an image is never taken for one of Memo's own pictures, which it deletes") { t in
+        t.w.settings.value.savePictures = true
+        try putImage(t, "attachments/my_graph1.png")
+        let editor = try await t.open("N", "![Graph](attachments/my_graph1.png)\n\ntext")
+        t.w.fileImages()
+        try await t.wait("the move") { t.library.looseImages().isEmpty }
+        await t.js(editor, "v.dispatch({changes: {from: v.state.doc.length, insert: ' more'}})"); await t.pause(1800)
+        t.expect(t.has("imgs/my_graph1 2.png"), "\(t.library.images)"); t.equal(t.saved("N.md"), "![Graph](imgs/my_graph1%202.png)\n\ntext more")
+    },
+    test("Import", "folders with something else in them stay, and so does what is archived") { t in
+        try putImage(t, "Mixed/a.png"); try putImage(t, "Old/b.png"); try putImage(t, "Quiet/c.png"); try t.put("Mixed/data.csv", "1"); try t.put("Old/N.md", "![[b.png]]")
+        t.library.setSecret("Quiet", true); t.w.archive(.folder("Old")); t.library.refresh()
+        t.w.fileImages(); try await t.wait("the move") { t.library.looseImages().isEmpty }
+        t.expect(t.has("Mixed/data.csv") && t.has("Old/b.png") && t.has("Quiet/.memo-secret"), "\(t.library.images)")
+        t.equal(t.library.secrets, ["Quiet"])
+    },
+    test("Import", "links to PDFs follow them to docs, and Undo brings them back") { t in
+        let pdf = { (path: String) in
+            let page = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100 + path.count)), file = t.file(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try page.dataWithPDF(inside: page.bounds).write(to: file); t.library.refresh()
+        }
+        try pdf("Bio/slides.pdf"); try pdf("Bio/docs/reading.pdf"); try pdf("Bio/reading.pdf")
+        let text = "![[slides.pdf#page=3]] [s](slides.pdf#page=2) [s](Bio/slides.pdf) [[Bio/slides.pdf|the slides]] [[Bio/reading.pdf]]"
+        try t.put("Bio/N.md", text)
+        let editor = try await t.open("Bio/N")
+        t.w.fileDocuments([.document("Bio/slides"), .document("Bio/reading")])
+        try await t.wait("the links") { t.saved("Bio/N.md") != text }
+        t.equal(t.saved("Bio/N.md"), "![[slides.pdf#page=3]] [s](Bio/docs/slides.pdf#page=2) [s](Bio/docs/slides.pdf) [[Bio/docs/slides.pdf|the slides]] [[Bio/docs/reading 2.pdf]]")
+        t.equal(await t.text(editor), t.saved("Bio/N.md"))
+        t.w.notice?.action?.run()
+        try await t.wait("Undo") { t.saved("Bio/N.md") == text && t.has("Bio/slides.pdf") }
+        await idle(t); t.equal(t.saved("Bio/N.md"), text); t.equal(t.library.notes, ["Bio/N"])
+        // Undo right away, before the links were even written.
+        t.w.fileDocuments([.document("Bio/slides")]); t.w.notice?.action?.run()
+        await idle(t); await idle(t); t.equal(t.saved("Bio/N.md"), text)
+        // Renaming one, and its folder.
+        t.w.rename(.document("Bio/slides"), to: "Lecture 1"); try await t.wait("the rename") { t.saved("Bio/N.md").contains("Lecture 1") }
+        t.equal(t.saved("Bio/N.md"), "![[Bio/Lecture 1.pdf#page=3]] [s](Bio/Lecture%201.pdf#page=2) [s](Bio/Lecture%201.pdf) [[Bio/Lecture 1.pdf|the slides]] [[Bio/reading.pdf]]")
+    },
+    test("Import", "moving a note or folder keeps its images, and Memo's own links are never touched") { t in
+        try putImage(t, "imgs/a_n_img1.png"); try putImage(t, "A/near.png"); try putImage(t, "A/pics/p.png"); try putImage(t, "B/near.png")
+        try t.put("A/N.md", "![](imgs/a_n_img1.png) ![x|200](near.png) ![[p.png]] ![](pics/p.png) ![](https://a.com/near.png) ![](gone.png)")
+        t.w.move(.note("A/N"), into: "B"); try await t.wait("the move") { t.has("B/N.md") }
+        t.equal(t.saved("B/N.md"), "![](imgs/a_n_img1.png) ![x|200](A/near.png) ![[p.png]] ![](A/pics/p.png) ![](https://a.com/near.png) ![](gone.png)")
+        t.w.rename(.folder("A"), to: "A (old)"); try await t.wait("the rename") { t.has("A (old)") }
+        t.equal(t.saved("B/N.md"), "![](imgs/a_n_img1.png) ![x|200](A%20%28old%29/near.png) ![[p.png]] ![](A%20%28old%29/pics/p.png) ![](https://a.com/near.png) ![](gone.png)")
+    },
+    test("Import", "an image dragged in from another folder of Memos keeps showing in other notes") { t in
+        try putImage(t, "attachments/cell.png"); try t.put("Other.md", "![[cell.png]] ![](attachments/cell.png)")
+        let editor = try await t.open("Bio/N", "text")
+        await t.drop(t.board { $0.writeObjects([t.file("attachments/cell.png") as NSURL]) }, at: editor.web.convert(NSPoint(x: 100, y: 200), to: nil))
+        try await t.wait("the links") { t.saved("Other.md").contains("imgs") }
+        t.equal(t.saved("Other.md"), "![[imgs/bio_n_img1.png]] ![](imgs/bio_n_img1.png)"); t.expect(t.has("imgs/bio_n_img1.png"), "\(t.library.images)")
+    },
+    test("Import", "dragging a corner sets the width of an ![[image]] too") { t in
+        try putImage(t, "cell.png", width: 200)
+        let editor = try await t.open("N", "a\n![[cell.png|A cell|150]]\n\nend"); await t.blur(editor); _ = await shownImages(t, editor)
+        await t.js(editor, "const g = document.querySelector('.md-image-grip'), x = g.getBoundingClientRect().left; g.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, clientX: x})); window.dispatchEvent(new MouseEvent('mousemove', {clientX: x - 30})); window.dispatchEvent(new MouseEvent('mouseup', {}))")
+        try await t.wait("the width") { await t.text(editor) == "a\n![[cell.png|A cell|120]]\n\nend" }
+    },
+]
+#endif

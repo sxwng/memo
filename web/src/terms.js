@@ -72,7 +72,7 @@ export function definitionsIn(text) {
     for (let j = i + 1; j < lines.length; j++) if (lines[j].trimEnd().endsWith("$$")) return j;
     return null;
   };
-  const isPicture = (line) => /^\s*!\[[^\]]*\]\([^)]*\)\s*$/.test(line), isBlock = (line) => FENCE.test(line) || /^\s*(?:\$\$|\|)/.test(line) || isPicture(line);
+  const isPicture = (line) => /^\s*!\[(?:[^\]]*\]\([^)]*\)|\[[^[\]]*\]\])\s*$/.test(line), isBlock = (line) => FENCE.test(line) || /^\s*(?:\$\$|\|)/.test(line) || isPicture(line);
   for (let i = 0; i < lines.length; i++) {
     const skip = blockEnd(i);
     if (skip != null) { i = skip; continue; }
@@ -356,8 +356,8 @@ export class Terms {
       math.push({ from: at, ids: [...parts.map((p) => p.id), ...(whole ? [whole] : [])] });
       return cover(m);
     });
-    if (rest.includes("[")) rest = rest.replace(/!?\[[^[\]\n]*\]\([^()\n]+\)/g, cover);
-    if (rest.includes("[")) for (const m of rest.matchAll(/\[([^[\]\n]+)\]/g)) brackets.push({ from: m.index, to: m.index + m[0].length, text: m[1] });
+    if (rest.includes("[")) rest = rest.replace(/!?\[[^[\]\n]*\]\([^()\n]+\)|!\[\[[^[\]\n]*\]\]/g, cover);
+    if (rest.includes("[")) for (const m of rest.matchAll(/\[([^[\]\n]+)\]/g)) brackets.push({ from: m.index, to: m.index + m[0].length, text: m[1], double: rest[m.index - 1] == "[" && rest[m.index + m[0].length] == "]" });
     if (/[#/.]/.test(rest)) rest = rest.replace(/(?:https?:\/\/|www\.)\S+|(?<![\p{L}\p{N}_/#&\\])#[\p{L}\p{N}_/-]+/gu, cover);
     out = { words: this.inText(rest), math, brackets };
     out.ids = [...out.words.map((w) => w.id), ...math.flatMap((m) => m.ids)];
@@ -408,7 +408,7 @@ function withMathML(plain, html) {
 
 /**
  * Every use in a note, by line number: {words: [{from, to, id, first}], math: {column: ids seen first there}, ids}. `first` is the
- * first use under each heading, which is underlined. `isLink` says whether [text] is a link; nothing in a link counts.
+ * first use under each heading, which is underlined. `isLink` says whether [text], or [[text]] for true, is a link; nothing in a link counts.
  */
 export function usesIn(lines, terms, own, isLink) {
   const out = new Map();
@@ -443,7 +443,7 @@ export function usesIn(lines, terms, own, isLink) {
     const found = terms.line(text);
     if (!found.ids.length) continue;
     if (!start && !inside.length && !found.brackets.length && (heading || found.ids.every((id) => seen.has(id)))) { out.set(n, found.again); continue; }
-    const links = found.brackets.filter((b) => isLink(b.text)), words = [], math = new Map(), order = [];
+    const links = found.brackets.filter((b) => isLink(b.text, b.double)), words = [], math = new Map(), order = [];
     for (const w of found.words) if (w.from >= start && !isOwn(w.id) && !links.some((l) => w.from < l.to && w.to > l.from)) order.push(w);
     for (const m of found.math) if (m.from >= start) order.push(m);
     order.sort((a, b) => a.from - b.from);

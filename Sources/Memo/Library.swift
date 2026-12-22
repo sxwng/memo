@@ -47,6 +47,8 @@ final class Library: ObservableObject {
     @Published private(set) var items: [Item] = [] { didSet { documents = Set(all.filter { $0.ref.kind == .document }.map(\.ref.path)) } }
     /// The PDFs in Memos, for the document viewer.
     private(set) var documents: Set<String> = []
+    /// The images in Memos, as files are written: "imgs/bio_img1.png". The sidebar doesn't list them.
+    @Published private(set) var images: [String] = []
     @Published private(set) var problem: String?
     /// Folder icon colors by folder path.
     @Published private(set) var colors: [String: String] = [:]
@@ -87,7 +89,7 @@ final class Library: ObservableObject {
             return
         }
         colors = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: colorsFile))) ?? [:]
-        items = Self.scan(root, path: "")
+        (items, images) = Self.list(root)
         secrets = findSecrets()
         archived = ((try? JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: archiveFile))) ?? []).filter { files.fileExists(atPath: root.appendingPathComponent($0).path) }
         watch()
@@ -99,7 +101,18 @@ final class Library: ObservableObject {
         ref.path.isEmpty ? root : root.appendingPathComponent(ref.path + ref.kind.ending, isDirectory: ref.isFolder)
     }
 
-    private static func scan(_ folder: URL, path: String) -> [Item] {
+    /// Everything in Memos: what the sidebar shows, and the images.
+    private static func list(_ root: URL) -> ([Item], [String]) {
+        var images: [String] = []
+        let items = scan(root, path: "", &images)
+        return (items, images.sorted())
+    }
+    /// The images in the imgs folder, whose folders the sidebar leaves out.
+    private static func filedImages(_ folder: URL, _ name: String) -> [String] {
+        guard let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants, .producesRelativePathURLs]) else { return [] }
+        return walk.compactMap { ($0 as? URL).flatMap { isImage($0) ? joinPath(name, $0.relativePath) : nil } }
+    }
+    private static func scan(_ folder: URL, path: String, _ images: inout [String]) -> [Item] {
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isPackageKey, .creationDateKey, .contentModificationDateKey]
         guard let found = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles) else { return [] }
         var out: [Item] = []
@@ -108,15 +121,17 @@ final class Library: ObservableObject {
             let created = v.creationDate ?? .distantPast, modified = v.contentModificationDate ?? .distantPast
             let name = url.lastPathComponent
             if v.isDirectory == true, v.isPackage != true {
-                if path.isEmpty, name.folded == imageFolder { continue }
+                if path.isEmpty, name.folded == imageFolder { images += filedImages(url, name); continue }
                 let ref = Ref.folder(joinPath(path, name))
-                let children = scan(url, path: ref.path)
+                let children = scan(url, path: ref.path, &images)
                 // A folder counts as modified when anything inside it last was.
                 out.append(Item(ref: ref, created: created, modified: children.map(\.modified).max() ?? modified, children: children))
             } else if url.pathExtension.lowercased() == "md" {
                 out.append(Item(ref: .note(joinPath(path, String(name.dropLast(3)))), created: created, modified: modified))
             } else if url.pathExtension.lowercased() == "pdf", v.isDirectory != true {
                 out.append(Item(ref: .document(joinPath(path, String(name.dropLast(4)))), created: created, modified: modified))
+            } else if isImage(url), v.isDirectory != true {
+                images.append(joinPath(path, name))
             }
         }
         return out.sorted {
@@ -127,7 +142,8 @@ final class Library: ObservableObject {
     }
 
     func refresh() {
-        let fresh = Self.scan(root, path: "")
+        let (fresh, pictures) = Self.list(root)
+        if pictures != images { images = pictures }
         if fresh != items { items = fresh; changed?() }
         let secret = findSecrets()
         if secret != secrets { secrets = secret }
@@ -283,10 +299,10 @@ final class Library: ObservableObject {
         refresh()
         return ref
     }
-    /// Moves a PDF, making the folder it goes to if there is none.
+    /// Moves a PDF, making the folder it goes to if there is none. Links to it are for the caller, who may move several.
     func file(_ ref: Ref, to place: Ref) throws -> Ref {
         try files.createDirectory(at: url(.folder(place.parent)), withIntermediateDirectories: true)
-        return try relocate(ref, to: place)
+        return try relocate(ref, to: place, relinking: false)
     }
     /// Puts another PDF in the place of one, such as a newer version of the same slides. The old one goes to the Trash.
     func replaceDocument(_ path: String, with source: URL) throws {
@@ -309,36 +325,128 @@ final class Library: ObservableObject {
         return path
     }
 
-    private func relocate(_ old: Ref, to new: Ref) throws -> Ref {
+    private func relocate(_ old: Ref, to new: Ref, relinking: Bool = true) throws -> Ref {
         if old == new { return old }
         try requireFree(new, except: old)
-        let before = notes
+        let before = notes, filesBefore = images + documents.map { Ref.document($0).file }
         try files.moveItem(at: url(old), to: url(new))
         setArchived(Set(archived.map { $0 == old.file ? new.file : old.isFolder && $0.hasPrefix(old.path + "/") ? new.path + $0.dropFirst(old.path.count) : $0 }))
-        if old.kind == .document { refresh(); return new }
+        if old.kind == .document {
+            if relinking { relink(before, filesBefore, old: old, new: new) }
+            refresh()
+            return new
+        }
         history.moved(from: old, to: new)
         if old.isFolder {
             colors = Dictionary(colors.map { (Self.moved($0.key, from: old, to: new), $0.value) }, uniquingKeysWith: { a, _ in a })
             saveColors()
         }
-        relink(before, old: old, new: new)
+        relink(before, filesBefore, old: old, new: new)
         refresh()
         return new
     }
 
-    /// Keeps [links] working after a move: each note's links are rewritten where they would lead elsewhere.
-    private func relink(_ before: [String], old: Ref, new: Ref) {
+    /// Keeps links working after a move: each note's links to notes, images and PDFs are rewritten where they would lead elsewhere.
+    private func relink(_ before: [String], _ filesBefore: [String], old: Ref, new: Ref) {
         let place = { (path: String) -> String in
             // A note "A" and a folder "A" are different things; only the one that moved changes.
-            !old.isFolder && path != old.path ? path : Self.moved(path, from: old, to: new)
+            old.kind == .document || !old.isFolder && path != old.path ? path : Self.moved(path, from: old, to: new)
         }
         let oldIndex = NoteIndex(before), newIndex = NoteIndex(before.map(place))
+        let placeOfFile = { (path: String) in old.isFolder ? Self.moved(path, from: old, to: new) : old.kind == .document && path.folded == old.file.folded ? new.file : path }
+        let filesNow = filesBefore.map(placeOfFile), linked = Relinker.Files(old: FileIndex(filesBefore), new: FileIndex(filesNow), notes: oldIndex, moved: placeOfFile)
+        let answers = Relinker.Answers()
         for path in before {
             let now = place(path)
-            guard let text = try? read(now),
-                  let fixed = Relinker.update(text, oldFolder: Ref.note(path).parent, newFolder: Ref.note(now).parent, old: oldIndex, new: newIndex, moved: place) else { continue }
-            try? write(fixed, to: now, keepModified: true)
+            guard let text = try? read(now) else { continue }
+            let from = Ref.note(path).parent, to = Ref.note(now).parent
+            let noted = Relinker.update(text, oldFolder: from, newFolder: to, old: oldIndex, new: newIndex, answers: answers, moved: place)
+            let filed = from == to && filesNow == filesBefore ? nil : linked.update(noted ?? text, oldFolder: from, newFolder: to)
+            if let fixed = filed ?? noted { try? write(fixed, to: now, keepModified: true) }
         }
+    }
+
+    // MARK: files that notes link to
+
+    /// The images and PDFs there are now, to find what a link means.
+    var fileIndex: FileIndex { if let known = knownFiles, known.images == images, known.documents == documents { return known.index }
+        let index = FileIndex(images + documents.map { Ref.document($0).file })
+        knownFiles = (images, documents, index)
+        return index
+    }
+    private var knownFiles: (images: [String], documents: Set<String>, index: FileIndex)?
+
+    /// What a note said before and says after its links were rewritten.
+    typealias Rewritten = [String: (before: String, after: String)]
+    /// The notes whose links have to change after files moved, {from: to}. Nothing is written yet.
+    func outdatedLinks(_ before: FileIndex, _ moves: [String: String]) -> Rewritten {
+        let linked = Relinker.Files(old: before, new: fileIndex, notes: NoteIndex(notes), moved: { moves[$0] ?? $0 })
+        var out: Rewritten = [:]
+        for path in notes {
+            let folder = Ref.note(path).parent
+            guard let text = try? read(path), let fixed = linked.update(text, oldFolder: folder, newFolder: folder) else { continue }
+            out[path] = (text, fixed)
+        }
+        return out
+    }
+    /// Updating links isn't an edit by the person, so the notes keep their dates.
+    func writeLinks(_ changes: Rewritten) { for (path, text) in changes { try? write(text.after, to: path, keepModified: true) } }
+    /// A file's path in Memos, or nil if it is somewhere else.
+    func path(of file: URL) -> String? {
+        let path = file.standardizedFileURL.path, top = root.path + "/"
+        return path.hasPrefix(top) ? String(path.dropFirst(top.count)) : nil
+    }
+
+    /// The images in a folder and the folders inside it that aren't in imgs, such as those that came with notes from another app.
+    /// Of everything ("" is all of Memos), what is archived stays where it is.
+    func looseImages(in folder: String = "") -> [String] {
+        images.filter { path in
+            guard !path.folded.hasPrefix(Self.imageFolder + "/") else { return false }
+            return folder.isEmpty ? archivedRoot(of: .folder((path as NSString).deletingLastPathComponent)) == nil : path.hasPrefix(folder + "/")
+        }
+    }
+    /// Images that were moved to imgs, {from: to}, and the folders that went because nothing was left in them.
+    struct FiledImages { var moves: [String: String] = [:], emptied: [String] = [] }
+
+    /// Moves images to imgs under the names they have, with a number where a name is taken. All of them or, if one can't be, none.
+    func fileImages(_ paths: [String]) throws -> FiledImages {
+        try files.createDirectory(at: imagesFolder, withIntermediateDirectories: true)
+        var done = FiledImages()
+        do {
+            for path in paths {
+                let name = freeImageName((path as NSString).lastPathComponent)
+                try files.moveItem(at: root.appendingPathComponent(path), to: imagesFolder.appendingPathComponent(name))
+                done.moves[path] = joinPath(Self.imageFolder, name)
+            }
+        } catch {
+            for (from, to) in done.moves { try? files.moveItem(at: root.appendingPathComponent(to), to: root.appendingPathComponent(from)) }
+            refresh()
+            throw MemoError("The images couldn't be moved, so they stay where they are. \(error.localizedDescription)")
+        }
+        for folder in Set(paths.map { ($0 as NSString).deletingLastPathComponent }).sorted() where !folder.isEmpty {
+            // Anything else in it, also what is hidden, keeps a folder. .DS_Store is only how Finder shows it.
+            let url = url(.folder(folder))
+            guard let left = try? files.contentsOfDirectory(atPath: url.path), left.allSatisfy({ $0 == ".DS_Store" }) else { continue }
+            if !left.isEmpty { try? files.removeItem(at: url.appendingPathComponent(".DS_Store")) }
+            if rmdir(url.path) == 0 { done.emptied.append(folder) }
+        }
+        refresh()
+        return done
+    }
+    /// Puts images back where they were. One whose place was taken meanwhile stays in imgs. Returns what moved, {from: to}.
+    func unfileImages(_ filed: FiledImages) -> [String: String] {
+        for folder in filed.emptied { try? files.createDirectory(at: url(.folder(folder)), withIntermediateDirectories: true) }
+        var back: [String: String] = [:]
+        for (from, to) in filed.moves where (try? files.moveItem(at: root.appendingPathComponent(to), to: root.appendingPathComponent(from))) != nil { back[to] = from }
+        refresh()
+        return back
+    }
+    /// Never a name like those of the pictures Memo draws of graphs and diagrams, because it deletes those by itself.
+    private func freeImageName(_ name: String) -> String {
+        let base = (name as NSString).deletingPathExtension, type = (name as NSString).pathExtension
+        var free = name, n = 2
+        while Self.isPictureName(free) || files.fileExists(atPath: imagesFolder.appendingPathComponent(free).path) { free = "\(base) \(n).\(type)"; n += 1 }
+        return free
     }
 
     func trash(_ ref: Ref) throws {
@@ -379,7 +487,7 @@ final class Library: ObservableObject {
         return folder.appendingPathComponent("\(name)_\(kind)\(last + 1).\(type.lowercased())")
     }
     /// Markdown ends an address at a space or parenthesis, so those are written as %20 and so on.
-    private func link(_ image: URL) -> String {
+    func link(_ image: URL) -> String {
         let name = [("%", "%25"), (" ", "%20"), ("(", "%28"), (")", "%29")].reduce(image.lastPathComponent) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
         return "![](\(Self.imageFolder)/\(name))"
     }
@@ -390,11 +498,13 @@ final class Library: ObservableObject {
         return link(url)
     }
     /// Files an image: moved there when it was dragged in, copied when it was pasted. One already in imgs is only linked.
-    func addImage(_ source: URL, note: String, move: Bool) throws -> String {
-        if source.standardizedFileURL.deletingLastPathComponent().path == imagesFolder.standardizedFileURL.path { return link(source) }
+    func addImage(_ source: URL, note: String, move: Bool) throws -> String { link(try fileImage(source, note: note, move: move)) }
+    /// The same, giving the file.
+    func fileImage(_ source: URL, note: String, move: Bool) throws -> URL {
+        if source.standardizedFileURL.deletingLastPathComponent().path == imagesFolder.standardizedFileURL.path { return source }
         let url = try nextImage(for: note, type: source.pathExtension)
         if move { try files.moveItem(at: source, to: url) } else { try files.copyItem(at: source, to: url) }
-        return link(url)
+        return url
     }
 
     // MARK: pictures of graphs and diagrams
@@ -455,10 +565,10 @@ final class Library: ObservableObject {
             let library = Unmanaged<Library>.fromOpaque(info).takeUnretainedValue()
             library.scanQueue.async { [weak library] in
                 guard let root = library?.root else { return }
-                let fresh = Library.scan(root, path: "")
+                let (fresh, images) = Library.list(root)
                 DispatchQueue.main.async {
                     guard let library else { return }
-                    if fresh != library.items { library.refresh() }
+                    if fresh != library.items || images != library.images { library.refresh() }
                     library.changed?()
                 }
             }

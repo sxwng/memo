@@ -3,7 +3,7 @@ import { StateEffect, StateField } from "@codemirror/state";
 import { EditorView, Decoration, ViewPlugin, WidgetType } from "@codemirror/view";
 import { syntaxTree, ensureSyntaxTree } from "@codemirror/language";
 import { parseLine, parseTable, formatTable, readFence, runnable, known, embedded, languageMenu } from "./syntax.js";
-import { resolveLink, headingsOf, headingKey, decode } from "./links.js";
+import { resolveLink, splitLabel, headingsOf, headingKey, decode } from "./links.js";
 import { equationsIn, labelKey } from "./equations.js";
 import { renderMath, mathProblem, unfinishedMath } from "./math.js";
 import { replaceInCell } from "./replace.js";
@@ -158,8 +158,8 @@ class RuleWidget extends WidgetType {
 }
 
 class ImageWidget extends WidgetType {
-  constructor(image) { super(); this.image = image; }
-  eq(o) { return o.image.src == this.image.src && o.image.width == this.image.width && o.image.alt == this.image.alt; }
+  constructor(image) { super(); this.image = image; this.folder = context.folder; }
+  eq(o) { return o.image.src == this.image.src && o.folder == this.folder && o.image.width == this.image.width && o.image.alt == this.image.alt; }
   toDOM(view) {
     const dom = document.createElement("span");
     dom.className = "md-image-wrap";
@@ -174,7 +174,7 @@ class ImageWidget extends WidgetType {
       dom.textContent = `Image not found: ${this.image.src}`;
       view.requestMeasure();
     });
-    img.src = imageURL(this.image.src);
+    img.src = imageURL(this.image.src, this.folder);
     const grip = dom.appendChild(document.createElement("span"));
     grip.className = "md-image-grip";
     grip.title = "Drag to resize";
@@ -202,8 +202,14 @@ function setImageWidth(view, pos, width) {
   for (const m of line.text.matchAll(/!\[([^\]\n]*)\]\([^)\n]*\)/g)) {
     const from = line.from + m.index;
     if (pos < from || pos > from + m[0].length) continue;
-    const alt = m[1].replace(/\|\d{2,4}$/, "");
+    const alt = m[1].replace(/\|\d{2,4}(?:x\d+)?$/, "");
     view.dispatch({ changes: { from: from + 2, to: from + 2 + m[1].length, insert: `${alt}|${Math.min(width, 9999)}` }, userEvent: "input.resize" });
+    return;
+  }
+  for (const m of line.text.matchAll(/!\[\[([^[\]\n]*)\]\]/g)) {
+    const from = line.from + m.index;
+    if (pos < from || pos > from + m[0].length) continue;
+    view.dispatch({ changes: { from: from + 3, to: from + 3 + m[1].length, insert: `${m[1].replace(/\|\d{2,4}(?:x\d+)?$/, "")}|${Math.min(width, 9999)}` }, userEvent: "input.resize" });
     return;
   }
 }
@@ -438,7 +444,7 @@ const marking = (terms) => (terms.empty ? {} : {
   math(tex, display) { const { html, whole } = terms.drawMath(tex, display); return whole ? `<span data-term="${whole}">${html}</span>` : html; },
 });
 /** Where the note uses what is defined, by line. */
-export const usesHere = (doc) => usesOf(doc, (text) => !!resolve(text, doc));
+export const usesHere = (doc) => usesOf(doc, (text, double) => !!resolve((double && splitLabel(text, context.folder, context.index)?.target) || text, doc));
 
 /** The keys of the headings in the note being edited, kept for as long as its text stays the same. */
 const headingCache = new WeakMap();
@@ -663,11 +669,14 @@ function buildInline(view) {
         if (name == "NoteLink" || name == "Link") {
           if (seen.has(key)) return;
           seen.add(key);
-          let bodyFrom, bodyTo, target;
+          let bodyFrom, bodyTo, target, label = null;
           if (name == "NoteLink") {
             const marks = ref.node.getChildren("NoteLinkMark");
             [bodyFrom, bodyTo] = [marks[0].to, marks[1].from];
             target = slice(bodyFrom, bodyTo);
+            // [[Note|words]] shows its words.
+            label = marks[0].to - marks[0].from == 2 ? splitLabel(target, context.folder, context.index) : null;
+            if (label && resolve(label.target, doc)) target = label.target; else label = null;
           } else {
             const marks = ref.node.getChildren("LinkMark"), url = ref.node.getChild("URL");
             if (!url || marks.length < 2) return;
@@ -678,11 +687,12 @@ function buildInline(view) {
           if (!link) return;
           const open = touches(shown, ref.from, ref.to);
           if (slice(ref.from, ref.to).includes("\n")) return;
-          if (link.kind == "equation" && name == "NoteLink" && !open) { add(Decoration.replace({ widget: new ReferenceWidget(target, link.row) }), ref.from, ref.to); return false; }
+          if (label && !open) bodyFrom += label.from;
+          if (link.kind == "equation" && name == "NoteLink" && !label && !open) { add(Decoration.replace({ widget: new ReferenceWidget(target, link.row) }), ref.from, ref.to); return false; }
           add(Decoration.mark({ class: "md-link", attributes: open ? {} : { "data-link": target } }), bodyFrom, bodyTo);
           add(open ? dim : hide, ref.from, bodyFrom);
           add(open ? dim : hide, bodyTo, ref.to);
-          const mark = name == "NoteLink" && !open ? headingMark(target, link) : -1;
+          const mark = name == "NoteLink" && !label && !open ? headingMark(target, link) : -1;
           if (mark >= 0) add(Decoration.replace({ widget: new SignWidget(headingSign(link)) }), bodyFrom + mark, bodyFrom + mark + 1);
           return name == "Link" ? undefined : false;
         }

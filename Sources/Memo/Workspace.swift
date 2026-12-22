@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import MemoShared
 import PDFKit
 import SwiftUI
 
@@ -389,6 +390,60 @@ final class Workspace: ObservableObject {
         } catch { show(error); return nil }
     }
     func filesMoved() { filesChanged() }
+
+    /// Has links follow images and PDFs that moved, {from: to}. `before` is the library's index from before the move.
+    func followFiles(_ before: FileIndex, _ moves: [String: String], done: @escaping (Library.Rewritten) -> Void = { _ in }) {
+        // Mostly no note links to them, and then what is being typed isn't disturbed.
+        guard !moves.isEmpty, !library.outdatedLinks(before, moves).isEmpty else { return done([:]) }
+        flushAll { [self] in
+            let changes = library.outdatedLinks(before, moves)
+            library.writeLinks(changes)
+            showRewritten(changes)
+            done(changes)
+        }
+    }
+    private func showRewritten(_ changes: Library.Rewritten) {
+        for editor in editors.values where changes[editor.path] != nil { editor.reloadIfChanged() }
+        links.refresh()
+        search.refresh()
+    }
+
+    /// Moves the images in a folder, or in all of Memos, to imgs, and has the notes that show them follow.
+    func fileImages(in folder: String = "") {
+        flushAll { [self] in
+            let before = library.fileIndex, images = library.looseImages(in: folder)
+            guard !images.isEmpty else { return }
+            let filed: Library.FiledImages
+            moving = true
+            do { filed = try library.fileImages(images) } catch { moving = false; return show(error) }
+            let changes = library.outdatedLinks(before, filed.moves)
+            library.writeLinks(changes)
+            moving = false
+            showRewritten(changes)
+            filesChanged()
+            notify("\(counted(filed.moves.count, "image")) moved to imgs.", action: ("Undo", { [weak self] in self?.unfileImages(filed, changes) }))
+        }
+    }
+    private func unfileImages(_ filed: Library.FiledImages, _ changes: Library.Rewritten) {
+        flushAll { [self] in
+            let before = library.fileIndex
+            moving = true
+            let back = library.unfileImages(filed)
+            // Only when everything is back where it was does each note say again what it said.
+            if back.count == filed.moves.count { restoreLinks(changes) }
+            let rest = library.outdatedLinks(before, back)
+            library.writeLinks(rest)
+            moving = false
+            showRewritten(changes.merging(rest) { a, _ in a })
+            filesChanged()
+            if back.count < filed.moves.count { notify("\(counted(filed.moves.count - back.count, "image")) stayed in imgs, because there is another file in the old place now.") }
+        }
+    }
+    /// Gives notes back the links they had. One that was edited meanwhile keeps the edits.
+    func restoreLinks(_ changes: Library.Rewritten) {
+        library.writeLinks(changes.filter { path, text in (try? library.read(path)) == text.after }.mapValues { (before: $0.after, after: $0.before) })
+        for editor in editors.values where changes[editor.path] != nil { editor.reloadIfChanged() }
+    }
 
     func trash(_ ref: Ref) {
         options = nil

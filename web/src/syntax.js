@@ -187,6 +187,22 @@ const NoteLink = {
   }],
 };
 
+/** ![[photo.png]] or ![[photo.png|300]], as Obsidian writes images. Other things it shows this way stay text. */
+const IMAGE_EMBED = /^!\[\[([^[\]|\n]+\.(?:png|jpe?g|gif|webp|hei[cf]|tiff?|bmp|svg|avif))[ \t]*(\|[^[\]\n]*)?\]\]/i;
+const ImageEmbed = {
+  parseInline: [{
+    name: "ImageEmbed",
+    before: "Image",
+    parse(cx, next, pos) {
+      if (next != 33 || cx.char(pos + 1) != 91 || cx.char(pos + 2) != 91) return -1;
+      const m = IMAGE_EMBED.exec(cx.slice(pos, Math.min(cx.end, pos + 1000)));
+      if (!m) return -1;
+      const start = pos + 3, end = pos + m[0].length;
+      return cx.addElement(cx.elt("Image", pos, end, [cx.elt("LinkMark", pos, start), cx.elt("URL", start, start + m[1].length), cx.elt("LinkMark", end - 2, end)]));
+    },
+  }],
+};
+
 /** What a tag may be: words of letters, digits, - and _, with / between levels, as in #math/calculus. TAG_BEFORE is what
  * may come right before the #. Mirrored by NoteScan in NoteLinks.swift. */
 const WORD = "[\\p{L}\\p{N}\\p{M}_](?:[\\p{L}\\p{N}\\p{M}_-]*[\\p{L}\\p{N}\\p{M}_])?";
@@ -215,7 +231,7 @@ export const memoMarkdown = markdown({
   pasteURLAsLink: false,
   codeLanguages: codeLanguage,
   extensions: [
-    Table, Strikethrough, Autolink, Underline, Highlight, MathSyntax, NoteLink, Tag,
+    Table, Strikethrough, Autolink, Underline, Highlight, MathSyntax, NoteLink, ImageEmbed, Tag,
     { remove: ["IndentedCode", "SetextHeading", "LinkReference", "HTMLBlock", "HTMLTag"] },
   ],
 });
@@ -324,6 +340,8 @@ function plainText(text) {
     .replace(/^[ \t]*(```|~~~).*$/gm, "")
     .replace(/^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/gm, "")
     .replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, "")
+    .replace(/!\[\[[^[\]\n]*\]\]/g, "")
+    .replace(/\[\[[^[\]|\n]+\|([^[\]\n]+)\]\]/g, "$1")
     .replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
     .replace(/^[ \t]*(?:[-*+][ \t]+)?\[[ xX-]\][ \t]+/gm, "")
     .replace(/^[ \t]*(?:#{1,6}|[-*+]|(?:>[ \t]?)+)[ \t]+/gm, "")

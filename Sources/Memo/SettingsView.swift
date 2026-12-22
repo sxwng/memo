@@ -322,7 +322,8 @@ private struct FolderSettings: View {
                 if !NotesFolder.same(root, Library.standardRoot) { Button("Move to This Mac…") { asking = Library.standardRoot } }
                 Button("Choose Folder…") { if let url = NotesFolder.choose(starting: root.deletingLastPathComponent()) { asking = url } }
             }
-            Text("Notes are ordinary .md files. Images are in imgs; settings and earlier versions are in a hidden folder called .memo. In iCloud Drive, they are on your other devices too.").note(theme)
+            Text("Notes are ordinary .md files. Images are in imgs, and each subject's PDFs are in its docs folder; settings and earlier versions are in a hidden folder called .memo. In iCloud Drive, they are on your other devices too.").note(theme)
+            LooseImages(library: workspace.library, theme: theme)
             if let problem { Text(problem).font(.system(size: 12)).foregroundStyle(theme.error) }
         }
         .confirmationDialog(asking.map { NotesFolder.plan(from: root, to: $0) == .move ? "Move your notes to \(NotesFolder.describe($0))?" : "Use \(NotesFolder.describe($0))?" } ?? "",
@@ -333,6 +334,24 @@ private struct FolderSettings: View {
             }
         } message: { target in
             Text(NotesFolder.explain(NotesFolder.plan(from: root, to: target), from: root, to: target) + " Open notes are saved and closed first.")
+        }
+    }
+}
+
+/// Offers to put images in imgs that are elsewhere, such as those that came with notes from another app.
+private struct LooseImages: View {
+    @EnvironmentObject var workspace: Workspace
+    @ObservedObject var library: Library
+    var theme: Theme
+
+    var body: some View {
+        let count = library.looseImages().count
+        if count > 0 {
+            HStack {
+                Text("\(counted(count, "image")) \(count == 1 ? "is" : "are") outside imgs. Moving \(count == 1 ? "it" : "them") there also updates the notes that use \(count == 1 ? "it" : "them").").note(theme).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button(count == 1 ? "Move Image to imgs" : "Move Images to imgs") { workspace.fileImages() }.fixedSize()
+            }
         }
     }
 }

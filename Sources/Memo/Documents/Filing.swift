@@ -72,7 +72,8 @@ extension Workspace {
 
     /// Moves PDFs to the docs folders of their subjects, and says so.
     func fileDocuments(_ refs: [Ref]) {
-        var moves: [(from: Ref, to: Ref)] = []
+        var moves: [(from: Ref, to: Ref)] = [], rewritten: Library.Rewritten = [:]
+        let before = library.fileIndex
         for ref in refs {
             let home = library.documentHome(for: ref.parent), name = library.freeName(ref.name, in: home, .document)
             // The same PDF is there already: this one is left to the person.
@@ -81,14 +82,22 @@ extension Workspace {
         }
         filesMoved()
         guard let first = moves.first else { return }
+        followFiles(before, Dictionary(uniqueKeysWithValues: moves.map { ($0.from.file, $0.to.file) })) { rewritten = $0 }
         let place = Set(moves.map(\.to.parent)).count == 1 ? first.to.parent.replacingOccurrences(of: "/", with: " › ") : "their docs folders"
         notify(moves.count == 1 ? "“\(first.to.name)” was filed in \(place)." : "\(moves.count) PDFs were filed in \(place).", action: ("Undo", { [weak self] in
             guard let self else { return }
+            let before = library.fileIndex
+            var back: [String: String] = [:]
             for (from, to) in moves {
                 documents.settled?.insert(from.path) // it stays there now
-                if move(to, to: from) != nil { rmdir(library.url(.folder(to.parent)).path) } // which only removes an empty folder
+                if move(to, to: from) != nil { back[to.file] = from.file; rmdir(library.url(.folder(to.parent)).path) } // which only removes an empty folder
             }
             filesMoved()
+            guard !rewritten.isEmpty || !library.outdatedLinks(before, back).isEmpty else { return }
+            flushAll {
+                if back.count == moves.count { self.restoreLinks(rewritten) }
+                self.followFiles(before, back)
+            }
         }))
     }
 }

@@ -566,7 +566,7 @@ import PDFKit
         t.expect(!editor.isRunning, "nothing is left running")
     },
     test("Code", "C, TypeScript, SQL, Swift and Ruby run in a note") { t in
-        let editor = try await t.open("N", "```c\n#include <stdio.h>\nprintf(\"C %d\\n\", 1);\n```\n\n```ts\nconst n: number = 2;\nconsole.log(`TypeScript ${n}`);\n```\n\n```sql\nCREATE TABLE courses (name TEXT, credits INTEGER, room TEXT);\nINSERT INTO courses VALUES ('MATH 1920', 4, 'Malott'), ('CS 2110', 4, NULL);\nSELECT * FROM courses;\n```\n\n```swift\nlet words = [\"Swift\", \"4\"]\nwords.joined(separator: \" \")\n```\n\n```ruby\nputs \"Ruby #{[2, 3].sum}\"\n```\n\nend")
+        let editor = try await t.open("N", "```c\n#include <stdio.h>\nprintf(\"C %d\\n\", 1);\n```\n\n```ts\nconst n: number = 2;\nconsole.log(`TypeScript ${n}`);\n```\n\n```sql\nCREATE TABLE courses (name TEXT, credits INTEGER, room TEXT);\nINSERT INTO courses VALUES ('MATH 1010', 4, 'Room 12'), ('CS 1010', 4, NULL);\nSELECT * FROM courses;\n```\n\n```swift\nlet words = [\"Swift\", \"4\"]\nwords.joined(separator: \" \")\n```\n\n```ruby\nputs \"Ruby #{[2, 3].sum}\"\n```\n\nend")
         await t.blur(editor)
         let r = try await t.runAll(editor)
         t.equal(r.map(\.status), ["done", "done", "done", "done", "done"])

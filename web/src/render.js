@@ -1,7 +1,7 @@
 // Turns a note into static HTML: whole notes for PDF export, and single pieces (table cells) for the editor.
 import { classHighlighter, highlightCode } from "@lezer/highlight";
 import { parser, parseLine, parseTable, readFence, dedent, codeLanguage, known, PICTURE } from "./syntax.js";
-import { resolveLink, headingsOf, headingKey } from "./links.js";
+import { resolveLink, splitLabel, headingsOf, headingKey } from "./links.js";
 import { renderMath } from "./math.js";
 import { escapeHTML } from "./text.js";
 import { definitionAt } from "./terms.js";
@@ -16,21 +16,29 @@ const HIDDEN = new Set(["EmphasisMark", "UnderlineMark", "HighlightMark", "Strik
 
 /** Splits "caption|300" (a width set by dragging an image's corner) into its parts. */
 export function imageParts(alt) {
-  const m = /^(.*?)\|(\d{2,4})$/.exec(alt);
+  const m = /^(.*?)\|(\d{2,4})(?:x\d+)?$/.exec(alt); // Obsidian may write a height too
   return m ? { alt: m[1], width: Number(m[2]) } : { alt, width: null };
 }
 
-/** Images are written as imgs/name.png, from the top of Memos. The app serves them at memo://files/. */
-export function imageURL(src) {
+/**
+ * Images are written as imgs/name.png, from the top of Memos. The app serves them at memo://files/. It also gets the link as
+ * it is written and the folder of its note, because other apps write images in other ways: see FileIndex in Links.swift.
+ */
+export function imageURL(src, folder = null) {
   if (/^(https?:|data:)/i.test(src)) return src;
   let path = src.replace(/^<|>$/g, "");
   try { path = decodeURI(path); } catch { /* keep as typed */ }
-  return "memo://files/" + path.replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/");
+  return "memo://files/" + path.replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/") + (folder == null ? "" : `?link=${encodeURIComponent(path)}&from=${encodeURIComponent(folder)}`);
 }
 
 export function readImage(node, slice) {
   const source = slice(node.from, node.to);
   const url = node.getChild("URL");
+  // Between two brackets the name is as it is, with nothing written as %20, and what follows the | is a caption, a width or both.
+  if (source.startsWith("![[") && url) {
+    const { alt, width } = imageParts("|" + source.slice(url.to - node.from, -2).trim().replace(/^\|/, ""));
+    return { alt: alt.replace(/^\|/, ""), width, src: slice(url.from, url.to).replace(/%/g, "%25") };
+  }
   return { ...imageParts(/^!\[([^\]]*)\]/.exec(source)?.[1] || ""), src: url ? slice(url.from, url.to) : "" };
 }
 
@@ -84,10 +92,13 @@ function inline(tree, slice, from, to, context) {
     if (name == "Escape") return escapeHTML(slice(node.from + 1, node.to));
     if (name == "Image") {
       const image = readImage(node, slice);
-      return `<img class="md-image" src="${escapeHTML(imageURL(image.src))}" alt="${escapeHTML(image.alt)}"${image.width ? ` style="width:${image.width}px"` : ""}>`;
+      if (!image.src) return escapeHTML(slice(a, b));
+      return `<img class="md-image" src="${escapeHTML(imageURL(image.src, context.folder))}" alt="${escapeHTML(image.alt)}"${image.width ? ` style="width:${image.width}px"` : ""}>`;
     }
     if (name == "NoteLink") {
       const text = slice(node.from, node.to).replace(/^\[+|\]+$/g, "");
+      const label = slice(node.from, node.from + 2) == "[[" && splitLabel(text, context.folder, context.index), labelled = label && resolve(label.target);
+      if (labelled) return anchor(labelled, label.target, escapeHTML(text.slice(label.from)));
       const link = resolve(text);
       if (link) return anchor(link, text, escapeHTML(linkLabel(text, link)));
       return "[" + render(node, a, b) + "]";

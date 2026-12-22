@@ -8,6 +8,16 @@ struct NoteScan {
         var line: Int // from 1
         /// The line as written, and where in it the link and its words are.
         fileprivate var source: String, range: NSRange, words: NSRange
+        /// Written with two brackets, which may have words of their own after a |: see NoteIndex.labelled.
+        fileprivate(set) var double = false
+        /// The link with its own words, `rest`, which end where the link does.
+        fileprivate func labelled(_ target: String, _ rest: String) -> Link {
+            var link = self
+            let count = rest.utf16.count - ((rest as NSString).range(of: "|").location + 1)
+            link.target = target
+            link.words = NSRange(location: NSMaxRange(words) - count, length: count)
+            return link
+        }
 
         /// The link's line without its symbols: what comes before it, its words, and what comes after.
         var before: String {
@@ -97,7 +107,9 @@ struct NoteScan {
                 let text = rest.substring(with: m.range(at: 2)), hasAddress = m.range(at: 4).location != NSNotFound
                 let address = hasAddress ? rest.substring(with: m.range(at: 4)) : text
                 if hasAddress || Self.matches(Self.marker, text).isEmpty {
-                    links.append(Link(target: hasAddress ? address.removingPercentEncoding ?? address : text, line: number, source: line, range: m.range, words: m.range(at: 2)))
+                    let end = NSMaxRange(m.range), double = !hasAddress && m.range.location > 0 && end < rest.length && rest.character(at: m.range.location - 1) == 91 && rest.character(at: end) == 93
+                    let range = double ? NSRange(location: m.range.location - 1, length: m.range.length + 2) : m.range
+                    links.append(Link(target: hasAddress ? address.removingPercentEncoding ?? address : text, line: number, source: line, range: range, words: m.range(at: 2), double: double))
                 }
                 if hasAddress { cover(m.range(at: 3)) } else if text.hasPrefix("#"), !own.isDisjoint(with: [Self.headingKey(String(text.dropFirst())), Self.labelKey(String(text.dropFirst()))]) { cover(m.range) }
             }
@@ -137,7 +149,7 @@ struct NoteScan {
         text.contains("==") ? text.replacing(/==(?:🟡|🟠|🔴|🟣|🔵|🟢)\u{FE0F}? ?(?!\s|==|$)/, with: "==") : text
     }
     private static func plain(_ text: String) -> String {
-        withoutDots(text).replacing(/!\[[^\]]*\]\([^)]*\)/, with: "").replacing(/\[([^\[\]]*)\](?:\([^()]*\))?/) { String($0.1) }.replacing(/\*\*|__|==|~~|`/, with: "")
+        withoutDots(text).replacing(/!\[[^\]]*\]\([^)]*\)/, with: "").replacing(/\[\[(?:[^\[\]|]*\|)?([^\[\]]*)\]\]/) { String($0.1) }.replacing(/\[([^\[\]]*)\](?:\([^()]*\))?/) { String($0.1) }.replacing(/\*\*|__|==|~~|`/, with: "")
     }
 }
 
@@ -209,7 +221,7 @@ final class NoteLinks: ObservableObject {
             let folder = Ref.note(path).parent
             found.definitions += scan.definitions.map { Definition(path: path, line: $0.line, source: $0.source, created: created) }
             var links: [String: [NoteScan.Link]] = [:]
-            for link in scan.links { if let target = index.place(link.target, from: folder)?.note, target != path { links[target, default: []].append(link) } }
+            for link in scan.links.map({ link in link.double ? index.labelled(link.target, from: folder).map { link.labelled($0.target, $0.rest) } ?? link : link }) { if let target = index.place(link.target, from: folder)?.note, target != path { links[target, default: []].append(link) } }
             for (target, links) in links { found.sources[target, default: []].append(Source(path: path, links: links)) }
             var all = Set<String>()
             for tag in scan.tags {
