@@ -212,7 +212,16 @@ struct Settings: Codable, Equatable {
 
 /// Holds the settings, saves them, and works out the current theme.
 final class SettingsStore: ObservableObject {
-    @Published var value: Settings { didSet { if value != oldValue { save(); changed?() } } }
+    @Published var value: Settings {
+        didSet {
+            guard value != oldValue else { return }
+            save(); changed?()
+            if value.programs != oldValue.programs { lookForLanguages() }
+        }
+    }
+    /// The languages whose program isn't on this Mac. Lists show them last; their blocks can be written but not run.
+    @Published private(set) var missing: [String] = []
+    private var looks = 0
     @Published private(set) var systemIsDark = false
     var changed: (() -> Void)?
     private let file: URL
@@ -227,6 +236,19 @@ final class SettingsStore: ObservableObject {
     func noteSystemAppearance(_ appearance: NSAppearance) {
         let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         if dark != systemIsDark { systemIsDark = dark; changed?() }
+    }
+    /// Finds out again what is missing: at launch, on coming back to Memo, and when a program's location changes.
+    func lookForLanguages() {
+        looks += 1
+        let look = looks, chosen = value.programs
+        Task.detached { [weak self] in
+            let missing = Toolchain.installable.map(\.id).filter { Toolchain.shared.find($0, chosen: chosen[$0]) == nil }
+            await MainActor.run { [weak self] in
+                guard let self, look == looks, missing != self.missing else { return }
+                self.missing = missing
+                changed?()
+            }
+        }
     }
     var isDark: Bool {
         switch value.appearance { case .dark: true; case .light: false; case .system: systemIsDark }

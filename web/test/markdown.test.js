@@ -1,7 +1,7 @@
 // Edge cases of the Markdown dialect, links and the PDF version of a note.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parser, parseLine, parseTable, formatTable, counts, runnable, codeLanguage, dedent } from "../src/syntax.js";
+import { parser, parseLine, parseTable, formatTable, counts, runnable, codeLanguage, languageMenu, dedent } from "../src/syntax.js";
 import { makeIndex, resolveLink } from "../src/links.js";
 import { renderInline, renderNote, imageURL, imageParts } from "../src/render.js";
 import { renderMath } from "../src/math.js";
@@ -116,6 +116,15 @@ test("every language is known by its usual names", () => {
   for (const name of ["", "json", "bash", "nonsense"]) assert.equal(runnable(name), null, name);
   assert.ok(codeLanguage("json"));
   assert.equal(dedent("    a\n      b\n\nc", 4), "a\n  b\n\nc");
+});
+
+test("the language menu puts what isn't installed last", () => {
+  const ids = (list) => list.map((l) => l.id);
+  const all = languageMenu([]);
+  assert.deepEqual(all.missing, []);
+  const some = languageMenu(["r", "java", "nonsense"]);
+  assert.deepEqual(ids(some.missing), ["java", "r"]);
+  assert.deepEqual(ids(some.ready), ids(all.ready).filter((id) => id != "java" && id != "r"), "the others keep their order");
 });
 
 test("the PDF version of a note", () => {

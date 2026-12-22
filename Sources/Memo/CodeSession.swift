@@ -3,7 +3,13 @@ import Foundation
 /// The code side of one open note: a session per language, started when first needed and kept until the note
 /// closes or sits idle, so imports and variables carry from block to block. Blocks run one at a time.
 final class CodeSession {
-    struct Job { var cell: String; var language: String; var code: String }
+    struct Job {
+        var cell: String, language: String, code: String
+        /// Run with all the note's blocks, not by itself.
+        var amongAll = false
+    }
+    /// A language without a program on this Mac: in a few words for Run All, and with what to do about it.
+    private struct Missing: Error { var short: String, help: String }
     /// The tests make minutes shorter.
     static var minute: TimeInterval = 60
     /// The session ends after this many minutes without activity; 0 is never.
@@ -87,6 +93,13 @@ final class CodeSession {
         do {
             try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
             if job.language == "cpp" { try runCpp(job) } else { try runKernel(job) }
+        } catch let missing as Missing {
+            // Nothing went wrong in the code, so the blocks after it still run.
+            if job.amongAll { post(["cell": job.cell, "type": "skipped", "text": "Not run, because \(missing.short)"]) }
+            else { post(["cell": job.cell, "type": "error", "text": missing.help]); post(["cell": job.cell, "type": "done", "ok": false]) }
+            current = nil
+            statusChanged?()
+            next()
         } catch {
             fail(error.localizedDescription)
         }
@@ -95,8 +108,12 @@ final class CodeSession {
     private func program(_ language: String) throws -> String {
         if let found = Toolchain.shared.find(language, chosen: programs[language]) { return found }
         let info = Toolchain.language(language)!
-        if let chosen = programs[language], !chosen.isEmpty { throw MemoError("Memo can't find \(info.label) at \(chosen). Check its location in Settings → Code.") }
-        throw MemoError("\(info.label) isn't installed on this Mac. \(info.help)\nIf it is installed somewhere unusual, set its location in Settings → Code.")
+        if let chosen = programs[language], !chosen.isEmpty {
+            let short = "Memo can't find \(info.label) at \(chosen)"
+            throw Missing(short: short, help: "\(short). Check its location in Settings → Code.")
+        }
+        let short = "\(info.label) isn't installed on this Mac"
+        throw Missing(short: short, help: "\(short). \(info.help)\nIf it is installed somewhere unusual, set its location in Settings → Code.")
     }
 
     private func runKernel(_ job: Job) throws {

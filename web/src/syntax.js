@@ -36,6 +36,12 @@ const HIGHLIGHT_ONLY = [
   { names: ["bash", "sh", "zsh", "shell"], language: shellLanguage },
 ];
 
+/** The menu of a block's language: what works on this Mac, then the languages in `missing`, which can be written but not run. */
+export function languageMenu(missing) {
+  const all = [...RUNNABLE, ...EMBEDDED], gone = (l) => missing.includes(l.id);
+  return { ready: all.filter((l) => !gone(l)), missing: all.filter(gone) };
+}
+
 const infoName = (info) => (info || "").trim().split(/[\s{,]/)[0].toLowerCase();
 
 export function runnable(info) {

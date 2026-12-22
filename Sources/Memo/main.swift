@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         workspace.window = window
         shownKeys = nil
         settingsChanged()
+        settings.lookForLanguages()
         workspaceChanged?()
     }
     /// Called when the window shows another folder's notes, so the setup window can follow.
@@ -116,8 +117,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     // The window closes with the app's work kept; clicking the Dock icon brings it back.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { window.makeKeyAndOrderFront(nil); return true }
-    /// This Mac's text replacements may have been changed in System Settings.
-    func applicationDidBecomeActive(_ notification: Notification) { workspace?.editors.values.forEach { $0.sendSettings() } }
+    /// This Mac's text replacements may have been changed in System Settings, or a language installed.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        workspace?.editors.values.forEach { $0.sendSettings() }
+        workspace?.settings.lookForLanguages()
+    }
     func applicationDidResignActive(_ notification: Notification) { workspace?.flushAll {} }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         var answered = false

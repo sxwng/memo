@@ -406,6 +406,42 @@ import PDFKit
         c.session.programs = ["java": "/nowhere/java"]
         let r = try await c.run("java", "1")
         t.expect(!r.ok && r.error.contains("/nowhere/java") && r.error.contains("Settings"), r.error)
+        // Blocks that were already waiting behind it still run.
+        let first = c.start("python", "import time; time.sleep(0.3)"), missing = c.start("java", "1"), last = c.start("python", "print('on')")
+        _ = try await c.finish(first)
+        t.expect(try await c.finish(missing).error.contains("/nowhere/java"), "said again")
+        t.equal(try await c.finish(last).out, "on\n")
+    },
+    test("Code", "Run All passes over languages that are missing") { t in
+        t.w.settings.value.programs = ["java": "/nowhere/java", "cpp": "/nowhere/clang++"]
+        let editor = try await t.open("N", "```java\n1\n```\n```python\nprint('a')\n```\n```cpp\nint x;\n```\n```java\n2\n```\n```python\nprint('b')\n```\n```python\nnope\n```\n```java\n3\n```\n```python\n1\n```\n")
+        let r = try await t.runAll(editor)
+        t.equal(r.map(\.status), ["skipped", "done", "skipped", "skipped", "done", "error", "skipped", "skipped"], "a real error still stops the rest")
+        t.equal([r[1].text, r[4].text, r[0].text], ["a", "b", ""])
+        let foot = await t.js(editor, "return document.querySelector('.memo-output-foot span').textContent") as? String
+        t.equal(foot, "Not run, because Memo can't find Java at /nowhere/java")
+        t.expect(!editor.isRunning, "nothing is left running")
+    },
+    test("Code", "languages that are missing come last in the menus") { t in
+        let editor = try await t.open("N", "```python\nx\n```\n\nend")
+        await t.blur(editor)
+        let read = "const s = document.querySelector('.md-fence-bar select'), g = s.querySelector('optgroup'); return [s.value, g ? g.label + ': ' + [...g.children].map((o) => o.label).join() : '', [...s.children].filter((o) => o.tagName == 'OPTION').map((o) => o.label).join()]"
+        t.w.settings.value.programs = ["java": "/nowhere/java", "python": "/nowhere/python3"]
+        try await t.wait("the missing ones") { t.w.settings.missing == ["python", "java"] }
+        await t.pause(150)
+        var menu = await t.js(editor, read) as? [String] ?? []
+        t.equal(menu.first, "python", "the block keeps its language")
+        t.equal(menu.dropFirst().first, "Not installed: Python,Java")
+        t.expect(menu.last.map { !$0.contains("Python") && !$0.contains("Java,") && $0.contains("JavaScript") } == true, "\(menu)")
+        // It can still be chosen, and what is found again goes back up.
+        await t.js(editor, "const s = document.querySelector('.md-fence-bar select'); s.value = 'java'; s.dispatchEvent(new Event('change'))")
+        await t.pause(100)
+        t.expect(await t.text(editor).hasPrefix("```java\n"), "a missing language can be written")
+        t.w.settings.value.programs = [:]
+        try await t.wait("all found") { t.w.settings.missing.isEmpty }
+        await t.pause(150)
+        menu = await t.js(editor, read) as? [String] ?? []
+        t.equal(menu.dropFirst().first, "", "no heading without missing languages")
     },
     test("Code", "Memo reads a session's output the same however it arrives") { t in
         let bytes = Data("2.0\né\u{1e}T\tresult\tp\u{1e}\u{1e}T\tdone\tok\u{1e}🙂\u{1e}x".utf8)

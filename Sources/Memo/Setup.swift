@@ -270,18 +270,9 @@ private struct SetupCode: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SetupHeading(title: "Running code", detail: "Code blocks run with the programs on this Mac. You only need the languages you'll use, and can add one any time.", theme: theme).padding(.bottom, 8)
-            ForEach(Toolchain.installable, id: \.id) { language in
-                HStack(spacing: 10) {
-                    let looked = found.keys.contains(language.id), place = found[language.id] ?? nil
-                    Image(systemName: !looked ? "circle.dotted" : place == nil ? "xmark.circle" : "checkmark.circle.fill")
-                        .foregroundStyle(place == nil ? theme.muted : theme.good).font(.system(size: 15))
-                    Text(language.label).font(.system(size: 13, weight: .medium)).frame(width: 90, alignment: .leading)
-                    Text(!looked ? "Looking…" : place.map(Self.short) ?? "Not found").note(theme).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 6)
-                    if looked, place == nil {
-                        Button(language.id == "cpp" ? "Install…" : "Get \(language.label)…") { model.install(language) }.controlSize(.small)
-                    }
-                }.frame(height: 24)
+            ViewThatFits(in: .vertical) {
+                list
+                ScrollView { list }
             }
             HStack {
                 Button("Check Again") { round += 1 }.controlSize(.small)
@@ -291,12 +282,37 @@ private struct SetupCode: View {
         .task(id: round) {
             found = [:]
             let chosen = settings.value.programs
-            for language in Toolchain.installable {
-                let id = language.id, pick = chosen[id]
-                let path = await Task.detached { Toolchain.shared.find(id, chosen: pick) }.value
-                found[id] = .some(path)
+            // All at once, so the rows take their places only once.
+            found = await Task.detached {
+                Dictionary(uniqueKeysWithValues: Toolchain.installable.map { ($0.id, Toolchain.shared.find($0.id, chosen: chosen[$0.id])) })
+            }.value
+            settings.lookForLanguages()
+        }
+    }
+
+    /// The languages that were found, then the others.
+    private var list: some View {
+        let missing = Toolchain.installable.filter { found[$0.id] == .some(nil) }
+        return VStack(alignment: .leading, spacing: 10) {
+            ForEach(Toolchain.installable.filter { found[$0.id] != .some(nil) }, id: \.id, content: row)
+            if !missing.isEmpty {
+                Text("Not installed").font(.system(size: 12, weight: .medium)).foregroundStyle(theme.muted).padding(.top, 4)
+                ForEach(missing, id: \.id, content: row)
             }
         }
+    }
+    private func row(_ language: Toolchain.Language) -> some View {
+        HStack(spacing: 10) {
+            let looked = found.keys.contains(language.id), place = found[language.id] ?? nil
+            Image(systemName: !looked ? "circle.dotted" : place == nil ? "xmark.circle" : "checkmark.circle.fill")
+                .foregroundStyle(place == nil ? theme.muted : theme.good).font(.system(size: 15))
+            Text(language.label).font(.system(size: 13, weight: .medium)).frame(width: 90, alignment: .leading)
+            Text(!looked ? "Looking…" : place.map(Self.short) ?? "").note(theme).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 6)
+            if looked, place == nil {
+                Button(language.id == "cpp" ? "Install…" : "Get \(language.label)…") { model.install(language) }.controlSize(.small)
+            }
+        }.frame(height: 24)
     }
     static func short(_ path: String) -> String {
         let home = NSHomeDirectory()

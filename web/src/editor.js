@@ -289,7 +289,8 @@ function definition(v) {
 const slice = (a, b) => view.state.sliceDoc(a, b);
 const USES_INPUT = /\bcin\b|\bscanf\s*\(|\bgetline\s*\(|\bgetchar\s*\(|\bfgets\s*\(|System\.in\b|IO\.readln|\breadline\s*\(|\breadLines\s*\(|\bscan\s*\(|process\.stdin/;
 
-function run(node) {
+/** `all`: with the note's other blocks, where one whose language is missing is passed over. */
+function run(node, all = false) {
   const fence = readFence(node, slice), language = runnable(fence.info);
   if (!language) return false;
   const code = dedent(fence.code, node.from - view.state.doc.lineAt(node.from).from);
@@ -307,7 +308,7 @@ function run(node) {
     cell.items = [{ type: "text", stream: "result", rev: 0, text: restylePages() ? "Styles added to this note's HTML blocks." : "Styles saved. HTML blocks you run in this note will use them." }];
     cell.status = "done";
     send("activity");
-  } else send("run", { cell: id, lang: language.id, code });
+  } else send("run", { cell: id, lang: language.id, code, all });
   view.dispatch({ effects: [placeCell.of({ id, pos: node.from }), redraw.of(null)] });
   return true;
 }
@@ -340,7 +341,7 @@ function runOne(node) {
 }
 
 function runAll() {
-  for (const node of runnableBlocks()) run(node);
+  for (const node of runnableBlocks()) run(node, true);
   return true;
 }
 
@@ -578,7 +579,7 @@ window.memo = {
   versionHTML(text, other) { return compareNotes(text, other, context, figure); },
   /** The app filed the picture of a graph or diagram whose text has this fingerprint. */
   pictureSaved(hash, name) { pictureSaved(hash, name); },
-  setSettings({ dark, style, guides, tabSize: size, codeLanguage: language, highlight, dates, lineNumbers, wrapCode, definitions, closePairs, checkSpelling, autoMath: math, replacements, pictures: drawPictures }) {
+  setSettings({ dark, style, guides, tabSize: size, codeLanguage: language, missingLanguages, highlight, dates, lineNumbers, wrapCode, definitions, closePairs, checkSpelling, autoMath: math, replacements, pictures: drawPictures }) {
     const root = document.documentElement;
     root.dataset.theme = dark ? "dark" : "light";
     for (const [name, value] of Object.entries(style)) root.style.setProperty("--" + name, value);
@@ -598,6 +599,10 @@ window.memo = {
     const look = [lineNumbers, wrapCode, style.code, style["font-size"], style.width].join();
     if (look != codeLook.key) {
       Object.assign(codeLook, { numbers: lineNumbers, wraps: wrapCode, key: look });
+      view.dispatch({ effects: redraw.of(null) });
+    }
+    if (missingLanguages.join() != codeLook.missing.join()) {
+      codeLook.missing = missingLanguages;
       view.dispatch({ effects: redraw.of(null) });
     }
     if (definitions != defining.on) {

@@ -111,7 +111,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
             touched = true
             session.programs = workspace.settings.value.programs
             session.terminalChangesMac = workspace.settings.value.terminalChangesMac
-            session.run(.init(cell: cell, language: language, code: code))
+            session.run(.init(cell: cell, language: language, code: code, amongAll: body["all"] as? Bool ?? false))
         case "language": if Settings.isCodeLanguage(text) { workspace.settings.value.lastCodeLanguage = text }
         case "stop": session.stop(body["cell"] as? String)
         case "stdin": session.input(text)
@@ -245,7 +245,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         session.idleMinutes = s.codeIdleMinutes
         web.underPageBackgroundColor = NSColor(theme.page)
         call("memo.setSettings(settings)", ["settings": ["dark": theme.dark, "style": s.style(theme), "guides": s.indentGuides, "tabSize": s.codeTabSize,
-                                                         "codeLanguage": s.codeLanguage, "highlight": s.highlightColor.rawValue, "dates": s.showDates,
+                                                         "codeLanguage": s.codeLanguage, "missingLanguages": workspace.settings.missing, "highlight": s.highlightColor.rawValue, "dates": s.showDates,
                                                          "lineNumbers": s.codeLineNumbers, "wrapCode": s.codeWraps, "definitions": s.definitions,
                                                          "closePairs": s.closePairs, "checkSpelling": s.checkSpelling, "autoMath": s.autoMath,
                                                          "replacements": Replacements.active(s).map { [$0.key, $0.value] }, "pictures": s.savePictures]])

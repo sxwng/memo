@@ -264,6 +264,50 @@ private func near(_ pixel: NSColor?, _ color: NSColor) -> Bool {
         view.cacheDisplay(in: view.bounds, to: canvas)
         t.save(canvas, "settings-own")
     },
+    test("Settings", "languages that aren't installed are folded away, in Settings and the setup window") { t in
+        Toolchain.hidden = ["java", "r", "cpp"]
+        defer { Toolchain.hidden = [] }
+        t.w.settings.lookForLanguages()
+        try await t.wait("the missing ones") { t.w.settings.missing == ["java", "cpp", "r"] }
+        @MainActor func shown(_ content: some View, _ size: NSSize, _ name: String) async -> [String] {
+            let view = NSHostingView(rootView: content.environmentObject(t.w).environmentObject(t.w.settings))
+            let holder = TestWindow(contentRect: NSRect(origin: NSPoint(x: -20000, y: 0), size: size), styleMask: .titled, backing: .buffered, defer: false)
+            holder.isReleasedWhenClosed = false
+            holder.contentView = view
+            holder.orderFrontRegardless()
+            defer { holder.orderOut(nil) }
+            await t.pause(300)
+            let canvas = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+            view.cacheDisplay(in: view.bounds, to: canvas)
+            t.save(canvas, name)
+            @MainActor func fields(_ v: NSView) -> [NSTextField] { (v as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? v.subviews.flatMap(fields) }
+            return fields(view).map { $0.placeholderString ?? $0.placeholderAttributedString?.string ?? "" }
+        }
+        let theme = t.w.settings.theme, size = NSSize(width: 446, height: 420)
+        @MainActor func list(open: Bool) -> some View { ProgramList(theme: theme, open: open).padding(22).frame(width: size.width, height: size.height, alignment: .top).background(theme.page) }
+        let folded = await shown(list(open: false), size, "settings-missing-folded")
+        t.expect(folded.count == 2 && !folded.contains("Not installed"), "only the installed ones: \(folded)")
+        let open = await shown(list(open: true), size, "settings-missing-open")
+        t.expect(open.count == 5 && open.suffix(3).allSatisfy { $0 == "Not installed" }, "the others after them: \(open)")
+        // One whose location is wrong stays in sight.
+        t.w.settings.value.programs = ["r": "/nowhere/Rscript"]
+        t.equal(await shown(list(open: false), size, "settings-missing-wrong").count, 3)
+        t.app.showSetup()
+        guard let setup = t.app.setupWindow else { throw TestFailure(message: "no setup window") }
+        setup.model.page = 3
+        await t.pause(400)
+        let view = setup.window.contentView!, canvas = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+        view.cacheDisplay(in: view.bounds, to: canvas)
+        t.save(canvas, "setup-missing")
+        setup.window.close()
+        // Run All says it in a few words, a block by itself how to get the language.
+        t.w.settings.value.programs = [:]
+        let editor = try await t.open("N", "```r\n1\n```\n```python\nprint('on')\n```\n")
+        t.equal(try await t.runAll(editor).map(\.status), ["skipped", "done"])
+        t.equal(await t.js(editor, "return document.querySelector('.memo-output-foot span').textContent") as? String, "Not run, because R isn't installed on this Mac")
+        let alone = try await t.session().run("r", "1")
+        t.expect(!alone.ok && alone.error.contains("r-project.org"), alone.error)
+    },
     test("Settings", "text is replaced in tables, but not in code or equations") { t in
         let editor = try await t.open("T", "| a | b |\n| --- | --- |\n| 1 | 2 |\n\nend")
         await t.blur(editor)

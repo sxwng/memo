@@ -75,9 +75,13 @@ struct SettingsView: View {
             form {
                 row("New code blocks") {
                     Picker("", selection: $settings.value.newCodeLanguage) {
-                        ForEach(Settings.codeLanguages, id: \.id) { Text($0.label).tag($0.id) }
+                        let missing = settings.missing
+                        ForEach(Settings.codeLanguages.filter { !missing.contains($0.id) }, id: \.id) { Text($0.label).tag($0.id) }
                         Divider()
                         Text("Last used").tag(Settings.lastUsed)
+                        if !missing.isEmpty {
+                            Section("Not installed") { ForEach(Settings.codeLanguages.filter { missing.contains($0.id) }, id: \.id) { Text($0.label).tag($0.id) } }
+                        }
                     }.labelsHidden().fixedSize()
                 }
                 row("Text size") { picker(\.codeSize, [(.small, "Small"), (.normal, "Normal"), (.large, "Large"), (.larger, "Larger")]) }
@@ -98,7 +102,7 @@ struct SettingsView: View {
                 Divider()
                 Text("Programs that run code blocks").font(.system(size: 13, weight: .semibold))
                 Text("Memo finds these by itself. Type a location only to use a different one. Changes apply the next time a note's code session starts.").note(theme)
-                ForEach(Toolchain.installable, id: \.id) { ProgramRow(language: $0, theme: theme) }
+                ProgramList(theme: theme)
                 Divider()
                 Text("Terminal blocks").font(.system(size: 13, weight: .semibold))
                 Text("Packages they install with pip, npm or install.packages are kept apart from this Mac's own, in \(Packages.shared.root.path(percentEncoded: false)). All notes share them.").note(theme).textSelection(.enabled)
@@ -163,6 +167,35 @@ struct SettingsView: View {
             row(label) { Toggle("", isOn: $settings.value[dynamicMember: path]).toggleStyle(.switch).controlSize(.small).labelsHidden() }
             if let note { Text(note).note(settings.theme) }
         }
+    }
+}
+
+/// The programs that were found, then the missing ones, folded away under one line.
+struct ProgramList: View {
+    @EnvironmentObject var settings: SettingsStore
+    var theme: Theme
+    /// Decided when the page opens, so a row doesn't move away while its location is being typed.
+    @State private var tucked: [String] = []
+    @State var open = false
+
+    var body: some View {
+        let missing = Toolchain.installable.filter { tucked.contains($0.id) }
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(Toolchain.installable.filter { !tucked.contains($0.id) }, id: \.id) { ProgramRow(language: $0, theme: theme) }
+            if !missing.isEmpty {
+                Button { open.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).rotationEffect(.degrees(open ? 90 : 0)).frame(width: 10)
+                        Text("Not installed").font(.system(size: 13)).fixedSize()
+                        if !open { Text(missing.map(\.label).joined(separator: ", ")).note(theme).lineLimit(1) }
+                        Spacer(minLength: 0)
+                    }.foregroundStyle(theme.muted).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                if open { ForEach(missing, id: \.id) { ProgramRow(language: $0, theme: theme) } }
+            }
+        }
+        // One with a location of its own stays in sight: that location needs correcting.
+        .onAppear { tucked = settings.missing.filter { (settings.value.programs[$0] ?? "").isEmpty } }
     }
 }
 

@@ -62,18 +62,28 @@ final class Toolchain {
     }
     private func onPath(_ name: String) -> [String] { path.map { $0 + "/" + name } }
 
+    #if MEMO_TESTS
+    /// Languages the tests pretend this Mac doesn't have.
+    static var hidden: Set<String> = []
+    #endif
+
     /// The program for a language: the one picked in Settings, or the best one found.
     func find(_ id: String, chosen: String?) -> String? {
         if let chosen, !chosen.isEmpty {
             let path = (chosen as NSString).expandingTildeInPath
             return first([path])
         }
+        #if MEMO_TESTS
+        if Self.hidden.contains(id) { return nil }
+        #endif
         let home = NSHomeDirectory()
         switch id {
         case "python":
             // Anaconda first: it comes with numpy, pandas and matplotlib.
             return first([home, "/opt"].flatMap { base in ["anaconda3", "miniconda3", "miniforge3"].map { "\(base)/\($0)/bin/python3" } }
-                + onPath("python3").filter { $0 != "/usr/bin/python3" } + ["/usr/bin/python3"])
+                + onPath("python3").filter { $0 != "/usr/bin/python3" })
+                // macOS's own only asks to install Apple's command line tools until they are there.
+                ?? (first(["/Library/Developer/CommandLineTools/usr/bin/python3", "/Applications/Xcode.app/Contents/Developer/usr/bin/python3"]) == nil ? nil : first(["/usr/bin/python3"]))
         case "java":
             // /usr/bin/java is only a stub that asks to install Java, so it doesn't count.
             let installed = ((try? FileManager.default.contentsOfDirectory(atPath: "/Library/Java/JavaVirtualMachines")) ?? []).sorted { $0.compare($1, options: .numeric) == .orderedDescending }

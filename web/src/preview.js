@@ -2,7 +2,7 @@
 import { StateEffect, StateField } from "@codemirror/state";
 import { EditorView, Decoration, ViewPlugin, WidgetType } from "@codemirror/view";
 import { syntaxTree, ensureSyntaxTree } from "@codemirror/language";
-import { parseLine, parseTable, formatTable, readFence, runnable, embedded, RUNNABLE, EMBEDDED } from "./syntax.js";
+import { parseLine, parseTable, formatTable, readFence, runnable, embedded, languageMenu } from "./syntax.js";
 import { resolveLink, headingsOf, headingKey, decode } from "./links.js";
 import { equationsIn, labelKey } from "./equations.js";
 import { renderMath, mathProblem, unfinishedMath } from "./math.js";
@@ -210,8 +210,8 @@ function setImageWidth(view, pos, width) {
 
 /** The bar on top of a code block: its language, and Run or Stop. */
 class FenceWidget extends WidgetType {
-  constructor(info, status, full) { super(); this.info = info; this.status = status; this.full = full; }
-  eq(o) { return o.info == this.info && o.status == this.status && o.full == this.full; }
+  constructor(info, status, full) { super(); this.info = info; this.status = status; this.full = full; this.missing = codeLook.missing; }
+  eq(o) { return o.info == this.info && o.status == this.status && o.full == this.full && o.missing == this.missing; }
   toDOM(view) {
     const dom = document.createElement("span");
     dom.className = "md-fence-bar" + (this.full ? " full" : "");
@@ -220,9 +220,15 @@ class FenceWidget extends WidgetType {
     if (this.full) {
       const select = dom.appendChild(document.createElement("select"));
       select.title = "Language of this code block";
-      const known = [...RUNNABLE, ...EMBEDDED].map((l) => [l.names[0], l.label]);
-      if (!language && !embed) known.unshift([this.info, this.info || "Plain text"]);
-      for (const [value, label] of known) select.add(new Option(label, value, false, value == ((language || embed)?.names[0] ?? this.info)));
+      const menu = languageMenu(this.missing), chosen = (language || embed)?.names[0] ?? this.info;
+      const option = (value, label) => new Option(label, value, false, value == chosen);
+      if (!language && !embed) select.add(option(this.info, this.info || "Plain text"));
+      for (const l of menu.ready) select.add(option(l.names[0], l.label));
+      if (menu.missing.length) {
+        const group = select.appendChild(document.createElement("optgroup"));
+        group.label = "Not installed";
+        for (const l of menu.missing) group.append(option(l.names[0], l.label));
+      }
       select.addEventListener("change", () => {
         dom.dispatchEvent(new CustomEvent("memo-language", { bubbles: true, detail: select.value }));
         const line = view.state.doc.lineAt(at());
@@ -582,7 +588,7 @@ const dim = Decoration.mark({ class: "md-symbol" });
 const mathSource = Decoration.mark({ class: "md-math-source", attributes: { spellcheck: "false" } });
 
 /** Settings → Code: whether lines have numbers, and long ones go on below (see codescroll.js). */
-export const codeLook = { numbers: false, wraps: true };
+export const codeLook = { numbers: false, wraps: true, missing: [] };
 
 function buildInline(view) {
   const { state } = view, doc = state.doc, shown = state.field(reveal), places = state.field(cellPlaces);
