@@ -1,7 +1,9 @@
 // Edge cases of the Markdown dialect, links and the PDF version of a note.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parser, parseLine, parseTable, formatTable, counts, runnable, codeLanguage, languageMenu, dedent } from "../src/syntax.js";
+import { parser, parseLine, parseTable, formatTable, counts, runnable, known, codeLanguage, languageMenu, dedent, RUNNABLE, EMBEDDED } from "../src/syntax.js";
+import { COLORED } from "../src/colors.js";
+import { classHighlighter, highlightTree } from "@lezer/highlight";
 import { makeIndex, resolveLink } from "../src/links.js";
 import { renderInline, renderNote, imageURL, imageParts } from "../src/render.js";
 import { renderMath } from "../src/math.js";
@@ -125,6 +127,68 @@ test("the language menu puts what isn't installed last", () => {
   const some = languageMenu(["r", "java", "nonsense"]);
   assert.deepEqual(ids(some.missing), ["java", "r"]);
   assert.deepEqual(ids(some.ready), ids(all.ready).filter((id) => id != "java" && id != "r"), "the others keep their order");
+  assert.deepEqual(some.colored, all.colored);
+});
+
+test("languages that are only colored", () => {
+  for (const [name, label] of [["go", "Go"], ["rs", "Rust"], ["YAML", "YAML"], ["yml", "YAML"], ["tex", "LaTeX"], ["octave", "MATLAB"], ["sh", "Shell"], ["c#", "C#"], ["h", "C/C++ header"], ["asm", "Assembly"], ["riscv", "Assembly"], ["sv", "Verilog"]]) {
+    assert.equal(known(name)?.label, label, name);
+    assert.equal(runnable(name), null, `${name} can't be run`);
+  }
+  for (const name of ["", "text", "nonsense", "markdown", "graph"]) assert.equal(known(name), null, name);
+  const names = [...RUNNABLE, ...EMBEDDED, ...COLORED].flatMap((l) => l.names);
+  assert.deepEqual(names.filter((n, i) => names.indexOf(n) != i), [], "no name means two languages");
+  const labels = languageMenu([]).colored.map((l) => l.label);
+  assert.ok(labels.length <= 12, "the menu stays short");
+  assert.deepEqual(labels, [...labels].sort((a, b) => a.localeCompare(b)));
+});
+
+test("each of them colors its comments, keywords and text", () => {
+  /** What is colored in `code`, as [text, kind]. */
+  const colors = (name, code) => {
+    const found = [];
+    highlightTree(codeLanguage(name).parser.parse(code), classHighlighter, (a, b, c) => found.push([code.slice(a, b), c.replace(/tok-/g, "")]));
+    assert.ok(found.every(([, c]) => !/invalid/.test(c)), name);
+    return new Map(found);
+  };
+  const expect = (name, code, kinds) => {
+    const seen = colors(name, code);
+    for (const [text, kind] of Object.entries(kinds)) assert.equal(seen.get(text), kind, `${name}: ${text}`);
+    return seen;
+  };
+  const K = "keyword", C = "comment", S = "string", N = "number", T = "typeName";
+  expect("go", 'func f() { return "a" } // c', { func: K, return: K, '"a"': S, "// c": C });
+  expect("rust", 'fn f() { let x = "a"; } // c', { fn: K, let: K, '"a"': S, "// c": C });
+  expect("haskell", 'data T = Leaf -- c\nx = "a"', { data: K, T, Leaf: T, "-- c": C, '"a"': S });
+  expect("ocaml", '(* c *) let x = Leaf "a"', { let: K, Leaf: T, '"a"': S, "(* c *)": C });
+  expect("julia", 'function f() "a" end # c', { function: K, '"a"': S, "# c": C });
+  expect("matlab", "function y = f(x) % c\n y = 'a%b'; z = 3;\nend", { function: K, end: K, "'a%b'": S, "% c": C, 3: N });
+  expect("latex", "\\begin{a} % c", { "\\begin": T, "% c": C });
+  expect("verilog", "module m; // c\nx = 4'b0011;", { module: K, "// c": C, "4'b0011": N });
+  expect("yaml", 'a: "b" # c', { '"b"': S, "# c": C });
+  expect("json", '{"a": 1, "b": true}', { '"a"': S, 1: N, true: "bool" });
+  expect("kotlin", 'fun f() { val x = "a" } // c', { fun: K, val: K, '"a"': S, "// c": C });
+  expect("csharp", 'class A { string s = "a"; } // c', { class: K, '"a"': S, "// c": C });
+  expect("dart", "void f() { var x = 1; }", { void: K, var: K, 1: N });
+  expect("lua", 'local x = "a" -- c', { local: K, '"a"': S, "-- c": C });
+  expect("perl", 'my $x = "a"; # c', { my: K, '"a"': S, "# c": C });
+  expect("scheme", '(define x "lambda") ; c', { define: K, '"lambda"': S, "; c": C });
+  expect("fortran", "integer :: i ! c", { integer: T, "! c": C });
+  expect("diff", "-a\n+b", { "-a": "deleted", "+b": "inserted" });
+  assert.equal(expect("mathematica", "f[x] (* c *)", { "(* c *)": C }).get("x"), "variableName", "a name of one's own isn't a keyword");
+  for (const l of COLORED) assert.ok(renderNote("```" + l.names[0] + '\nif x "a" 1\n```', context).includes(`md-fence-label">${l.label}<`), `${l.label} in a PDF`);
+});
+
+test("assembly of any processor", () => {
+  const colors = (code) => { const found = new Map(); highlightTree(codeLanguage("asm").parser.parse(code), classHighlighter, (a, b, c) => found.set(code.slice(a, b), c.replace(/tok-/g, ""))); return found; };
+  const x86 = colors("main:\n  movl $5, %eax # c\n  lea rdi, [rbp-0x10] ; d\n  .text\n  jne .L2");
+  for (const [text, kind] of Object.entries({ "main:": "labelName", movl: "keyword", $5: "number", "%eax": "typeName", "# c": "comment", lea: "keyword", rdi: "typeName", "; d": "comment", ".text": "meta", jne: "keyword" })) assert.equal(x86.get(text), kind, text);
+  assert.equal(x86.get(".L2"), undefined);
+  const arm = colors("loop: add x0, x1, #5 // c\n  bl printf @ d");
+  for (const [text, kind] of Object.entries({ "loop:": "labelName", add: "keyword", x0: "typeName", "#5": "number", "// c": "comment", "@ d": "comment" })) assert.equal(arm.get(text), kind, text);
+  const riscv = colors("addi a0, zero, -1\nlw t0, 8(sp)\n/* a\nadd */ beq s1, ra, done");
+  for (const [text, kind] of Object.entries({ addi: "keyword", a0: "typeName", zero: "typeName", "-1": "number", 8: "number", sp: "typeName", "add */": "comment", beq: "keyword" })) assert.equal(riscv.get(text), kind, text);
+  assert.equal(riscv.get("done"), undefined);
 });
 
 test("the PDF version of a note", () => {

@@ -14,6 +14,7 @@ import { shell as shellMode } from "@codemirror/legacy-modes/mode/shell";
 import { sqlite as sqlMode } from "@codemirror/legacy-modes/mode/sql";
 import { swift as swiftMode } from "@codemirror/legacy-modes/mode/swift";
 import { ruby as rubyMode } from "@codemirror/legacy-modes/mode/ruby";
+import { COLORED } from "./colors.js";
 import { withoutDots } from "./highlight.js";
 
 const rLanguage = StreamLanguage.define(rMode);
@@ -40,16 +41,11 @@ export const RUNNABLE = [
 ];
 /** Blocks that show as something to work with instead of text. They are always live, so they have no Run. */
 export const EMBEDDED = [{ id: "graph", label: "Graph", names: ["graph"] }, { id: "diagram", label: "Diagram", names: ["diagram"] }];
-const HIGHLIGHT_ONLY = [
-  { names: ["h", "hpp"], language: cppLanguage },
-  { names: ["json"], language: javascriptLanguage },
-  { names: ["bash", "sh", "zsh", "shell"], language: shellLanguage },
-];
 
-/** The menu of a block's language: what works on this Mac, then the languages in `missing`, which can be written but not run. */
+/** The menu of a block's language: what works on this Mac, then what is only colored, then the languages in `missing`, which can be written but not run. */
 export function languageMenu(missing) {
   const all = [...RUNNABLE, ...EMBEDDED], gone = (l) => missing.includes(l.id);
-  return { ready: all.filter((l) => !gone(l)), missing: all.filter(gone) };
+  return { ready: all.filter((l) => !gone(l)), colored: COLORED.filter((l) => l.listed), missing: all.filter(gone) };
 }
 
 const infoName = (info) => (info || "").trim().split(/[\s{,]/)[0].toLowerCase();
@@ -64,10 +60,13 @@ export function embedded(info) {
   return EMBEDDED.find((l) => l.names.includes(name)) || null;
 }
 
-export function codeLanguage(info) {
+/** The language of a code block, whether Memo can run it or only color it. */
+export function known(info) {
   const name = infoName(info);
-  return runnable(name)?.language || HIGHLIGHT_ONLY.find((l) => l.names.includes(name))?.language || null;
+  return runnable(name) || COLORED.find((l) => l.names.includes(name)) || null;
 }
+
+export const codeLanguage = (info) => known(info)?.language || null;
 
 const isSpace = (s) => /^\s?$/.test(s);
 const isWord = (s) => /[\p{L}\p{N}]/u.test(s);

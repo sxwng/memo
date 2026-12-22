@@ -206,6 +206,8 @@ body { font: var(--font-size)/var(--spacing) var(--font); -webkit-font-smoothing
 :is(.cm-code, .md-fence) :is(.tok-typeName, .tok-className, .tok-namespace) { color: #1d6fa5; }
 :is(.cm-code, .md-fence) :is(.tok-variableName.tok-definition, .tok-function, .tok-propertyName, .tok-labelName) { color: #2456b8; }
 :is(.cm-code, .md-fence) :is(.tok-meta) { color: #7a6a1a; }
+:is(.cm-code, .md-fence) .tok-inserted { color: #2c7a3f; }
+:is(.cm-code, .md-fence) .tok-deleted { color: #b3322b; }
 [data-theme="dark"] :is(.cm-code, .md-fence) :is(.tok-keyword, .tok-modifier, .tok-operatorKeyword) { color: #c79bf2; }
 [data-theme="dark"] :is(.cm-code, .md-fence) :is(.tok-string, .tok-string2, .tok-regexp) { color: #9bd19f; }
 [data-theme="dark"] :is(.cm-code, .md-fence) :is(.tok-number, .tok-bool, .tok-atom) { color: #efb07f; }
@@ -213,6 +215,8 @@ body { font: var(--font-size)/var(--spacing) var(--font); -webkit-font-smoothing
 [data-theme="dark"] :is(.cm-code, .md-fence) :is(.tok-typeName, .tok-className, .tok-namespace) { color: #86c6ea; }
 [data-theme="dark"] :is(.cm-code, .md-fence) :is(.tok-variableName.tok-definition, .tok-function, .tok-propertyName, .tok-labelName) { color: #93b4f5; }
 [data-theme="dark"] :is(.cm-code, .md-fence) .tok-meta { color: #d3c37d; }
+[data-theme="dark"] :is(.cm-code, .md-fence) .tok-inserted { color: #9bd19f; }
+[data-theme="dark"] :is(.cm-code, .md-fence) .tok-deleted { color: #f2a09a; }
 
 /* Graphs and diagrams */
 /* In the editor, blocks get their space from a padded slot: the editor doesn't count margins when it measures, and a

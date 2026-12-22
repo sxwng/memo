@@ -62,6 +62,12 @@ test("pairs in code depend on the language", () => {
   cases("java", [["¦", "List<String> a", "List<String> a¦"], ["¦", "List<", "List<¦>"], ["¦", "i<n", "i<n¦"], ["¦", "N<", "N<¦"]]);
   cases("html", [["¦", "<p>", "<p>¦"], ["¦", "<", "<¦>"]]);
   cases("js", [["¦", "a<b", "a<b¦"], ["¦", "x => {", "x => {¦}"], ["¦", "`${", "`${¦}`"]]);
+  cases("rust", [["¦", "fn f<'a>(x: &'a str)", "fn f<'a>(x: &'a str)¦"], ["¦", "Vec<", "Vec<¦>"], ["¦", '"a"', '"a"¦'], ["¦", "i<n", "i<n¦"]]);
+  cases("ocaml", [["¦", "type 'a t", "type 'a t¦"], ["¦", "[`A]", "[`A]¦"]]);
+  cases("scheme", [["¦", "'(1 2)", "'(1 2)¦"]]);
+  cases("verilog", [["¦", "4'b0011", "4'b0011¦"], ["¦", "`define", "`define¦"]]);
+  cases("latex", [["¦", "``a''", "``a''¦"], ["¦", "\\textbf{a}", "\\textbf{a}¦"]]);
+  cases("matlab", [["¦", "disp('a')", "disp('a')¦"], ["¦", "B = [1 2]';", "B = [1 2]';¦"], ["¦", "A' * A(1)'", "A' * A(1)'¦"]]);
   cases("", [["¦", "(", "(¦)"], ["¦", "$", "$¦"]]);
 });
 

@@ -2,7 +2,7 @@
 import { StateEffect, StateField } from "@codemirror/state";
 import { EditorView, Decoration, ViewPlugin, WidgetType } from "@codemirror/view";
 import { syntaxTree, ensureSyntaxTree } from "@codemirror/language";
-import { parseLine, parseTable, formatTable, readFence, runnable, embedded, languageMenu } from "./syntax.js";
+import { parseLine, parseTable, formatTable, readFence, runnable, known, embedded, languageMenu } from "./syntax.js";
 import { resolveLink, headingsOf, headingKey, decode } from "./links.js";
 import { equationsIn, labelKey } from "./equations.js";
 import { renderMath, mathProblem, unfinishedMath } from "./math.js";
@@ -220,14 +220,15 @@ class FenceWidget extends WidgetType {
     if (this.full) {
       const select = dom.appendChild(document.createElement("select"));
       select.title = "Language of this code block";
-      const menu = languageMenu(this.missing), chosen = (language || embed)?.names[0] ?? this.info;
+      const menu = languageMenu(this.missing), shown = known(this.info) || embed, chosen = shown?.names[0] ?? this.info;
       const option = (value, label) => new Option(label, value, false, value == chosen);
-      if (!language && !embed) select.add(option(this.info, this.info || "Plain text"));
+      if (!Object.values(menu).flat().includes(shown)) select.add(option(chosen, shown?.label || chosen || "Plain text"));
       for (const l of menu.ready) select.add(option(l.names[0], l.label));
-      if (menu.missing.length) {
+      for (const [label, languages] of [["Colors only", menu.colored], ["Not installed", menu.missing]]) {
+        if (!languages.length) continue;
         const group = select.appendChild(document.createElement("optgroup"));
-        group.label = "Not installed";
-        for (const l of menu.missing) group.append(option(l.names[0], l.label));
+        group.label = label;
+        for (const l of languages) group.append(option(l.names[0], l.label));
       }
       select.addEventListener("change", () => {
         dom.dispatchEvent(new CustomEvent("memo-language", { bubbles: true, detail: select.value }));

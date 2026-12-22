@@ -577,10 +577,29 @@ import PDFKit
         await t.pause(300)
         if let page = await t.pagePicture(editor) { t.save(page, "new-languages") }
     },
+    test("Code", "languages that are only colored have a menu and no Run") { t in
+        let editor = try await t.open("N", "```python\nprint(1)\n```\n\n```rust\nfn main() { let x = \"a\"; } // c\n```\n\n```kt\nval x = 1\n```\n\n```diff\n-old\n+new\n```\n\n```asm\nmain:\n  addi a0, zero, 5 # c\n```\n\n```latex\n\\\\textbf{a} % c\n```\n\nend")
+        await t.blur(editor)
+        let bars = await t.js(editor, "return [...document.querySelectorAll('.md-fence-bar')].filter((b) => b.querySelector('select')).map((b) => { const s = b.querySelector('select'); return s.selectedOptions[0].label + (b.querySelector('.run') ? ' runs' : '') })") as? [String] ?? []
+        t.equal(bars, ["Python runs", "Rust", "Kotlin", "Diff", "Assembly", "LaTeX"], "also one that isn't in the menu")
+        let menu = await t.js(editor, "const g = [...document.querySelectorAll('.md-fence-bar select')[0].children]; return g.slice(g.findIndex((c) => c.tagName == 'OPTGROUP')).map((c) => c.label)") as? [String] ?? []
+        t.equal(menu.first, "Colors only", "after the ones that run")
+        for mark in ["keyword", "string", "comment", "deleted", "inserted", "labelName"] {
+            let color = await t.css(editor, ".cm-code .tok-\(mark)", "color"), plain = await t.css(editor, ".cm-line", "color")
+            t.expect(color != plain, "\(mark) has a color")
+        }
+        let r = try await t.runAll(editor)
+        t.equal(r.map(\.status), ["done"], "Run All leaves them alone")
+        await t.pause(300)
+        if let page = await t.pagePicture(editor) { t.save(page, "colors-only") }
+        await t.js(editor, "const s = document.querySelector('.md-fence-bar select'); s.value = 'go'; s.dispatchEvent(new Event('change'))")
+        await t.pause(100)
+        t.expect(await t.text(editor).hasPrefix("```go\n"), "chosen in the menu")
+    },
     test("Code", "languages that are missing come last in the menus") { t in
         let editor = try await t.open("N", "```python\nx\n```\n\nend")
         await t.blur(editor)
-        let read = "const s = document.querySelector('.md-fence-bar select'), g = s.querySelector('optgroup'); return [s.value, g ? g.label + ': ' + [...g.children].map((o) => o.label).join() : '', [...s.children].filter((o) => o.tagName == 'OPTION').map((o) => o.label).join()]"
+        let read = "const s = document.querySelector('.md-fence-bar select'), g = [...s.querySelectorAll('optgroup')].find((g) => g.label != 'Colors only'); return [s.value, g ? g.label + ': ' + [...g.children].map((o) => o.label).join() : '', [...s.children].filter((o) => o.tagName == 'OPTION').map((o) => o.label).join()]"
         t.w.settings.value.programs = ["java": "/nowhere/java", "python": "/nowhere/python3"]
         try await t.wait("the missing ones") { t.w.settings.missing == ["python", "java"] }
         await t.pause(150)

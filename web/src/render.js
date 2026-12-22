@@ -1,6 +1,6 @@
 // Turns a note into static HTML: whole notes for PDF export, and single pieces (table cells) for the editor.
 import { classHighlighter, highlightCode } from "@lezer/highlight";
-import { parser, parseLine, parseTable, readFence, dedent, codeLanguage, runnable, PICTURE } from "./syntax.js";
+import { parser, parseLine, parseTable, readFence, dedent, codeLanguage, known, PICTURE } from "./syntax.js";
 import { resolveLink, headingsOf, headingKey } from "./links.js";
 import { renderMath } from "./math.js";
 import { escapeHTML } from "./text.js";
@@ -170,7 +170,7 @@ export function renderPieces(text, context, outputs = new Map(), figures = () =>
       else if (block.name == "BlockMath") piece.html = `<div class="md-math-block">${renderMath(equations().starts.get(block.from)?.[context.partial ? "plain" : "shown"] ?? source.replace(/^\$\$|\$\$\s*$/g, ""), true)}</div>`;
       else {
         const fence = readFence(block, slice), code = dedent(fence.code, block.from - pos), figure = figures(fence, code);
-        const label = runnable(fence.info)?.label || fence.info;
+        const label = known(fence.info)?.label || fence.info;
         if (figure) { piece.kind = "Figure"; piece.html = figure; }
         else {
           piece.open = `<div class="md-fence">${label ? `<div class="md-fence-label">${escapeHTML(label)}</div>` : ""}<pre>`;

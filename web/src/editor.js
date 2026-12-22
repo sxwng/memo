@@ -5,7 +5,7 @@ import { syntaxHighlighting, indentUnit, bracketMatching, syntaxTree, ensureSynt
 import { classHighlighter } from "@lezer/highlight";
 import { history, isolateHistory, defaultKeymap, historyKeymap, undo, redo, selectAll, insertNewlineAndIndent } from "@codemirror/commands";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
-import { memoMarkdown, readFence, readTag, dedent, runnable, embedded, counts } from "./syntax.js";
+import { memoMarkdown, readFence, readTag, dedent, runnable, known, embedded, counts } from "./syntax.js";
 import { preview, blocksIn, placeCell, dropCell, cellPlaces, commitCell, showLine, showHeading, usesHere, codeLook, ownEquations } from "./preview.js";
 import { codeScroll } from "./codescroll.js";
 import { HIGHLIGHTS, dotOf, opensHighlight, highlightClass } from "./highlight.js";
@@ -55,7 +55,7 @@ function languageAt(state, pos) {
     for (let n = syntaxTree(state).resolveInner(pos, -1); n; n = n.parent) if (n.name == "BlockMath" && line.from > n.from) return "math";
     return unfinishedMath(line.text.slice(0, pos - line.from)) >= 0 ? "math" : null;
   }
-  return runnable(readFence(node, (a, b) => state.sliceDoc(a, b)).info)?.id ?? "";
+  return known(readFence(node, (a, b) => state.sliceDoc(a, b)).info)?.id ?? "";
 }
 
 /** Settings → Editor: whether brackets close themselves, spelling is checked, and typed math becomes equations. */
