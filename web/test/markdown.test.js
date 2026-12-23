@@ -204,7 +204,7 @@ test("the PDF version of a note", () => {
 test("images: addresses and widths", () => {
   assert.equal(imageURL("imgs/a b.png"), "memo://files/imgs/a%20b.png");
   assert.equal(imageURL("imgs/a%20b.png"), "memo://files/imgs/a%20b.png");
-  assert.equal(imageURL("https://a.com/x.png"), "https://a.com/x.png");
+  assert.equal(imageURL("https://a.com/x.png"), "");
   assert.deepEqual(imageParts("cell|300"), { alt: "cell", width: 300 });
   assert.deepEqual(imageParts("a|b"), { alt: "a|b", width: null });
 });

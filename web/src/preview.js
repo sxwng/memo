@@ -19,6 +19,7 @@ import { readHighlight, highlightClass } from "./highlight.js";
 import { escapeHTML } from "./text.js";
 import { send } from "./bridge.js";
 import { make, tool } from "./dom.js";
+import { isWeb, boxHTML, captionHTML, look } from "./webimages.js";
 
 // MARK: where the cursor is, for showing symbols
 
@@ -158,12 +159,29 @@ class RuleWidget extends WidgetType {
 }
 
 class ImageWidget extends WidgetType {
-  constructor(image) { super(); this.image = image; this.folder = context.folder; }
-  eq(o) { return o.image.src == this.image.src && o.folder == this.folder && o.image.width == this.image.width && o.image.alt == this.image.alt; }
+  /** One on a website is a box in its place, and a copy of one has a line above it: see webimages.js. */
+  constructor(image) {
+    super();
+    this.image = image;
+    this.url = imageURL(image.src, context.folder);
+    this.key = [this.url, image.src, image.width, image.alt].join("\n");
+    this.above = isWeb(image.src) ? boxHTML(image.src, true) : image.source ? captionHTML(image.src, image.source) : "";
+  }
+  eq(o) { return o.key == this.key && o.above == this.above; }
+  /** Only the line above it changed: the image stays. */
+  updateDOM(dom) {
+    if (dom.memoKey != this.key || !dom.memoAbove || !this.above) return false;
+    dom.memoAbove.innerHTML = this.above;
+    return true;
+  }
   toDOM(view) {
     const dom = document.createElement("span");
     dom.className = "md-image-wrap";
-    const img = dom.appendChild(document.createElement("img"));
+    dom.memoKey = this.key;
+    if (this.above) { dom.memoAbove = make(dom, "span", "md-image-above"); dom.memoAbove.innerHTML = this.above; }
+    if (!this.url) return dom;
+    const box = make(dom, "span", "md-image-box");
+    const img = box.appendChild(document.createElement("img"));
     img.className = "md-image";
     img.alt = this.image.alt;
     img.draggable = false;
@@ -171,11 +189,11 @@ class ImageWidget extends WidgetType {
     img.addEventListener("load", () => view.requestMeasure());
     img.addEventListener("error", () => {
       dom.classList.add("missing");
-      dom.textContent = `Image not found: ${this.image.src}`;
+      box.textContent = `Image not found: ${this.image.src}`;
       view.requestMeasure();
     });
-    img.src = imageURL(this.image.src, this.folder);
-    const grip = dom.appendChild(document.createElement("span"));
+    img.src = this.url;
+    const grip = box.appendChild(document.createElement("span"));
     grip.className = "md-image-grip";
     grip.title = "Drag to resize";
     grip.addEventListener("mousedown", (e) => {
@@ -288,11 +306,11 @@ export let commitCell = () => {};
 
 class TableWidget extends WidgetType {
   /** `links` and `headings` (with the equations) are what its links were found in, and `terms` the definitions; with any different, it is drawn again. */
-  constructor(source, links, headings, terms) { super(); this.source = source; this.links = links; this.headings = headings; this.terms = terms; }
-  eq(o) { return o.source == this.source && o.links == this.links && o.headings == this.headings && o.terms == this.terms; }
+  constructor(source, links, headings, terms) { super(); this.source = source; this.links = links; this.headings = headings; this.terms = terms; this.look = source.includes("![") ? look.changes : 0; }
+  eq(o) { return o.source == this.source && o.links == this.links && o.headings == this.headings && o.terms == this.terms && o.look == this.look; }
   toDOM(view) {
     const table = parseTable(this.source);
-    const inline = (text) => renderInline(text, { ...context, headings: ownHeadings(view.state.doc), equations: () => ownEquations(view.state.doc), ...marking(this.terms) });
+    const inline = (text) => renderInline(text, { ...context, live: true, headings: ownHeadings(view.state.doc), equations: () => ownEquations(view.state.doc), ...marking(this.terms) });
     const wrap = document.createElement("div");
     wrap.className = "md-table-wrap";
     const dom = document.createElement("table");

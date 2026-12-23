@@ -31,7 +31,7 @@ test("other things shown with ![[ ]] stay as text, and code stays code", () => {
 test("images written the usual way are as they were", () => {
   assert.deepEqual(images("![](imgs/a%20b.png) ![x|300](imgs/c.png)"), [{ link: "imgs/a b.png", alt: "", width: null }, { link: "imgs/c.png", alt: "x", width: "300" }]);
   assert.ok(imageURL("imgs/a.png", "Bio").startsWith("memo://files/imgs/a.png?"));
-  assert.equal(imageURL("https://a.com/x.png", "Bio"), "https://a.com/x.png");
+  assert.equal(imageURL("https://a.com/x.png", "Bio"), "", "never loaded from its site");
 });
 
 test("[[Note|words]] shows its words and leads to the note", () => {

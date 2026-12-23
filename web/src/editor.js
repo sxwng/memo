@@ -33,6 +33,7 @@ import { makeOutline } from "./outline.js";
 import { labelKey, freshLabel } from "./equations.js";
 import { send } from "./bridge.js";
 import { smallestChange } from "./text.js";
+import { webImages, listen, imageSaved, imageRefreshed, imageChanged } from "./webimages.js";
 import * as command from "./commands.js";
 
 const $ = (id) => document.getElementById(id);
@@ -419,6 +420,7 @@ function makeState(text) {
       watch,
       EditorView.updateListener.of((update) => { if (update.docChanged) { panel.soon(); outline.changed(); } else if (update.selectionSet) outline.follow(); }),
       pictures,
+      webImages,
     ],
   });
 }
@@ -452,6 +454,7 @@ function setupPage() {
     else send("rename", { title: name });
   });
   const editor = $("editor");
+  listen(editor);
   editor.addEventListener("memo-run", (e) => { const node = command.fenceAt(view.state, e.detail); if (node) runOne(node); });
   editor.addEventListener("memo-language", (e) => send("language", { text: e.detail }));
   editor.addEventListener("memo-stop", (e) => {
@@ -579,6 +582,11 @@ window.memo = {
   versionHTML(text, other) { return compareNotes(text, other, context, figure); },
   /** The app filed the picture of a graph or diagram whose text has this fingerprint. */
   pictureSaved(hash, name) { pictureSaved(hash, name); },
+  /** Answers to saving an image from a website, {url, address, source, problem}, and to refreshing one, {src, url, address}: whether the note now uses the new file. */
+  imageSaved(answer) { commitCell(); return imageSaved(view, answer); },
+  imageRefreshed(answer) { if (answer.address) commitCell(); return imageRefreshed(view, answer); },
+  /** A file in imgs was replaced by a newer one. */
+  imageChanged(name) { imageChanged(name); },
   setSettings({ dark, style, guides, tabSize: size, codeLanguage: language, missingLanguages, highlight, dates, lineNumbers, wrapCode, definitions, closePairs, checkSpelling, autoMath: math, replacements, pictures: drawPictures }) {
     const root = document.documentElement;
     root.dataset.theme = dark ? "dark" : "light";

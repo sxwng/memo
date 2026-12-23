@@ -191,7 +191,7 @@ func readNote(_ args: [String: Any]) throws -> [[String: Any]] {
     var out = [text("Note: \(note.path)\nChanged: \(dateFormat.string(from: note.modified))\n\n\(body)\(cut)")]
     if (args["include_images"] as? Bool) ?? true {
         var seen = Set<String>(), pictures: [[String: Any]] = []
-        for m in body.matches(of: /!\[[^\]]*\]\(<?(imgs\/[^)>\n]+?)>?\)/) {
+        for m in body.matches(of: /!\[[^\]]*\]\(<?(imgs\/[^)>\n]+?)>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\)/) {
             let link = String(m.1).removingPercentEncoding ?? String(m.1)
             guard pictures.count < maxPictures * 2, seen.insert(link).inserted, let picture = image(root, link) else { continue }
             pictures.append(text("Picture \(link):"))

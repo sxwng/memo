@@ -487,15 +487,18 @@ final class Library: ObservableObject {
         return folder.appendingPathComponent("\(name)_\(kind)\(last + 1).\(type.lowercased())")
     }
     /// Markdown ends an address at a space or parenthesis, so those are written as %20 and so on.
-    func link(_ image: URL) -> String {
+    func link(_ image: URL) -> String { "![](\(address(image)))" }
+    func address(_ image: URL) -> String {
         let name = [("%", "%25"), (" ", "%20"), ("(", "%28"), (")", "%29")].reduce(image.lastPathComponent) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
-        return "![](\(Self.imageFolder)/\(name))"
+        return "\(Self.imageFolder)/\(name)"
     }
 
-    func addImage(_ data: Data, type: String, note: String) throws -> String {
+    func addImage(_ data: Data, type: String, note: String) throws -> String { link(try fileImage(data, type: type, note: note)) }
+    /// The same, giving the file.
+    func fileImage(_ data: Data, type: String, note: String) throws -> URL {
         let url = try nextImage(for: note, type: type)
         try data.write(to: url, options: .withoutOverwriting)
-        return link(url)
+        return url
     }
     /// Files an image: moved there when it was dragged in, copied when it was pasted. One already in imgs is only linked.
     func addImage(_ source: URL, note: String, move: Bool) throws -> String { link(try fileImage(source, note: note, move: move)) }

@@ -106,6 +106,84 @@ import PDFKit
         let text = await t.text(editor)
         t.expect(text.firstMatch(of: /^!\[cell\|\d{2,3}\]\(imgs\/a\.png\)/) != nil, text)
     },
+    test("Images", "one from a website in a note isn't loaded until it is saved, and can then be refreshed") { t in
+        let url = "https://example.com/chart.png", first = TestApp.imageData(width: 50), second = TestApp.imageData(width: 90)
+        t.sites[url] = .init(data: first, type: "png")
+        let theirs = "# Theirs\n\n![chart|120](\(url))\n\n| a |\n| --- |\n| ![](\(url)) |\n\nend"
+        let editor = try await t.open("Theirs", theirs)
+        await t.js(editor, "v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } })"); await t.type("!"); await t.pause(900)
+        t.equal(t.fetched, [], "typing elsewhere in the note saves nothing"); t.equal(await t.count(editor, "img[src^=http], img.md-image"), 0); t.equal(await t.count(editor, ".md-image-web button"), 2, "in the text and in the table")
+        if let picture = t.windowPicture() { t.save(picture, "web-image-box") }
+        await t.click(editor, "document.querySelector('.md-image-web button')")
+        let link = "(imgs/theirs_img1.png \"\(url)\")"
+        try await t.wait("the copy") { await t.text(editor) == theirs.replacingOccurrences(of: "(\(url))", with: link) + "!" }
+        t.equal(t.fetched, [url], "once for both"); t.equal(try Data(contentsOf: t.file("imgs/theirs_img1.png")), first)
+        @MainActor func widths(_ editor: EditorController) async -> [Int] { await t.js(editor, "return [...document.querySelectorAll('img.md-image')].map((i) => i.naturalWidth)") as? [Int] ?? [] }
+        try await t.wait("the pictures") { await widths(editor) == [50, 50] }
+        t.equal(await t.js(editor, "return [...document.querySelectorAll('.md-image-from')].map((e) => e.textContent)") as? [String], ["example.com · Refresh", "example.com · Refresh"])
+        t.equal(await t.js(editor, "const c = document.querySelector('.md-image-from').getBoundingClientRect(), i = document.querySelector('img.md-image').getBoundingClientRect(); return c.bottom <= i.top") as? Bool, true, "above the image")
+        if let picture = t.windowPicture() { t.save(picture, "web-image-saved") }
+        // The site has the same one, then a newer one, then none.
+        let other = try await t.open("Other", "![](imgs/theirs_img1.png)\n\nend"); await t.blur(other)
+        try await t.wait("the copy in another note") { await widths(other) == [50] }
+        t.w.open("Theirs", newTab: false); await t.pause(200)
+        t.equal(await t.count(other, ".md-image-from"), 0, "but doesn't know where it is from")
+        await t.click(editor, "document.querySelector('.md-image-from button')"); try await t.wait("the answer") { t.said("hasn't changed") }
+        t.sites[url] = .init(data: second, type: "png")
+        await t.click(editor, "document.querySelector('td .md-image-from button')")
+        try await t.wait("the newer one") { await widths(editor) == [90, 90] }
+        try await t.wait("it in the other note") { await widths(other) == [90] }
+        t.expect(!t.has("imgs/theirs_img2.png"), "in the place of the copy")
+        t.w.notice?.action?.run(); try await t.wait("the earlier one again") { await widths(editor) == [50, 50] }
+        t.sites = [:]
+        await t.click(editor, "document.querySelector('.md-image-from button')"); try await t.wait("the reason") { t.said("The copy stays as it was") }
+        t.equal(try Data(contentsOf: t.file("imgs/theirs_img1.png")), first); t.equal(await t.js(editor, "return document.querySelector('.md-image-from').textContent") as? String, "example.com · Refresh")
+        // Of another type now: a new file, and the note leads to it.
+        t.sites[url] = .init(data: TestApp.imageData(width: 70, type: .jpeg), type: "jpg")
+        await t.click(editor, "document.querySelector('.md-image-from button')")
+        try await t.wait("the new file") { await t.text(editor).contains("![chart|120](imgs/theirs_img2.jpg \"\(url)\")") }
+        try await t.wait("it to show") { await widths(editor) == [70, 70] }
+        // The PDF has the pictures without the line above them, and a renamed file keeps the address beside it.
+        let html = await t.js(editor, "return memo.exportHTML()") as? String ?? ""
+        t.expect(html.contains("theirs_img2.jpg") && !html.contains("Refresh"), html)
+        let old = FileIndex(["imgs/a.png"]), new = FileIndex(["imgs/b.png"])
+        t.equal(Relinker.Files(old: old, new: new, notes: NoteIndex([]), moved: { _ in "imgs/b.png" }).update("![](imgs/a.png \"\(url)\")", oldFolder: "", newFolder: ""), "![](imgs/b.png \"\(url)\")")
+    },
+    test("Images", "one from a website that is written or pasted is copied right away; a pasted text's aren't") { t in
+        let a = "https://example.com/a.png", b = "https://example.org/b.png"
+        t.sites = [a: .init(data: TestApp.imageData(), type: "png"), b: .init(data: TestApp.imageData(), type: "png")]
+        let editor = try await t.open("N", "")
+        @MainActor func paste(_ text: String) async { await t.js(editor, "const d = new DataTransfer(); d.setData('text/plain', s); v.focus(); v.contentDOM.dispatchEvent(new ClipboardEvent('paste', {clipboardData: d, bubbles: true, cancelable: true}))", ["s": text]) }
+        await t.type("![](" + a)
+        await t.pause(900); t.equal(t.fetched, [], "not while the address is being typed")
+        await t.type(") ")
+        try await t.wait("the copy") { await t.text(editor) == "![](imgs/n_img1.png \"\(a)\") " }
+        await paste("![pic](\(b))")
+        try await t.wait("the pasted one") { await t.text(editor) == "![](imgs/n_img1.png \"\(a)\") ![pic](imgs/n_img2.png \"\(b)\")" }
+        t.equal(t.fetched, [a, b])
+        // ⌘Z brings the address back, as a box, and it isn't copied again by itself.
+        await t.js(editor, "memo.command('undo')"); await t.pause(900)
+        let undone = await t.text(editor); t.expect(undone.hasSuffix("![pic](\(b))"), undone); t.equal(t.fetched.count, 2)
+        await t.js(editor, "v.dispatch({ selection: { anchor: v.state.doc.length } })")
+        await paste("\n\nSomeone's words ![](\(a)) and more"); await t.pause(900)
+        t.equal(t.fetched.count, 2, "a text with an image in it may be someone else's"); t.equal(await t.count(editor, ".md-image-web"), 2)
+        // One that can't be fetched says why, and can be tried again.
+        t.sites = [:]
+        await t.click(editor, "document.querySelector('.md-image-web button')")
+        try await t.wait("the reason") { (await t.js(editor, "return document.querySelector('.md-image-web').textContent") as? String) == "example.org doesn't have this image any more. Try Again" }
+        t.expect(!t.has("imgs/n_img3.png"), "nothing was filed")
+        // One that is gone from the note by the time it arrives leaves no file.
+        t.sites[b] = .init(data: TestApp.imageData(), type: "png")
+        await t.js(editor, "document.querySelector('.md-image-web button').click(); v.dispatch({ changes: { from: 0, to: v.state.doc.length } })"); await t.pause(400)
+        t.expect(!t.has("imgs/n_img3.png"), "no file for a deleted image")
+    },
+    test("Images", "what a website sends has to be an image, and is asked for over https") { t in
+        t.equal(WebImage.type(of: TestApp.imageData()), "png"); t.equal(WebImage.type(of: TestApp.imageData(type: .jpeg)), "jpg"); t.equal(WebImage.type(of: TestApp.imageData(type: .gif)), "gif")
+        for (text, type) in [("<svg xmlns='http://www.w3.org/2000/svg'/>", "svg"), ("<?xml version='1.0'?><!-- made by x --><svg/>", "svg"), ("<!doctype html><html><svg/></html>", nil), ("not a picture", nil), ("", nil), ("%PDF-1.4", nil)] as [(String, String?)] { t.equal(WebImage.type(of: Data(text.utf8)), type, text) }
+        t.equal(WebImage.address("http://a.com/x y.png?b=c|d")?.absoluteString.hasPrefix("https://a.com/x%20y.png"), true)
+        for bad in ["file:///etc/passwd", "ftp://a.com/x.png", "https://", "x.png", ""] { t.expect(WebImage.address(bad) == nil, bad) }
+        t.expect(WebImage.same("JPEG", "jpg") && !WebImage.same("png", "jpg"), "types")
+    },
     test("Images", "copied text is pasted as text, even with a picture beside it") { t in
         let editor = try await t.open("N", "")
         await t.js(editor, """

@@ -54,7 +54,7 @@ import MemoShared
             try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try text.write(to: url, atomically: true, encoding: .utf8)
         }
-        try write("MATH 1010/Lecture 12.md", "# Limits\n\nThe limit $\\lim_{x \\to 0} \\frac{\\sin x}{x} = 1$.\n\n```python\n# not a heading\n```\n\n## Continuity\n\n![Graph](imgs/math_1010_lecture_12_graph1.png)\n")
+        try write("MATH 1010/Lecture 12.md", "# Limits\n\nThe limit $\\lim_{x \\to 0} \\frac{\\sin x}{x} = 1$.\n\n```python\n# not a heading\n```\n\n## Continuity\n\n![Graph](imgs/math_1010_lecture_12_graph1.png \"https://example.com/graph.png\")\n")
         try write("MATH 1010/Final Project/Plan.md", "Due in May. Uses the squeeze theorem.")
         try write("PHYS 2020/Waves.md", "# Waves\n\nNothing about the theorem here, except squeeze theorem once.")
         try write("Diary/Day.md", "My squeeze theorem secret.")

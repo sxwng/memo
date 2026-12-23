@@ -103,6 +103,12 @@ final class TestWindow: NSWindow {
         w.library.discard = { try FileManager.default.removeItem(at: $0) }
         w.log = { [weak self] in self?.log.append($0) }
         w.openInBrowser = { [weak self] in self?.opened.append($0.absoluteString) }
+        w.fetchImage = { [weak self] url in
+            self?.fetched.append(url.absoluteString)
+            try await Task.sleep(for: .milliseconds(30))
+            guard let picture = self?.sites[url.absoluteString] else { throw MemoError("\(url.host() ?? "") doesn't have this image any more.") }
+            return picture
+        }
         w.choosePDFPlace = { [weak self] name, folder, _, done in
             guard let self else { return done(nil) }
             offered.append(folder.appendingPathComponent(name))
@@ -223,6 +229,9 @@ final class TestWindow: NSWindow {
     }
     /// What the save dialog proposed, and what the person answers: at first, just Save.
     private(set) var offered: [URL] = [], shared: [URL] = []
+    /// What websites have, for the tests, which never go there, and what was asked for.
+    var sites: [String: WebImage.Picture] = [:]
+    private(set) var fetched: [String] = []
     /// The PDFs the person picks when asked for some.
     var chosen: [URL] = []
     var savesAs: (String, URL) -> URL? = { $1.appendingPathComponent($0) }

@@ -22,7 +22,7 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
     private(set) var touched = false // edited or run since it was opened
     let web: EditorWebView
     let session: CodeSession
-    private unowned let workspace: Workspace
+    unowned let workspace: Workspace
     private var library: Library { workspace.library }
     private var pageReady = false
     /// The note's text as it was last saved.
@@ -143,6 +143,8 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
             if let sort = body["sort"] as? String { workspace.panelSort = sort }
             if let sort = body["sortAll"] as? String { workspace.panelSortAll = sort }
         case "pasteImage": paste(fallback: text)
+        case "saveImage": if let url = body["url"] as? String { saveImage(from: url) }
+        case "refreshImage": if let src = body["src"] as? String, let url = body["url"] as? String { refreshImage(src, from: url) }
         case "picture":
             guard let hash = body["hash"] as? String, let kind = body["kind"] as? String, let encoded = body["data"] as? String, let data = Data(base64Encoded: encoded) else { break }
             do {

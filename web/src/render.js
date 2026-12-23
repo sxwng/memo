@@ -7,6 +7,7 @@ import { escapeHTML } from "./text.js";
 import { definitionAt } from "./terms.js";
 import { readHighlight, highlightClass } from "./highlight.js";
 import { lazyEquations } from "./equations.js";
+import { isWeb, sourceIn, versionOf, boxHTML, captionHTML } from "./webimages.js";
 
 const TAGS = {
   Emphasis: ["em", ""], StrongEmphasis: ["strong", ""], Underline: ["span", "md-underline"],
@@ -23,12 +24,14 @@ export function imageParts(alt) {
 /**
  * Images are written as imgs/name.png, from the top of Memos. The app serves them at memo://files/. It also gets the link as
  * it is written and the folder of its note, because other apps write images in other ways: see FileIndex in Links.swift.
+ * One on a website has none, so that nothing can load it: see webimages.js.
  */
 export function imageURL(src, folder = null) {
-  if (/^(https?:|data:)/i.test(src)) return src;
+  if (isWeb(src)) return "";
+  if (/^data:/i.test(src)) return src;
   let path = src.replace(/^<|>$/g, "");
   try { path = decodeURI(path); } catch { /* keep as typed */ }
-  return "memo://files/" + path.replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/") + (folder == null ? "" : `?link=${encodeURIComponent(path)}&from=${encodeURIComponent(folder)}`);
+  return "memo://files/" + path.replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/") + (folder == null ? "" : `?link=${encodeURIComponent(path)}&from=${encodeURIComponent(folder)}${versionOf(path) ? "&version=" + versionOf(path) : ""}`);
 }
 
 export function readImage(node, slice) {
@@ -37,9 +40,11 @@ export function readImage(node, slice) {
   // Between two brackets the name is as it is, with nothing written as %20, and what follows the | is a caption, a width or both.
   if (source.startsWith("![[") && url) {
     const { alt, width } = imageParts("|" + source.slice(url.to - node.from, -2).trim().replace(/^\|/, ""));
-    return { alt: alt.replace(/^\|/, ""), width, src: slice(url.from, url.to).replace(/%/g, "%25") };
+    const src = slice(url.from, url.to);
+    return { alt: alt.replace(/^\|/, ""), width, src: isWeb(src) ? src : src.replace(/%/g, "%25"), title: "", source: null };
   }
-  return { ...imageParts(/^!\[([^\]]*)\]/.exec(source)?.[1] || ""), src: url ? slice(url.from, url.to) : "" };
+  const mark = node.getChild("LinkTitle"), title = mark ? slice(mark.from + 1, mark.to - 1) : "", src = url ? slice(url.from, url.to).replace(/^<|>$/g, "") : "";
+  return { ...imageParts(/^!\[([^\]]*)\]/.exec(source)?.[1] || ""), src, title, source: isWeb(src) ? null : sourceIn(title) };
 }
 
 /** Where the # before a link's heading is in its text, or -1. */
@@ -93,7 +98,9 @@ function inline(tree, slice, from, to, context) {
     if (name == "Image") {
       const image = readImage(node, slice);
       if (!image.src) return escapeHTML(slice(a, b));
-      return `<img class="md-image" src="${escapeHTML(imageURL(image.src, context.folder))}" alt="${escapeHTML(image.alt)}"${image.width ? ` style="width:${image.width}px"` : ""}>`;
+      if (isWeb(image.src)) return boxHTML(image.src, context.live);
+      const shown = `<img class="md-image" src="${escapeHTML(imageURL(image.src, context.folder))}" alt="${escapeHTML(image.alt)}"${image.width ? ` style="width:${image.width}px"` : ""}>`;
+      return image.source && context.live ? `<span class="md-image-wrap">${captionHTML(image.src, image.source)}${shown}</span>` : shown;
     }
     if (name == "NoteLink") {
       const text = slice(node.from, node.to).replace(/^\[+|\]+$/g, "");

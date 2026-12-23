@@ -99,6 +99,7 @@ final class Workspace: ObservableObject {
     var downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
     /// Leaving Memo: a web page in the browser, a file in Finder. The tests swap these out.
     var openInBrowser: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    var fetchImage: (URL) async throws -> WebImage.Picture = WebImage.fetch
     var selectInFinder: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     var choosePDFPlace: (String, URL, NSWindow?, @escaping (URL?) -> Void) -> Void = PDFExport.ask
     var choosePDFs: (Bool, NSWindow?, @escaping ([URL]) -> Void) -> Void = Workspace.askForPDFs
@@ -159,6 +160,7 @@ final class Workspace: ObservableObject {
         downloads = old.downloads
         log = old.log
         openInBrowser = old.openInBrowser
+        fetchImage = old.fetchImage
         selectInFinder = old.selectInFinder
         choosePDFPlace = old.choosePDFPlace
         choosePDFs = old.choosePDFs
