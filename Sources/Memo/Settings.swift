@@ -54,7 +54,26 @@ enum PDFMargins: String, Codable, CaseIterable {
     var points: CGFloat { switch self { case .narrow: 36; case .normal: 54; case .wide: 72 } }
 }
 
-/// Everything on the Settings page. Saved as Memos/.memo/settings.json.
+/// The settings that decide which programs run and what they may change. They are kept on this Mac, not with the notes:
+/// a notes folder can come from someone else, and must not bring programs of its own.
+struct MacSettings: Equatable {
+    /// Programs that run code blocks, by language id; missing means "find it automatically".
+    var programs: [String: String] = [:]
+    /// Whether terminal blocks may change programs already on this Mac.
+    var terminalChangesMac = false
+
+    static func load() -> MacSettings {
+        let d = NotesFolder.defaults
+        return MacSettings(programs: d.dictionary(forKey: "programs") as? [String: String] ?? [:], terminalChangesMac: d.bool(forKey: "terminalChangesMac"))
+    }
+    func save() {
+        NotesFolder.defaults.set(programs, forKey: "programs")
+        NotesFolder.defaults.set(terminalChangesMac, forKey: "terminalChangesMac")
+    }
+}
+
+/// Everything else on the Settings page. Saved as Memos/.memo/settings.json, so it goes along with the notes. That file may
+/// come from someone else: nothing in it may decide what runs (see MacSettings).
 struct Settings: Codable, Equatable {
     var appearance = Appearance.system
     var accent = Settings.accents[0].hex
@@ -92,11 +111,8 @@ struct Settings: Codable, Equatable {
     var lastCodeLanguage = "python"
     /// A note's code session ends after this many minutes without activity; 0 is never.
     var codeIdleMinutes = 30
-    /// Programs that run code blocks, by language id; missing means "find it automatically".
-    var programs: [String: String] = [:]
     /// Keyboard shortcuts that differ from the built-in ones, by command.
     var hotkeys: [String: Hotkey] = [:]
-    var terminalChangesMac = false
     /// A version of a note is saved after this many minutes of editing; 0 is only when it closes.
     var versionMinutes = 10
     /// The most versions kept for each note, besides those the person saved; 0 is all.
@@ -158,9 +174,7 @@ struct Settings: Codable, Equatable {
         pdfTextSize = min(Self.pdfTextSizes.upperBound, max(Self.pdfTextSizes.lowerBound, read(.pdfTextSize, pdfTextSize)))
         pdfMargins = read(.pdfMargins, pdfMargins)
         pdfDates = read(.pdfDates, pdfDates)
-        programs = read(.programs, programs)
         hotkeys = read(.hotkeys, hotkeys)
-        terminalChangesMac = read(.terminalChangesMac, terminalChangesMac)
         savePictures = read(.savePictures, savePictures)
         let minutes = read(.versionMinutes, versionMinutes), limit = read(.versionLimit, versionLimit)
         if Self.versionMinuteChoices.contains(minutes) { versionMinutes = minutes }
@@ -217,7 +231,13 @@ final class SettingsStore: ObservableObject {
         didSet {
             guard value != oldValue else { return }
             save(); changed?()
-            if value.programs != oldValue.programs { lookForLanguages() }
+        }
+    }
+    @Published var mac: MacSettings {
+        didSet {
+            guard mac != oldValue else { return }
+            mac.save(); changed?()
+            if mac.programs != oldValue.programs { lookForLanguages() }
         }
     }
     /// The languages whose program isn't on this Mac. Lists show them last; their blocks can be written but not run.
@@ -230,6 +250,7 @@ final class SettingsStore: ObservableObject {
     init(file: URL) {
         self.file = file
         value = (try? JSONDecoder().decode(Settings.self, from: Data(contentsOf: file))) ?? Settings()
+        mac = .load()
     }
 
     private func save() { try? value.write(to: file) }
@@ -241,7 +262,7 @@ final class SettingsStore: ObservableObject {
     /// Finds out again what is missing: at launch, on coming back to Memo, and when a program's location changes.
     func lookForLanguages() {
         looks += 1
-        let look = looks, chosen = value.programs
+        let look = looks, chosen = mac.programs
         Task.detached { [weak self] in
             let missing = Toolchain.needing.map(\.id).filter { Toolchain.shared.find($0, in: chosen) == nil }
             await MainActor.run { [weak self] in

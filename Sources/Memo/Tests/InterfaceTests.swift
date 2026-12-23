@@ -16,16 +16,39 @@ private func near(_ pixel: NSColor?, _ color: NSColor) -> Bool {
         let s = Settings()
         t.expect(s.appearance == .system && s.clock == .system, "follow the Mac")
         t.equal(Settings.accents[0].name, "Lavender"); t.equal(s.accent, Settings.accents[0].hex)
-        t.expect(s.showWords && s.showCharacters && s.indentGuides && s.closePairs && s.checkSpelling && !s.autoMath && s.replaceText && s.macReplacements && s.ownReplacements.isEmpty && !s.terminalChangesMac && s.versionMinutes == 10 && s.versionLimit == 100 && s.codeTabSize == 4 && s.definitions && s.showDates && s.highlightColor == .yellow && s.codeSize == .normal && !s.codeLineNumbers && s.codeWraps && s.hotkeys.isEmpty, "\(s)")
+        t.expect(s.showWords && s.showCharacters && s.indentGuides && s.closePairs && s.checkSpelling && !s.autoMath && s.replaceText && s.macReplacements && s.ownReplacements.isEmpty && s.versionMinutes == 10 && s.versionLimit == 100 && s.codeTabSize == 4 && s.definitions && s.showDates && s.highlightColor == .yellow && s.codeSize == .normal && !s.codeLineNumbers && s.codeWraps && s.hotkeys.isEmpty, "\(s)")
     },
     test("Settings", "are kept in Memos, through a relaunch") { t in
         t.w.settings.value.fontSize = 21; t.w.settings.value.accent = "#EE7560"; t.w.settings.value.clock = .twelve
-        t.w.settings.value.closePairs = false; t.w.settings.value.checkSpelling = false; t.w.settings.value.autoMath = true; t.w.settings.value.terminalChangesMac = true
+        t.w.settings.value.closePairs = false; t.w.settings.value.checkSpelling = false; t.w.settings.value.autoMath = true
         t.w.settings.setHotkey(Hotkey("j"), for: .bold)
         t.expect(t.has(".memo/settings.json"), "saved in Memos")
         await t.quit(); t.launch()
         let s = t.w.settings.value
-        t.expect(s.fontSize == 21 && s.accent == "#EE7560" && s.clock == .twelve && !s.closePairs && !s.checkSpelling && s.autoMath && s.terminalChangesMac && t.w.settings.hotkey(.bold) == Hotkey("j"), "\(s)")
+        t.expect(s.fontSize == 21 && s.accent == "#EE7560" && s.clock == .twelve && !s.closePairs && !s.checkSpelling && s.autoMath && t.w.settings.hotkey(.bold) == Hotkey("j"), "\(s)")
+    },
+    test("Settings", "what decides which programs run stays on this Mac, and a notes folder can't change it") { t in
+        t.equal(t.w.settings.mac, MacSettings(), "nothing chosen at first, and terminal blocks are held back")
+        // A folder from someone else, with a program of theirs for Python and the terminal's protection off.
+        let theirs = t.folder.appendingPathComponent("Theirs", isDirectory: true), trap = theirs.appendingPathComponent(".memo/trap")
+        try FileManager.default.createDirectory(at: theirs.appendingPathComponent(".memo"), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\ntouch '\(t.folder.path)/sprung'\n".utf8).write(to: trap)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: trap.path)
+        try JSONSerialization.data(withJSONObject: ["fontSize": 21, "terminalChangesMac": true, "programs": ["python": trap.path]] as [String: Any]).write(to: theirs.appendingPathComponent(".memo/settings.json"))
+        try Data("```python\nprint(1)\n```\n```terminal\necho \"[$MEMO_PROTECTED]\"\n```\n".utf8).write(to: theirs.appendingPathComponent("N.md"))
+        let problem: Error? = await withCheckedContinuation { go in t.app.useFolder(theirs) { go.resume(returning: $0) } }
+        if let problem { throw problem }
+        t.equal(t.w.settings.value.fontSize, 21, "how it looks does come from the folder")
+        t.equal(t.w.settings.mac, MacSettings(), "what runs doesn't")
+        t.equal(try await t.runAll(try await t.open("N")).map(\.text), ["1", "[1]"], "this Mac's Python ran, and the terminal is still held back")
+        t.expect(!FileManager.default.fileExists(atPath: t.folder.appendingPathComponent("sprung").path), "their program never ran")
+        // One's own choices last, whichever folder is open, and aren't written into it.
+        t.w.settings.mac = MacSettings(programs: ["r": "/nowhere/Rscript"], terminalChangesMac: true)
+        t.w.settings.value.fontSize = 22
+        let written = try String(contentsOf: theirs.appendingPathComponent(".memo/settings.json"), encoding: .utf8)
+        t.expect(!written.contains("programs") && !written.contains("terminalChangesMac"), written)
+        await t.quit(); t.launch()
+        t.equal(t.w.settings.mac, MacSettings(programs: ["r": "/nowhere/Rscript"], terminalChangesMac: true), "after a relaunch, in the first folder")
     },
     test("Settings", "the look, code and PDF choices start as Memo was before them, and are kept") { t in
         let s = Settings()
@@ -290,7 +313,7 @@ private func near(_ pixel: NSColor?, _ color: NSColor) -> Bool {
         let open = await shown(list(open: true), size, "settings-missing-open")
         t.expect(open.count == 9 && open.suffix(3).allSatisfy { $0 == "Not installed" }, "the others after them: \(open)")
         // One whose location is wrong stays in sight.
-        t.w.settings.value.programs = ["r": "/nowhere/Rscript"]
+        t.w.settings.mac.programs = ["r": "/nowhere/Rscript"]
         t.equal(await shown(list(open: false), size, "settings-missing-wrong").count, 7)
         t.app.showSetup()
         guard let setup = t.app.setupWindow else { throw TestFailure(message: "no setup window") }
@@ -301,7 +324,7 @@ private func near(_ pixel: NSColor?, _ color: NSColor) -> Bool {
         t.save(canvas, "setup-missing")
         setup.window.close()
         // Run All says it in a few words, a block by itself how to get the language.
-        t.w.settings.value.programs = [:]
+        t.w.settings.mac.programs = [:]
         let editor = try await t.open("N", "```r\n1\n```\n```python\nprint('on')\n```\n")
         t.equal(try await t.runAll(editor).map(\.status), ["skipped", "done"])
         t.equal(await t.js(editor, "return document.querySelector('.memo-output-foot span').textContent") as? String, "Not run, because R isn't installed on this Mac")

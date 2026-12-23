@@ -59,7 +59,7 @@ print(f"Hello from {name}!")
 print(name.upper(), 2 ** 10)
 ```
 
-Python, Java, C, C++, JavaScript, TypeScript, R, SQL, Swift, Ruby, Julia, OCaml, HTML and terminal blocks all run here. If one says a program is missing, Settings → Code tells you where to get it.
+Python, Java, C, C++, JavaScript, TypeScript, R, SQL, Swift, Ruby, Julia, OCaml, HTML and terminal blocks all run here. If one says a program is missing, Settings → Code tells you where to get it. Code can do anything you can do on this Mac, so read a block before you run it if someone else wrote it.
 
 ## Graphs
 

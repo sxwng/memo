@@ -2,7 +2,7 @@ import AppKit
 import MemoShared
 
 /// Where the notes are kept. Which folder is remembered on this Mac; the settings are in the folder itself, so they go
-/// along with the notes, also to other Macs when the folder is in iCloud Drive.
+/// along with the notes, also to other Macs when the folder is in iCloud Drive. Only MacSettings stay on this Mac.
 enum NotesFolder {
     static var defaults = UserDefaults.standard
     private static let files = FileManager.default

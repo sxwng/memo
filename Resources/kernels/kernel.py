@@ -2,14 +2,27 @@
 import sys
 KERNELS = sys.path.pop(0)  # don't let files next to this script shadow the note's imports
 
-import ast, asyncio, builtins, inspect, itertools, linecache, os, signal, traceback, types
+import ast, asyncio, builtins, importlib.util, inspect, itertools, linecache, os, signal, traceback, types
 
 TOKEN = os.environ.pop("MEMO_TOKEN")
 FOLDER = os.environ.pop("MEMO_DIR")
-sys.path.insert(0, "")
-sys.path.append(KERNELS)
+# The note's folder comes last, not first as in Jupyter: files beside a note can be imported, but one called random.py or
+# numpy.py, which may have come with someone else's notes, can't take the place of the real one.
+sys.path.append("")
 sys.argv = [""]
 os.environ["MPLBACKEND"] = "module://memo_mpl"
+
+
+class Plots:
+    """Finds memo_mpl, which draws plots under the block, here and nowhere else."""
+
+    @staticmethod
+    def find_spec(name, path=None, target=None):
+        if name == "memo_mpl":
+            return importlib.util.spec_from_file_location(name, os.path.join(KERNELS, "memo_mpl.py"))
+
+
+sys.meta_path.insert(0, Plots)
 numbers = itertools.count()
 try:
     os.setpgid(0, 0)  # so Stop also reaches programs a block started

@@ -87,6 +87,8 @@ final class TestWindow: NSWindow {
         try? files.createDirectory(at: folder, withIntermediateDirectories: true)
         // Like ~/Library/Memo/claude, outside the notes and the test's own folder.
         ClaudeLink.shared = ClaudeLink.testing(pictures.appendingPathComponent("claude/\(folder.lastPathComponent)", isDirectory: true))
+        // Kept on the Mac, not in this test's folder, so another test may have changed them.
+        MacSettings().save()
         launch()
         // Pictures of graphs and diagrams add a line to the note about a second after a change, which tests that compare
         // a note's whole text would race. The tests about pictures turn them on.

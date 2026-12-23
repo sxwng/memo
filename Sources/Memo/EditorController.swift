@@ -109,8 +109,8 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         case "run":
             guard let cell = body["cell"] as? String, let language = body["lang"] as? String, let code = body["code"] as? String else { return }
             touched = true
-            session.programs = workspace.settings.value.programs
-            session.terminalChangesMac = workspace.settings.value.terminalChangesMac
+            session.programs = workspace.settings.mac.programs
+            session.terminalChangesMac = workspace.settings.mac.terminalChangesMac
             session.run(.init(cell: cell, language: language, code: code, amongAll: body["all"] as? Bool ?? false))
         case "language": if Settings.isCodeLanguage(text) { workspace.settings.value.lastCodeLanguage = text }
         case "stop": session.stop(body["cell"] as? String)

@@ -643,6 +643,24 @@ import PDFKit
         _ = try await c.run("python", "open('out.txt', 'w').write('hi')")
         t.equal(t.saved("Data/out.txt"), "hi")
     },
+    test("Code", "files beside a note don't run by themselves, or take the place of real packages") { t in
+        // What someone else's folder could have in it, for each language that reads such files somewhere.
+        for name in [".Rprofile", ".Renviron", ".ocamlinit", ".irbrc", "random.py", "numpy.py", "memo_mpl.py", "sitecustomize.py", "startup.jl", "ripper.rb", "util.js"] {
+            let code = switch name { case ".Rprofile": "cat('sprung')"; case ".Renviron": "SPRUNG=sprung"; case ".ocamlinit": "print_string \"sprung\";;"; case "startup.jl": "print(\"sprung\")"; case "util.js": "console.log('sprung')"; default: "print('sprung')" }
+            try t.put("Theirs/" + name, code)
+        }
+        try t.put("Theirs/helpers.py", "def twice(x): return 2 * x"); try t.put("Theirs/helpers.R", "twice <- function(x) 2 * x")
+        let c = t.session("Theirs")
+        for (language, code, want) in [("r", "cat(1 + 1, Sys.getenv('SPRUNG'), sep = '')", "2"), ("python", "import random, numpy\nprint(numpy.array([2])[0] + random.randint(0, 0))", "2\n"), ("ocaml", "print_int 2", "2"), ("ruby", "puts 2", "2\n"), ("julia", "print(2)", "2"), ("javascript", "console.log(2)", "2\n")] {
+            let r = try await c.run(language, code)
+            t.expect(r.ok && r.out == want && r.err.isEmpty, "\(language): \(r.all)")
+        }
+        var r = try await c.run("python", "import matplotlib.pyplot as plt\nplt.plot([1, 2]);")
+        t.expect(r.ok && r.images == 1 && r.out.isEmpty, "plots are drawn by Memo's own file: \(r.all)")
+        // One's own files are still there for code that asks for them.
+        r = try await c.run("python", "import helpers\nhelpers.twice(4)"); t.equal(r.result, "8", r.all)
+        r = try await c.run("r", "source('helpers.R')\ntwice(4)"); t.equal(r.out, "[1] 8\n", r.all)
+    },
     test("Code", "a missing language is explained") { t in
         let c = t.session()
         c.session.programs = ["java": "/nowhere/java"]
@@ -655,7 +673,7 @@ import PDFKit
         t.equal(try await c.finish(last).out, "on\n")
     },
     test("Code", "Run All passes over languages that are missing") { t in
-        t.w.settings.value.programs = ["java": "/nowhere/java", "cpp": "/nowhere/clang++"]
+        t.w.settings.mac.programs = ["java": "/nowhere/java", "cpp": "/nowhere/clang++"]
         let editor = try await t.open("N", "```java\n1\n```\n```python\nprint('a')\n```\n```cpp\nint x;\n```\n```java\n2\n```\n```python\nprint('b')\n```\n```python\nnope\n```\n```java\n3\n```\n```python\n1\n```\n")
         let r = try await t.runAll(editor)
         t.equal(r.map(\.status), ["skipped", "done", "skipped", "skipped", "done", "error", "skipped", "skipped"], "a real error still stops the rest")
@@ -735,7 +753,7 @@ import PDFKit
         let editor = try await t.open("N", "```python\nx\n```\n\nend")
         await t.blur(editor)
         let read = "const s = document.querySelector('.md-fence-bar select'), g = [...s.querySelectorAll('optgroup')].find((g) => g.label != 'Colors only'); return [s.value, g ? g.label + ': ' + [...g.children].map((o) => o.label).join() : '', [...s.children].filter((o) => o.tagName == 'OPTION').map((o) => o.label).join()]"
-        t.w.settings.value.programs = ["java": "/nowhere/java", "python": "/nowhere/python3"]
+        t.w.settings.mac.programs = ["java": "/nowhere/java", "python": "/nowhere/python3"]
         try await t.wait("the missing ones") { t.w.settings.missing == ["python", "java"] }
         await t.pause(150)
         var menu = await t.js(editor, read) as? [String] ?? []
@@ -746,7 +764,7 @@ import PDFKit
         await t.js(editor, "const s = document.querySelector('.md-fence-bar select'); s.value = 'java'; s.dispatchEvent(new Event('change'))")
         await t.pause(100)
         t.expect(await t.text(editor).hasPrefix("```java\n"), "a missing language can be written")
-        t.w.settings.value.programs = [:]
+        t.w.settings.mac.programs = [:]
         try await t.wait("all found") { t.w.settings.missing.isEmpty }
         await t.pause(150)
         menu = await t.js(editor, read) as? [String] ?? []

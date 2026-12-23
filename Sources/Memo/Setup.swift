@@ -269,7 +269,7 @@ private struct SetupCode: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SetupHeading(title: "Running code", detail: "Code blocks run with the programs on this Mac. You only need the languages you'll use, and can add one any time.", theme: theme).padding(.bottom, 8)
+            SetupHeading(title: "Running code", detail: "Code blocks run with the programs on this Mac. You only need the languages you'll use, and can add one any time. A block can do anything you can do on this Mac, so only run code you trust.", theme: theme).padding(.bottom, 8)
             ViewThatFits(in: .vertical) {
                 list
                 ScrollView { list }
@@ -281,7 +281,7 @@ private struct SetupCode: View {
         }
         .task(id: round) {
             found = [:]
-            let chosen = settings.value.programs
+            let chosen = settings.mac.programs
             // All at once, so the rows take their places only once.
             found = await Task.detached {
                 Dictionary(uniqueKeysWithValues: Toolchain.installable.map { ($0.id, Toolchain.shared.find($0.id, chosen: chosen[$0.id])) })

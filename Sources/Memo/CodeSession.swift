@@ -151,6 +151,12 @@ final class CodeSession {
         var environment = Toolchain.shared.environment(for: program)
         if language == "swift" { program = "/bin/sh" }
         Packages.shared.addPlaces(to: &environment)
+        if language == "r" {
+            // R would run a .Rprofile in the note's folder by itself, which may have come with someone else's notes and which
+            // Finder hides. Naming the person's own files, whether or not they exist, makes it look nowhere else.
+            environment["R_PROFILE_USER"] = environment["R_PROFILE_USER"] ?? NSHomeDirectory() + "/.Rprofile"
+            environment["R_ENVIRON_USER"] = environment["R_ENVIRON_USER"] ?? NSHomeDirectory() + "/.Renviron"
+        }
         if language == "julia" || language == "terminal" { Packages.shared.prepareJulia() }
         if language == "terminal" {
             environment = Packages.shared.terminalEnvironment(python: python, tools: kernelFolder.appendingPathComponent("terminal"), protected: !terminalChangesMac)

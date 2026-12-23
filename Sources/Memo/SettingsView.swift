@@ -103,12 +103,12 @@ struct SettingsView: View {
                 }
                 Divider()
                 Text("Programs that run code blocks").font(.system(size: 13, weight: .semibold))
-                Text("Memo finds these by itself. Type a location only to use a different one. Changes apply the next time a note's code session starts.").note(theme)
+                Text("Memo finds these by itself. Type a location only to use a different one; it is kept on this Mac, not with your notes. Changes apply the next time a note's code session starts.").note(theme)
                 ProgramList(theme: theme)
                 Divider()
                 Text("Terminal blocks").font(.system(size: 13, weight: .semibold))
                 Text("Packages they install with pip, npm or install.packages are kept apart from this Mac's own, in \(Packages.shared.root.path(percentEncoded: false)). All notes share them.").note(theme).textSelection(.enabled)
-                toggle("Let terminal blocks change this Mac", \.terminalChangesMac, "Needed for commands like brew install. While this is off, terminal blocks can't change Homebrew, Anaconda, apps or your shell's settings. Applies the next time a note's code session starts.")
+                toggle("Let terminal blocks change this Mac", $settings.mac.terminalChangesMac, "Needed for commands like brew install. While this is off, terminal blocks can't change Homebrew, Anaconda, apps or your shell's settings. Applies the next time a note's code session starts, on this Mac only.")
             }
         case .pdf:
             form {
@@ -172,8 +172,11 @@ struct SettingsView: View {
         }.pickerStyle(.segmented).labelsHidden()
     }
     private func toggle(_ label: String, _ path: WritableKeyPath<Settings, Bool>, _ note: String? = nil) -> some View {
+        toggle(label, $settings.value[dynamicMember: path], note)
+    }
+    private func toggle(_ label: String, _ isOn: Binding<Bool>, _ note: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            row(label) { Toggle("", isOn: $settings.value[dynamicMember: path]).toggleStyle(.switch).controlSize(.small).labelsHidden() }
+            row(label) { Toggle("", isOn: isOn).toggleStyle(.switch).controlSize(.small).labelsHidden() }
             if let note { Text(note).note(settings.theme) }
         }
     }
@@ -204,7 +207,7 @@ struct ProgramList: View {
             }
         }
         // One with a location of its own stays in sight: that location needs correcting.
-        .onAppear { tucked = settings.missing.filter { (settings.value.programs[$0] ?? "").isEmpty } }
+        .onAppear { tucked = settings.missing.filter { (settings.mac.programs[$0] ?? "").isEmpty } }
     }
 }
 
@@ -216,11 +219,11 @@ private struct ProgramRow: View {
     @State private var looked = false
 
     var body: some View {
-        let chosen = settings.value.programs[language.id] ?? ""
+        let chosen = settings.mac.programs[language.id] ?? ""
         VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text(language.row).font(.system(size: 13)).lineLimit(1).frame(width: 150, alignment: .leading)
-                TextField(found ?? "", text: Binding(get: { chosen }, set: { settings.value.programs[language.id] = $0.isEmpty ? nil : $0 }), prompt: Text(found ?? (looked ? "Not installed" : "Looking…")))
+                TextField(found ?? "", text: Binding(get: { chosen }, set: { settings.mac.programs[language.id] = $0.isEmpty ? nil : $0 }), prompt: Text(found ?? (looked ? "Not installed" : "Looking…")))
                     .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
             }
             if looked, found == nil { Text(chosen.isEmpty ? language.help : "There is no program at this location.").font(.system(size: 11.5)).foregroundStyle(theme.muted).padding(.leading, 158) }
