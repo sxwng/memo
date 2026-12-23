@@ -162,6 +162,38 @@ import AppKit
         t.expect(t.has("N.md") && !t.has("Hacked.md"), "can't send the app commands")
         t.equal(editor.web.url?.absoluteString, "memo://app/editor.html", "can't replace the page")
     },
+    test("Safety", "a web page in a note opens the browser only when its link is clicked, and asks first") { t in
+        let editor = try await t.open("N", """
+            ```html
+            <a id="real" href="https://google.com.example.org/login" target="_blank" style="display: block; height: 200px; background: #ddd">Play</a>
+            <script>
+            const fake = document.body.appendChild(document.createElement("a"));
+            fake.href = "https://example.com/fake"; fake.target = "_blank";
+            fake.click(); window.open("https://example.com/window");
+            real.addEventListener("click", () => { fake.click(); console.log("clicked"); });
+            setTimeout(() => { fake.click(); console.log("tried"); }, 200);
+            </script>
+            ```
+
+            end
+            """)
+        _ = try await t.runAll(editor)
+        try await t.wait("the page's own clicks") { await t.results(editor).first?.text.contains("tried") == true }
+        await t.pause(300)
+        t.expect(t.opened.isEmpty && t.w.notice == nil, "a script's clicks do nothing: \(t.opened) \(t.w.notice?.text ?? "")")
+        await t.click(editor, "document.querySelector('iframe.live')")
+        try await t.wait("the question") { t.w.notice != nil }
+        t.expect(await t.results(editor).first?.text.contains("clicked") == true, "the page saw the click, and added one of its own")
+        t.equal(t.w.notice?.text, "A page in this note wants to open google.com.example.org.")
+        t.equal(t.opened, [], "nothing opens before the answer")
+        await t.pause(300); if let picture = t.windowPicture() { t.save(picture, "html-link-question") }
+        t.w.notice?.action?.run()
+        t.equal(t.opened, ["https://google.com.example.org/login"])
+        t.equal(URL(string: "mailto:ada@example.com?subject=x")!.whatOpeningDoes, "write to ada@example.com")
+        t.equal(URL(string: "https://google.com@evil.org/")!.whatOpeningDoes, "open evil.org", "a name before the @ isn't the site")
+        let long = URL(string: "https://google.com.\(String(repeating: "a", count: 60)).evil.org/")!.whatOpeningDoes
+        t.expect(long.hasPrefix("open …") && long.hasSuffix(".evil.org") && !long.contains("google"), long)
+    },
     test("Safety", "HTML typed in a note, or printed by code, is only text") { t in
         let editor = try await t.open("N", "<img src=x onerror=\"document.title='bad'\"> <script>document.title='bad'</script>\n\n| <img src=x onerror=\"document.title='bad'\"> |\n| --- |\n| x |\n\n```python\nprint('<img src=x onerror=\"document.title=1\">')\n```\n\nend")
         _ = try await t.runAll(editor)

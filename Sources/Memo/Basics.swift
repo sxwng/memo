@@ -50,6 +50,12 @@ extension URL {
     var isPDF: Bool { isFileURL && pathExtension.lowercased() == "pdf" }
     /// Whether it may be opened in the browser: a web page or a mail address, not a file or another app's link.
     var isWebLink: Bool { ["http", "https", "mailto"].contains(scheme?.lowercased()) }
+    /// "open example.com" or "write to ada@example.com". Of a long name the end stays, since that says whose site it is:
+    /// google.com.example.org belongs to example.org.
+    var whatOpeningDoes: String {
+        let mail = scheme?.lowercased() == "mailto", name = mail ? path(percentEncoded: false) : host() ?? absoluteString
+        return (mail ? "write to " : "open ") + (name.count > 60 ? "…" + name.suffix(59) : name)
+    }
 }
 
 extension NSPasteboard {

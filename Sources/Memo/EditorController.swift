@@ -366,9 +366,12 @@ final class EditorController: NSObject, ObservableObject, WKScriptMessageHandler
         if action.targetFrame?.isMainFrame == true { return decisionHandler(url?.absoluteString == "memo://app/editor.html" ? .allow : .cancel) }
         decisionHandler(.allow)
     }
-    /// Links inside an HTML block's page open in the browser, only when clicked.
+    /// Links inside an HTML block's page open in the browser, only when clicked, and only after asking: the page may have put one
+    /// under something else. A click made by a script looks the same but for having no button; one with the keyboard has one.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if action.navigationType == .linkActivated, let url = action.request.url, url.isWebLink { workspace.openInBrowser(url) }
+        if action.navigationType == .linkActivated, action.buttonNumber != 0, let url = action.request.url, url.isWebLink {
+            workspace.notify("A page in this note wants to \(url.whatOpeningDoes).", action: ("Open", { [weak self] in self?.workspace.openInBrowser(url) }))
+        }
         return nil
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
