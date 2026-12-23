@@ -18,6 +18,7 @@ streams are finished. The token is in MEMO_TOKEN, and differs per session, so a 
 
 C and C++ have no session: each block is compiled and run as a program (`Sources/Memo/CppProgram.swift`). The SQL session is
 Memo itself (`Sources/Memo/SQLSession.swift`). Swift's, in `swift/`, is built when a note first needs it.
+OCaml's is a script for OCaml's own toplevel, which does the reading and running.
 
 The terminal's session, `kernel.zsh`, works the same way. The commands in `terminal/` come first on its PATH: they send
 npm's packages to Memo's own place, and explain why something isn't done.

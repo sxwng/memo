@@ -29,6 +29,8 @@ final class Toolchain {
         Language(id: "sql", label: "SQL", help: ""),
         Language(id: "swift", label: "Swift", help: "Install Apple's command line tools with: xcode-select --install"),
         Language(id: "ruby", label: "Ruby", help: "Install Ruby from ruby-lang.org, or with: brew install ruby"),
+        Language(id: "julia", label: "Julia", help: "Install Julia from julialang.org."),
+        Language(id: "ocaml", label: "OCaml", help: "Install OCaml from ocaml.org, or with: brew install ocaml"),
         Language(id: "terminal", label: "Terminal", help: ""),
     ]
 
@@ -45,6 +47,8 @@ final class Toolchain {
         "javascript": URL(string: "https://nodejs.org/en/download")!,
         "r": URL(string: "https://cran.r-project.org/bin/macosx/")!,
         "ruby": URL(string: "https://www.ruby-lang.org/en/downloads/")!,
+        "julia": URL(string: "https://julialang.org/downloads/")!,
+        "ocaml": URL(string: "https://ocaml.org/install")!,
     ]
 
     func prepare() {
@@ -76,6 +80,10 @@ final class Toolchain {
 
     private func first(_ candidates: [String]) -> String? {
         candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+    /// What a folder holds, the highest version number first.
+    private func newest(in folder: String, where fits: (String) -> Bool = { _ in true }) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter(fits).sorted { $0.compare($1, options: .numeric) == .orderedDescending }.map { "\(folder)/\($0)" }
     }
     private func onPath(_ name: String) -> [String] { path.map { $0 + "/" + name } }
 
@@ -109,9 +117,8 @@ final class Toolchain {
                 ?? (first(["/Library/Developer/CommandLineTools/usr/bin/python3", "/Applications/Xcode.app/Contents/Developer/usr/bin/python3"]) == nil ? nil : first(["/usr/bin/python3"]))
         case "java":
             // /usr/bin/java is only a stub that asks to install Java, so it doesn't count.
-            let installed = ((try? FileManager.default.contentsOfDirectory(atPath: "/Library/Java/JavaVirtualMachines")) ?? []).sorted { $0.compare($1, options: .numeric) == .orderedDescending }
             return first(["/opt/homebrew/opt/openjdk/bin/java", "/usr/local/opt/openjdk/bin/java"]
-                + installed.map { "/Library/Java/JavaVirtualMachines/\($0)/Contents/Home/bin/java" } + onPath("java").filter { $0 != "/usr/bin/java" })
+                + newest(in: "/Library/Java/JavaVirtualMachines").map { "\($0)/Contents/Home/bin/java" } + onPath("java").filter { $0 != "/usr/bin/java" })
         case "javascript": return first(onPath("node"))
         case "terminal": return "/bin/zsh"
         case "sql": return Bundle.main.executablePath // Memo itself; see SQLSession
@@ -119,6 +126,11 @@ final class Toolchain {
             guard first(["/Library/Developer/CommandLineTools/usr/bin/swiftc", "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"]) == nil else { return "/usr/bin/swiftc" }
             return first(onPath("swiftc").filter { $0 != "/usr/bin/swiftc" })
         case "ruby": return first(["/opt/homebrew/opt/ruby/bin/ruby", "/usr/local/opt/ruby/bin/ruby"] + onPath("ruby"))
+        case "julia":
+            // The ones from julialang.org first, juliaup's or an app such as Julia-1.12.app: Plots and others can't load in Homebrew's.
+            return first(["\(home)/.juliaup/bin/julia"]
+                + newest(in: "/Applications") { $0.hasPrefix("Julia-") && $0.hasSuffix(".app") }.map { "\($0)/Contents/Resources/julia/bin/julia" } + onPath("julia"))
+        case "ocaml": return first(onPath("ocaml") + newest(in: "\(home)/.opam") { !$0.hasPrefix(".") }.map { "\($0)/bin/ocaml" })
         case "r": return first(onPath("Rscript") + ["/Library/Frameworks/R.framework/Resources/bin/Rscript"])
         case "cpp":
             guard let clang = first(["/Library/Developer/CommandLineTools/usr/bin/clang++", "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang++"] + onPath("clang++").filter { $0 != "/usr/bin/clang++" }) else { return nil }

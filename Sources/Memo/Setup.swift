@@ -293,7 +293,7 @@ private struct SetupCode: View {
     /// The languages that were found, then the others.
     private var list: some View {
         let missing = Toolchain.installable.filter { found[$0.id] == .some(nil) }
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 4) {
             ForEach(Toolchain.installable.filter { found[$0.id] != .some(nil) }, id: \.id, content: row)
             if !missing.isEmpty {
                 Text("Not installed").font(.system(size: 12, weight: .medium)).foregroundStyle(theme.muted).padding(.top, 4)

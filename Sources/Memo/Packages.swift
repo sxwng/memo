@@ -1,11 +1,13 @@
 import Foundation
 
 /// Memo's own place for packages installed from a note, so terminal blocks add to this Mac without changing what is
-/// already on it. Python, Node, R and Ruby code blocks look here first and then where they always did.
+/// already on it. Python, Node, R, Ruby and Julia code blocks look here first and then where they always did.
 final class Packages {
     static let shared = Packages()
     /// Without spaces, which many install scripts can't handle.
     var root = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Memo/packages", isDirectory: true)
+    /// Where Julia keeps the packages someone added outside Memo.
+    var usualJulia = NSHomeDirectory() + "/.julia"
     private let files = FileManager.default
 
     private func path(_ name: String) -> String { root.appendingPathComponent(name).path }
@@ -54,8 +56,22 @@ final class Packages {
         prepend([path("node/node_modules"), path("node/lib/node_modules")], to: "NODE_PATH")
         prepend([rLibrary], to: "R_LIBS")
         environment["GEM_HOME"] = path("ruby")
+        // The colon at the end stands for what comes with Julia, but not for the packages someone already has, so those are named.
+        // What is added goes into a list of Memo's own, one for each version.
+        environment["JULIA_DEPOT_PATH"] = path("julia") + ":" + (environment["JULIA_DEPOT_PATH"] ?? usualJulia + ":")
+        environment["JULIA_PROJECT"] = "@memo-v#.#"
         environment["PIP_REQUIRE_VIRTUALENV"] = "1" // pip refuses to change any other Python
         environment["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+    }
+
+    /// Julia only refreshes the list of all packages there are in the first place it looks, and is content with an old one
+    /// from another place. So Memo starts with a copy of its own.
+    func prepareJulia() {
+        let from = usualJulia + "/registries", to = path("julia/registries")
+        guard files.fileExists(atPath: from + "/General.toml"), !files.fileExists(atPath: to + "/General.toml") else { return }
+        try? files.createDirectory(atPath: to, withIntermediateDirectories: true)
+        // The .toml names the other file, so it comes last.
+        for name in ["General.tar.gz", "General.tar.zst", "General.toml"] { try? files.copyItem(atPath: "\(from)/\(name)", toPath: "\(to)/\(name)") }
     }
 
     /// Everything a terminal session needs. `python` is the one code blocks use.
@@ -83,7 +99,7 @@ final class Packages {
     func protection(python: String?) -> String {
         let home = NSHomeDirectory()
         var places = ["/opt", "/usr/local", "/Applications", "/Library"]
-            + ["Applications", "Library/Python", "Library/R", ".local", ".nvm", ".pyenv", ".rbenv", ".gem", ".cargo", ".rustup", ".conda", ".condarc", "anaconda3", "miniconda3", "miniforge3",
+            + ["Applications", "Library/Python", "Library/R", ".local", ".nvm", ".pyenv", ".rbenv", ".gem", ".cargo", ".rustup", ".julia", ".juliaup", ".opam", ".conda", ".condarc", "anaconda3", "miniconda3", "miniforge3",
                ".zshrc", ".zprofile", ".zshenv", ".zlogin", ".bashrc", ".bash_profile", ".profile"].map { "\(home)/\($0)" }
         // The Python in use may be somewhere else. Its folder is two above the program: …/bin/python3
         if let python { places.append(URL(fileURLWithPath: python).deletingLastPathComponent().deletingLastPathComponent().path) }

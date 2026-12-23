@@ -107,6 +107,16 @@ test("Return in code keeps and adds indentation", () => table(enter, [
   ["```ruby\ndef sq(n)¦\n```", "```ruby\ndef sq(n)\n    ¦\n```"],
   ["```ruby\n3.times do |i|¦\n```", "```ruby\n3.times do |i|\n    ¦\n```"],
   ["```ruby\ndef a; 1; end¦\n```", "```ruby\ndef a; 1; end\n¦\n```"],
+  ["```julia\nfunction sq(n)¦\n```", "```julia\nfunction sq(n)\n    ¦\n```"],
+  ["```jl\nfor i in a[2:end]  # all¦\n```", "```jl\nfor i in a[2:end]  # all\n    ¦\n```"],
+  ["```julia\nmap(x) do y¦\n```", "```julia\nmap(x) do y\n    ¦\n```"],
+  ["```julia\nmutable struct P¦\n```", "```julia\nmutable struct P\n    ¦\n```"],
+  ["```julia\nif a; b; end¦\n```", "```julia\nif a; b; end\n¦\n```"],
+  ["```julia\nformat = 1¦\n```", "```julia\nformat = 1\n¦\n```"],
+  ["```ocaml\nlet sq x =¦\n```", "```ocaml\nlet sq x =\n    ¦\n```"],
+  ["```ml\n  | [] ->  (* none *)¦\n```", "```ml\n  | [] ->  (* none *)\n      ¦\n```"],
+  ["```ocaml\nmatch x with¦\n```", "```ocaml\nmatch x with\n¦\n```"],
+  ["```ocaml\nlet y = 1 in¦\n```", "```ocaml\nlet y = 1 in\n¦\n```"],
   ["```python\n- not a list¦\n```", "```python\n- not a list\n¦\n```"],
 ]));
 

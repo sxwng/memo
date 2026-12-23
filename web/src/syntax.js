@@ -14,7 +14,9 @@ import { shell as shellMode } from "@codemirror/legacy-modes/mode/shell";
 import { sqlite as sqlMode } from "@codemirror/legacy-modes/mode/sql";
 import { swift as swiftMode } from "@codemirror/legacy-modes/mode/swift";
 import { ruby as rubyMode } from "@codemirror/legacy-modes/mode/ruby";
-import { COLORED } from "./colors.js";
+import { julia as juliaMode } from "@codemirror/legacy-modes/mode/julia";
+import { oCaml as ocamlMode } from "@codemirror/legacy-modes/mode/mllike";
+import { COLORED, TYPES, coloring } from "./colors.js";
 import { withoutDots } from "./highlight.js";
 
 const rLanguage = StreamLanguage.define(rMode);
@@ -22,6 +24,8 @@ const shellLanguage = StreamLanguage.define(shellMode);
 const sqlLanguage = StreamLanguage.define(sqlMode);
 const swiftLanguage = StreamLanguage.define(swiftMode);
 const rubyLanguage = StreamLanguage.define(rubyMode);
+const juliaLanguage = StreamLanguage.define(juliaMode);
+const ocamlLanguage = StreamLanguage.define(coloring(ocamlMode, TYPES, "typeName"));
 
 /** The languages Memo can run. `id` is what the app's kernels are called. */
 export const RUNNABLE = [
@@ -37,6 +41,8 @@ export const RUNNABLE = [
   { id: "sql", label: "SQL", names: ["sql", "sqlite"], language: sqlLanguage },
   { id: "swift", label: "Swift", names: ["swift"], language: swiftLanguage },
   { id: "ruby", label: "Ruby", names: ["ruby", "rb"], language: rubyLanguage },
+  { id: "julia", label: "Julia", names: ["julia", "jl"], language: juliaLanguage },
+  { id: "ocaml", label: "OCaml", names: ["ocaml", "ml", "mli"], language: ocamlLanguage },
   { id: "terminal", label: "Terminal", names: ["terminal"], language: shellLanguage },
 ];
 /** Blocks that show as something to work with instead of text. They are always live, so they have no Run. */

@@ -8,8 +8,8 @@ and run code, graphs and diagrams inside them.
 - **Slides that link themselves to your notes.** Open a PDF beside a note, and Memo finds your headings in it. Go from a
   heading to its page and from a page back to your notes, without typing a page number. Links can be corrected by hand.
 - **Definitions that follow you.** Define a term once, and its meaning shows wherever you use it, in that note or another.
-- **Notes that run.** Python, Java, C, C++, JavaScript, TypeScript, R, SQL, Swift, Ruby, HTML and terminal blocks run in
-  the note. Graphs are interactive, in 2D and 3D, and diagrams are drawn by dragging.
+- **Notes that run.** Python, Java, C, C++, JavaScript, TypeScript, R, SQL, Swift, Ruby, Julia, OCaml, HTML and
+  terminal blocks run in the note. Graphs are interactive, in 2D and 3D, and diagrams are drawn by dragging.
 - **Math throughout.** LaTeX equations show as you write them, and can be numbered and referred to.
 - **Files that stay organized.** Images and PDFs are named and filed by subject, and links follow notes that move.
 - **Yours to keep.** Notes are ordinary Markdown files in a folder you choose. There is no account, and matching PDFs and

@@ -256,6 +256,105 @@ import PDFKit
         c.session.input("Ada")
         t.equal(try await c.finish(id).out, "who? hi Ada 2\n", "variables survive errors and exit")
     },
+    test("Code", "Julia: variables, functions, values, errors and input") { t in
+        try t.put("Data/N.md", "x"); try t.put("Data/helper.jl", "const HELP = \"helped\"\n")
+        let c = t.session("Data")
+        var r = try await c.run("julia", "x = [3, 1]\nfunction sq(n)\n  n * n\nend\nstruct P\n  a::Int\nend\ntwice(n) = 2n")
+        t.expect(r.ok && r.result.isEmpty, "definitions show nothing: \(r.all)")
+        r = try await c.run("julia", "println(\"é🙂 $(sq(3))\")\nsort(x)")
+        t.equal([r.out, r.result], ["é🙂 9\n", "2-element Vector{Int64}:\n 1\n 3"])
+        r = try await c.run("julia", "total = 0\nfor i in x\n  total += i\nend\ntotal")
+        t.equal(r.result, "4", "a loop changes the variables around it")
+        t.equal(try await c.run("julia", "P(twice(2))").result, "P(4)")
+        t.equal(try await c.run("julia", "x[1]; # quiet").result, "")
+        t.equal(try await c.run("julia", "include(\"helper.jl\")\nusing LinearAlgebra\nnorm([3, 4]), HELP, isdir(@__DIR__)").result, "(5.0, \"helped\", true)")
+        r = try await c.run("julia", "function bad(a)\n  a[9]\nend\nbad(x)")
+        t.expect(!r.ok && r.error.hasPrefix("BoundsError") && r.error.contains("line 2, in bad") && r.error.contains("line 4") && !r.error.contains("kernel.jl"), r.error)
+        r = try await c.run("julia", "println(\"early\")\ny = (1 +")
+        t.expect(!r.ok && r.out.isEmpty && r.error.contains("ParseError") && r.error.contains("Block:2") && !r.error.contains("/Block"), r.all)
+        r = try await c.run("julia", "using NoSuchPackageHere")
+        t.expect(!r.ok && r.error.contains("Pkg.add(\"NoSuchPackageHere\")"), r.error)
+        t.expect((try await c.run("julia", "exit()")).ok, "leaving quietly isn't an error")
+        r = try await c.run("julia", "if abspath(PROGRAM_FILE) == @__FILE__\n  println(\"main\")\nend")
+        t.equal(r.out, "main\n")
+        // What a package's plots and tables do.
+        r = try await c.run("julia", "struct Dot end\nBase.show(io::IO, ::MIME\"image/png\", ::Dot) = write(io, b\"png\")\nstruct Tab end\nBase.show(io::IO, ::MIME\"text/html\", ::Tab) = print(io, \"<table></table>\")\ndisplay(Dot())\nTab()")
+        t.expect(r.ok && r.images == 1 && r.html == "<table></table>", r.all)
+        let id = c.start("julia", "print(\"who? \")\nname = readline()\nprintln(\"hi $name $(length(x))\")")
+        try await t.wait("the question") { c.results[id]?.out == "who? " }
+        c.session.input("Ada")
+        t.equal(try await c.finish(id).out, "who? hi Ada 2\n", "variables survive errors and exit")
+    },
+    test("Code", "Julia finds packages added outside Memo, and adds its own apart from them") { t in
+        let packages = Packages.shared, before = (packages.root, packages.usualJulia)
+        defer { (packages.root, packages.usualJulia) = before }
+        packages.root = t.folder.appendingPathComponent("made packages", isDirectory: true)
+        packages.usualJulia = t.folder.appendingPathComponent("usual julia").path
+        for name in ["Outside", "Inside"] {
+            try t.put("\(name)/Project.toml", "name = \"\(name)\"\nuuid = \"7876af07-990d-54b4-ab0e-2369062\(name == "Inside" ? "0f79a" : "0f79b")\"\nversion = \"0.1.0\"\n")
+            try t.put("\(name)/src/\(name).jl", "module \(name)\nword() = \"\(name) works\"\nend\n")
+        }
+        // The way Julia itself does it, with no Memo around.
+        let add = "using Pkg; Pkg.offline(); Pkg.develop(path=raw\"\(t.root.path)/NAME\"; io=devnull)"
+        let julia = Process()
+        julia.executableURL = URL(fileURLWithPath: Toolchain.shared.find("julia", chosen: nil)!)
+        julia.arguments = ["--startup-file=no", "-e", add.replacingOccurrences(of: "NAME", with: "Outside")]
+        julia.environment = ProcessInfo.processInfo.environment.merging(["JULIA_DEPOT_PATH": packages.usualJulia + ":"]) { $1 }
+        try julia.run(); julia.waitUntilExit()
+        t.equal(julia.terminationStatus, 0)
+        // A list of all packages, as Julia leaves it there.
+        try FileManager.default.createDirectory(atPath: packages.usualJulia + "/registries", withIntermediateDirectories: true)
+        let list = packages.usualJulia + "/registries/General", own = packages.root.path + "/julia/registries/General"
+        try "old".write(toFile: list + ".toml", atomically: true, encoding: .utf8)
+        try "packed".write(toFile: list + ".tar.gz", atomically: true, encoding: .utf8)
+        packages.prepareJulia()
+        t.equal([try? String(contentsOfFile: own + ".toml", encoding: .utf8), try? String(contentsOfFile: own + ".tar.gz", encoding: .utf8)], ["old", "packed"], "Memo has a list it can refresh")
+        try "refreshed".write(toFile: own + ".toml", atomically: true, encoding: .utf8)
+        packages.prepareJulia()
+        t.equal(try String(contentsOfFile: own + ".toml", encoding: .utf8), "refreshed", "which isn't replaced by the old one")
+        for file in [list + ".toml", list + ".tar.gz", own + ".toml", own + ".tar.gz"] { try FileManager.default.removeItem(atPath: file) } // not real ones
+
+        let c = t.session()
+        var r = try await c.run("julia", "using Outside\nOutside.word()")
+        t.expect(r.ok && r.result.contains("Outside works"), "found without adding it again: \(r.all)")
+        r = try await c.run("julia", add.replacingOccurrences(of: "NAME", with: "Inside") + "\nusing Inside\nInside.word()")
+        t.expect(r.ok && r.result.contains("Inside works"), r.all)
+        r = try await c.run("julia", "using Pkg\nPkg.project().path")
+        t.expect(r.result.contains("made packages/julia/environments/memo-v"), "Memo's own list: \(r.all)")
+        let environments = packages.usualJulia + "/environments"
+        for version in try FileManager.default.contentsOfDirectory(atPath: environments) {
+            t.expect(!(try String(contentsOfFile: "\(environments)/\(version)/Project.toml", encoding: .utf8)).contains("Inside"), "the one outside is as it was")
+        }
+    },
+    test("Code", "OCaml: definitions, values, errors and input") { t in
+        try t.put("Data/N.md", "x"); try t.put("Data/helper.ml", "let help = \"helped\"\n")
+        let c = t.session("Data")
+        var r = try await c.run("ocaml", "type shape = Dot | Box of int\nlet xs = [3; 1]\nlet rec sum = function\n  | [] -> 0\n  | x :: rest -> x + sum rest\nmodule M = struct let two = 2 end")
+        t.expect(r.ok && r.result.isEmpty && r.out.isEmpty, "definitions show nothing: \(r.all)")
+        r = try await c.run("ocaml", "let () = Printf.printf \"é🙂 %d\\n\" (sum xs)\nlet sorted = List.sort compare xs;;\nsorted")
+        t.equal([r.out, r.result], ["é🙂 4\n", "- : int list = [1; 3]"])
+        t.equal(try await c.run("ocaml", "Box M.two").result, "- : shape = Box 2")
+        t.equal(try await c.run("ocaml", "sum").result, "- : int list -> int = <fun>", "a name alone shows its type")
+        r = try await c.run("ocaml", "print_endline \"a\";;\nFormat.printf \"b@.\"")
+        t.equal([r.out, r.result], ["a\nb\n", ""], "nothing to show")
+        t.equal(try await c.run("ocaml", "#use \"helper.ml\";;\nhelp ^ String.concat \"\" (Str.split (Str.regexp \",\") \"a,b\")").result, "- : string = \"helpedab\"")
+        r = try await c.run("ocaml", "let a = 1\nlet b = a + \"s\"")
+        t.expect(!r.ok && r.error.contains("Line 2") && r.error.contains("let b = a + \"s\"") && r.error.contains("type string"), r.error)
+        r = try await c.run("ocaml", "print_endline \"early\";;\nlet y = (1 +")
+        t.expect(!r.ok && r.out.isEmpty && r.error.contains("Syntax error"), r.all)
+        r = try await c.run("ocaml", "let bad () = failwith \"no\"\nlet () = bad ()")
+        t.expect(!r.ok && r.error.contains("Exception: Failure \"no\"") && !r.error.contains("kernel.ml"), r.error)
+        r = try await c.run("ocaml", "let f = function 0 -> 1")
+        t.expect(r.ok && r.err.contains("not exhaustive"), "warnings: \(r.all)")
+        r = try await c.run("ocaml", "#require \"no_such_package_here\"")
+        t.expect(!r.ok && r.error.contains("no_such_package_here"), r.all)
+        t.expect((try await c.run("ocaml", "#require \"unix\";;\nlet () = ignore (Unix.getpid ()); exit 0")).ok, "leaving quietly isn't an error")
+        t.expect(!(try await c.run("ocaml", "let () = exit 2")).ok, "leaving with a problem is")
+        let id = c.start("ocaml", "print_string \"who? \"\nlet name = read_line ()\nlet () = Printf.printf \"hi %s %d\\n\" name (List.length xs)")
+        try await t.wait("the question") { c.results[id]?.out == "who? " }
+        c.session.input("Ada")
+        t.equal(try await c.finish(id).out, "who? hi Ada 2\n", "variables survive errors and exit")
+    },
     test("Code", "R: libraries, variables, plots and errors") { t in
         let c = t.session()
         var r = try await c.run("r", "library(stats)\nx <- c(1, 2, 6)")
@@ -282,7 +381,7 @@ import PDFKit
     },
     test("Code", "empty, blank and comment-only blocks are fine") { t in
         let c = t.session()
-        for (language, comment) in [("python", "# note"), ("java", "// note"), ("cpp", "// note"), ("c", "// note"), ("javascript", "// note"), ("typescript", "// note"), ("r", "# note"), ("sql", "-- note"), ("swift", "// note"), ("ruby", "# note")] {
+        for (language, comment) in [("python", "# note"), ("java", "// note"), ("cpp", "// note"), ("c", "// note"), ("javascript", "// note"), ("typescript", "// note"), ("r", "# note"), ("sql", "-- note"), ("swift", "// note"), ("ruby", "# note"), ("julia", "# note"), ("ocaml", "(* note *)")] {
             for code in ["", "\n  \n", comment] {
                 let r = try await c.run(language, code)
                 t.expect(r.ok && r.out.isEmpty && r.error.isEmpty, "\(language) \(code.debugDescription): \(r.all)")
@@ -303,7 +402,7 @@ import PDFKit
     test("Code", "Stop ends endless code in every language") { t in
         let c = t.session()
         _ = try await c.run("python", "kept = 7")
-        let more = [("c", "while (1) {}"), ("typescript", "while (true) {}"), ("sql", "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT max(i) FROM n"), ("swift", "while true {}"), ("ruby", "loop {}")]
+        let more = [("c", "while (1) {}"), ("typescript", "while (true) {}"), ("sql", "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT max(i) FROM n"), ("swift", "while true {}"), ("ruby", "loop {}"), ("julia", "while true\n  sleep(0.01)\nend"), ("julia", "while true end"), ("ocaml", "while true do () done"), ("ocaml", "Unix.sleep 60")]
         _ = try await c.run("sql", "CREATE TABLE kept (x)")
         for (language, code) in [("python", "while True: print('x')"), ("python", "import time\ntime.sleep(60)"), ("java", "while (true) { Thread.sleep(5); }"), ("cpp", "while (true) {}"), ("javascript", "while (true) {}"), ("javascript", "await new Promise(() => {})"), ("r", "repeat {}")] + more {
             let id = c.start(language, code)
@@ -537,7 +636,7 @@ import PDFKit
     test("Code", "files are read and written beside the note") { t in
         try t.put("Data/N.md", "x"); try t.put("Data/in.csv", "5")
         let c = t.session("Data")
-        for (language, code) in [("python", "print(open('in.csv').read())"), ("javascript", "console.log(require('fs').readFileSync('in.csv', 'utf8'))"), ("r", "cat(readLines('in.csv', warn = FALSE), '\\n', sep = '')"), ("java", "System.out.println(Files.readString(Path.of(\"in.csv\")));"), ("cpp", "#include <fstream>\n#include <iostream>\nint n;\nstd::ifstream(\"in.csv\") >> n;\nstd::cout << n << std::endl;"), ("c", "#include <stdio.h>\nputchar(fgetc(fopen(\"in.csv\", \"r\")));\nputs(\"\");"), ("typescript", "console.log(require('fs').readFileSync('in.csv', 'utf8') as string)"), ("swift", "import Foundation\nprint(try String(contentsOfFile: \"in.csv\", encoding: .utf8))"), ("ruby", "puts File.read('in.csv')")] {
+        for (language, code) in [("python", "print(open('in.csv').read())"), ("javascript", "console.log(require('fs').readFileSync('in.csv', 'utf8'))"), ("r", "cat(readLines('in.csv', warn = FALSE), '\\n', sep = '')"), ("java", "System.out.println(Files.readString(Path.of(\"in.csv\")));"), ("cpp", "#include <fstream>\n#include <iostream>\nint n;\nstd::ifstream(\"in.csv\") >> n;\nstd::cout << n << std::endl;"), ("c", "#include <stdio.h>\nputchar(fgetc(fopen(\"in.csv\", \"r\")));\nputs(\"\");"), ("typescript", "console.log(require('fs').readFileSync('in.csv', 'utf8') as string)"), ("swift", "import Foundation\nprint(try String(contentsOfFile: \"in.csv\", encoding: .utf8))"), ("ruby", "puts File.read('in.csv')"), ("julia", "println(read(\"in.csv\", String))"), ("ocaml", "print_endline (input_line (open_in \"in.csv\"))")] {
             let r = try await c.run(language, code)
             t.equal(r.out, "5\n", language)
         }
@@ -576,6 +675,42 @@ import PDFKit
         t.expect(menus > 0 && colored > 10, "colored, with menus: \(menus), \(colored)")
         await t.pause(300)
         if let page = await t.pagePicture(editor) { t.save(page, "new-languages") }
+    },
+    test("Code", "Julia and OCaml are noticed when they aren't installed") { t in
+        Toolchain.hidden = ["julia", "ocaml"]
+        defer { Toolchain.hidden = [] }
+        t.w.settings.lookForLanguages()
+        try await t.wait("the missing ones") { ["julia", "ocaml"].allSatisfy(t.w.settings.missing.contains) }
+        let editor = try await t.open("N", "```julia\nprintln(1)\n```\n\n```ocaml\nprint_int 1\n```\n\n```python\nprint('on')\n```\n\nend")
+        await t.blur(editor)
+        await t.pause(150)
+        let last = await t.js(editor, "const g = [...document.querySelectorAll('.md-fence-bar select')[0].children].at(-1); return g.label + ': ' + [...g.children].map((o) => o.label).join()") as? String ?? ""
+        t.expect(last.hasPrefix("Not installed: ") && last.contains("Julia") && last.contains("OCaml"), last)
+        let r = try await t.runAll(editor)
+        t.equal(r.map(\.status), ["skipped", "skipped", "done"], "Run All passes over them")
+        let feet = await t.js(editor, "return [...document.querySelectorAll('.memo-output-foot span')].map((f) => f.textContent)") as? [String] ?? []
+        t.expect(feet.contains("Not run, because Julia isn't installed on this Mac") && feet.contains("Not run, because OCaml isn't installed on this Mac"), "\(feet)")
+        t.equal(editor.languages, ["Python"], "nothing was started for them")
+        if let page = await t.pagePicture(editor) { t.save(page, "julia-ocaml-missing") }
+        let c = t.session()
+        for (language, help) in [("julia", "julialang.org"), ("ocaml", "brew install ocaml")] {
+            let alone = try await c.run(language, "1")
+            t.expect(!alone.ok && alone.out.isEmpty && alone.result.isEmpty && alone.error.contains("isn't installed on this Mac") && alone.error.contains(help), alone.all)
+        }
+    },
+    test("Code", "Julia and OCaml run in a note") { t in
+        let editor = try await t.open("N", "```julia\n# The first squares\nsquares = [n^2 for n in 1:4]\nprintln(\"Julia \", sum(squares))\n```\n\n```ocaml\n(* A tree *)\ntype tree = Leaf | Node of tree * int * tree\nlet rec size = function\n  | Leaf -> 0\n  | Node (l, _, r) -> size l + 1 + size r;;\nsize (Node (Leaf, 5, Leaf))\n```\n\n```julia\nname = readline()\n```\n\nend")
+        await t.blur(editor)
+        await t.js(editor, "memo.test.runAll()")
+        try await t.wait("the box to answer in", 40) { await t.count(editor, ".memo-output input") == 1 }
+        editor.session.input("Ada")
+        try await t.wait("the code to finish") { !editor.session.isBusy }
+        await t.pause(200)
+        let r = await t.results(editor)
+        t.equal(r.map(\.status), ["done", "done", "done"])
+        t.equal(r.map(\.text).prefix(2), ["Julia 30", "- : int = 1"])
+        t.equal(editor.languages, ["Julia", "OCaml"], "in the code menu")
+        if let page = await t.pagePicture(editor) { t.save(page, "julia-ocaml") }
     },
     test("Code", "languages that are only colored have a menu and no Run") { t in
         let editor = try await t.open("N", "```python\nprint(1)\n```\n\n```rust\nfn main() { let x = \"a\"; } // c\n```\n\n```kt\nval x = 1\n```\n\n```diff\n-old\n+new\n```\n\n```asm\nmain:\n  addi a0, zero, 5 # c\n```\n\n```latex\n\\\\textbf{a} % c\n```\n\nend")

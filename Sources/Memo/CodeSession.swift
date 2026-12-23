@@ -140,6 +140,9 @@ final class CodeSession {
         case "java": ["--add-modules", "jdk.jshell", "-Dfile.encoding=UTF-8", file("MemoKernel.java")]
         case "javascript", "typescript": ["--no-warnings", file("kernel.mjs"), language]
         case "ruby": [file("kernel.rb")]
+        case "julia": ["--startup-file=no", "--color=no", file("kernel.jl")]
+        // Where the toplevel's own parts are, the libraries that come with OCaml, and opam's place for ocamlfind.
+        case "ocaml": ["+compiler-libs", "+unix", "+str", ((program as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent + "/lib/toplevel"].flatMap { ["-I", $0] } + [file("kernel.ml")]
         case "sql": [SQLSession.argument]
         case "swift": [file("swift/kernel.sh"), program]
         case "terminal": ["-f", file("kernel.zsh")]
@@ -148,10 +151,13 @@ final class CodeSession {
         var environment = Toolchain.shared.environment(for: program)
         if language == "swift" { program = "/bin/sh" }
         Packages.shared.addPlaces(to: &environment)
+        if language == "julia" || language == "terminal" { Packages.shared.prepareJulia() }
         if language == "terminal" {
             environment = Packages.shared.terminalEnvironment(python: python, tools: kernelFolder.appendingPathComponent("terminal"), protected: !terminalChangesMac)
             if !terminalChangesMac { arguments = ["-p", Packages.shared.protection(python: base), program] + arguments; program = "/usr/bin/sandbox-exec" }
-            // Leading its own group lets Stop reach everything a block started.
+        }
+        if language == "terminal" || language == "ocaml" {
+            // Leading its own group lets Stop reach everything a block started. The other sessions see to that themselves.
             arguments = ["-e", "setpgrp(0, 0); exec @ARGV", program] + arguments
             program = "/usr/bin/perl"
         }
@@ -304,6 +310,10 @@ final class CodeSession {
         if Self.isCompiled(job.language) { programRunner?.signal(SIGKILL); return }
         guard let runner = kernels[job.language]?.runner else { return }
         runner.signal(SIGINT)
+        // A Julia loop that does nothing else only listens when asked repeatedly.
+        if job.language == "julia" { for i in 0..<10 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6 + Double(i) / 10) { [weak self] in
+            if let self, stopRequested, current?.cell == job.cell { runner.signal(SIGINT) }
+        } } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self, stopRequested, current?.cell == job.cell else { return }
             runner.signal(SIGKILL)

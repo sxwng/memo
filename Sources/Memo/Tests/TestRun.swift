@@ -36,6 +36,7 @@ struct TestFailure: Error { var message: String }
         let alone = CommandLine.arguments.contains("--alone")
         shared = "memo-tests-\(part[0])"
         Packages.shared.root = out.appendingPathComponent("packages", isDirectory: true) // never the real ones
+        Packages.shared.usualJulia = out.appendingPathComponent("usual-julia").path
         ClaudeLink.shared = ClaudeLink.testing(out.appendingPathComponent("claude", isDirectory: true)) // nor the Claude app's
         NotesFolder.mayLook = { !NotesFolder.inside($0, FileManager.default.homeDirectoryForCurrentUser) || NotesFolder.inside($0, out) }
         Filing.wait = 3600 // most tests put PDFs where they need them; the ones about filing make it short

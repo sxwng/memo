@@ -61,7 +61,7 @@ export function typePair(state, from, to, text, language) {
   if (text == "<") return !code || opensAngle(language, before) ? add("<>", [from + 1]) : null;
   if (QUOTES.has(text)) {
     if (code ? text == "$" : text == "'") return null; // an apostrophe, or a shell variable
-    if (LONE[text]?.has(language) || (language == "matlab" && text == "'" && /[\])}.]/.test(prev))) return null; // A(1)' is a transpose
+    if (LONE[text]?.has(language) || ((language == "matlab" || language == "julia") && text == "'" && /[\])}.]/.test(prev))) return null; // A(1)' is a transpose
     if (code && language == "python" && text != "`" && before.endsWith(text + text) && before.slice(-3, -2) != text) {
       return add(text.repeat(4), [from + 1, from + 2, from + 3]);
     }

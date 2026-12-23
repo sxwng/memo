@@ -114,7 +114,7 @@ test("tables: uneven rows, alignment, code and round trips", () => {
 });
 
 test("every language is known by its usual names", () => {
-  for (const [name, id] of [["python", "python"], ["py", "python"], ["Python", "python"], ["java", "java"], ["c++", "cpp"], ["cpp", "cpp"], ["js", "javascript"], ["javascript", "javascript"], ["html", "html"], ["css", "css"], ["c", "c"], ["ts", "typescript"], ["TypeScript", "typescript"], ["sql", "sql"], ["sqlite", "sql"], ["swift", "swift"], ["rb", "ruby"], ["ruby", "ruby"], ["r", "r"], ["R", "r"], ["python title=x", "python"]]) assert.equal(runnable(name)?.id, id, name);
+  for (const [name, id] of [["python", "python"], ["py", "python"], ["Python", "python"], ["java", "java"], ["c++", "cpp"], ["cpp", "cpp"], ["js", "javascript"], ["javascript", "javascript"], ["html", "html"], ["css", "css"], ["c", "c"], ["ts", "typescript"], ["TypeScript", "typescript"], ["sql", "sql"], ["sqlite", "sql"], ["swift", "swift"], ["rb", "ruby"], ["ruby", "ruby"], ["jl", "julia"], ["Julia", "julia"], ["ocaml", "ocaml"], ["ml", "ocaml"], ["r", "r"], ["R", "r"], ["python title=x", "python"]]) assert.equal(runnable(name)?.id, id, name);
   for (const name of ["", "json", "bash", "h", "nonsense"]) assert.equal(runnable(name), null, name);
   assert.ok(codeLanguage("json"));
   assert.equal(dedent("    a\n      b\n\nc", 4), "a\n  b\n\nc");
@@ -161,7 +161,7 @@ test("each of them colors its comments, keywords and text", () => {
   expect("rust", 'fn f() { let x = "a"; } // c', { fn: K, let: K, '"a"': S, "// c": C });
   expect("haskell", 'data T = Leaf -- c\nx = "a"', { data: K, T, Leaf: T, "-- c": C, '"a"': S });
   expect("ocaml", '(* c *) let x = Leaf "a"', { let: K, Leaf: T, '"a"': S, "(* c *)": C });
-  expect("julia", 'function f() "a" end # c', { function: K, '"a"': S, "# c": C });
+  expect("julia", 'function f(x) "a" end # c', { function: K, '"a"': S, "# c": C });
   expect("matlab", "function y = f(x) % c\n y = 'a%b'; z = 3;\nend", { function: K, end: K, "'a%b'": S, "% c": C, 3: N });
   expect("latex", "\\begin{a} % c", { "\\begin": T, "% c": C });
   expect("verilog", "module m; // c\nx = 4'b0011;", { module: K, "// c": C, "4'b0011": N });

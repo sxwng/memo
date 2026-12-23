@@ -64,6 +64,7 @@ test("pairs in code depend on the language", () => {
   cases("js", [["¦", "a<b", "a<b¦"], ["¦", "x => {", "x => {¦}"], ["¦", "`${", "`${¦}`"]]);
   cases("rust", [["¦", "fn f<'a>(x: &'a str)", "fn f<'a>(x: &'a str)¦"], ["¦", "Vec<", "Vec<¦>"], ["¦", '"a"', '"a"¦'], ["¦", "i<n", "i<n¦"]]);
   cases("ocaml", [["¦", "type 'a t", "type 'a t¦"], ["¦", "[`A]", "[`A]¦"]]);
+  cases("julia", [["¦", "A' * (B)'", "A' * (B)'¦"], ["¦", "c = 'a'", "c = 'a'¦"], ["¦", "Vector{Int}", "Vector{Int}¦"], ["¦", "a<b", "a<b¦"]]);
   cases("scheme", [["¦", "'(1 2)", "'(1 2)¦"]]);
   cases("verilog", [["¦", "4'b0011", "4'b0011¦"], ["¦", "`define", "`define¦"]]);
   cases("latex", [["¦", "``a''", "``a''¦"], ["¦", "\\textbf{a}", "\\textbf{a}¦"]]);

@@ -287,7 +287,7 @@ function definition(v) {
 // MARK: running code
 
 const slice = (a, b) => view.state.sliceDoc(a, b);
-const USES_INPUT = /\bcin\b|\bscanf\s*\(|\bgetline\s*\(|\bgetchar\s*\(|\bfgets\s*\(|System\.in\b|IO\.readln|\breadline\s*\(|\breadLines\s*\(|\bscan\s*\(|process\.stdin|\breadLine\s*\(|\$stdin\b|\bSTDIN\b/;
+const USES_INPUT = /\bcin\b|\bscanf\s*\(|\bgetline\s*\(|\bgetchar\s*\(|\bfgets\s*\(|System\.in\b|IO\.readln|\breadline\s*\(|\breadLines\s*\(|\bscan\s*\(|process\.stdin|\breadLine\s*\(|\$stdin\b|\bSTDIN\b|\bread_(?:line|int|float)|\bScanf\b/;
 
 /** `all`: with the note's other blocks, where one whose language is missing is passed over. */
 function run(node, all = false) {

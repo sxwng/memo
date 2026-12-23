@@ -1,7 +1,7 @@
 // Formatting commands and typing behavior: lists that continue, code blocks that close themselves, Tab.
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
-import { INDENT, parseLine, numberMarker, readFence } from "./syntax.js";
+import { INDENT, parseLine, numberMarker, readFence, runnable } from "./syntax.js";
 import { dotOf, readHighlight } from "./highlight.js";
 
 /** The fenced block around `pos`, if `pos` is on one of its code lines (not its ``` lines). */
@@ -254,6 +254,14 @@ export const renumberLists = EditorState.transactionFilter.of((tr) => {
 /** Whether a line of Ruby starts something that a later `end` closes. */
 const opensRuby = (line) => !/\bend\b/.test(line) && (/^\s*(def|class|module|if|unless|while|until|for|case|begin|else|elsif|when|in|rescue|ensure)\b/.test(line) || /\bdo\s*(\|[^|]*\|)?\s*$/.test(line));
 
+/** The same for Julia. The end in a[2:end] closes nothing. */
+const opensJulia = (line) => {
+  const code = line.replace(/#.*$/, "").replace(/\[[^\]]*\]/g, "");
+  return !/\bend\b/.test(code) && (/^\s*(@?\w+\s+)?(function|macro|(mutable\s+)?struct|if|for|while|let|begin|try|quote)\b/.test(code) || /^\s*(else|elseif|catch|finally)\b/.test(code) || /(\bdo\b[^;]*|=\s*(begin|let|if|try)\b.*)$/.test(code));
+};
+/** Whether what a line of OCaml starts goes on, further in, on the next line. */
+const opensOCaml = (line) => /(=|->|\b(then|else|do|begin|struct|sig|object|try|function))\s*(\(\*.*\*\)\s*)?$/.test(line);
+
 export function smartEnter(tab) {
   return (view) => {
     const { state } = view, { main } = state.selection;
@@ -267,8 +275,8 @@ export function smartEnter(tab) {
     const code = codeAt(state, main.from);
     if (code) {
       const indent = /^\s*/.exec(before)[0], unit = " ".repeat(tab());
-      const info = state.sliceDoc(code.from, code.from + 20), python = /^[`~]+\s*(python|py)/i.test(info), ruby = /^[`~]+\s*(ruby|rb)\b/i.test(info);
-      const opens = /[{([]\s*$/.test(before) || (python && /:\s*(#.*)?$/.test(before)) || (ruby && opensRuby(before));
+      const info = state.sliceDoc(code.from, code.from + 20), python = /^[`~]+\s*(python|py)/i.test(info), ruby = /^[`~]+\s*(ruby|rb)\b/i.test(info), id = runnable(/^[`~]+(.*)/.exec(info)?.[1])?.id;
+      const opens = /[{([]\s*$/.test(before) || (python && /:\s*(#.*)?$/.test(before)) || (ruby && opensRuby(before)) || (id == "julia" && opensJulia(before)) || (id == "ocaml" && opensOCaml(before));
       if (opens && /^\s*[})\]]/.test(after)) return put(`\n${indent}${unit}\n${indent}`, 1 + indent.length + unit.length);
       return put(`\n${indent}${opens ? unit : ""}`);
     }

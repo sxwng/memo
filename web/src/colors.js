@@ -10,10 +10,8 @@ import { dockerFile } from "@codemirror/legacy-modes/mode/dockerfile";
 import { fortran } from "@codemirror/legacy-modes/mode/fortran";
 import { go } from "@codemirror/legacy-modes/mode/go";
 import { haskell } from "@codemirror/legacy-modes/mode/haskell";
-import { julia } from "@codemirror/legacy-modes/mode/julia";
 import { lua } from "@codemirror/legacy-modes/mode/lua";
 import { mathematica } from "@codemirror/legacy-modes/mode/mathematica";
-import { oCaml } from "@codemirror/legacy-modes/mode/mllike";
 import { octave } from "@codemirror/legacy-modes/mode/octave";
 import { perl } from "@codemirror/legacy-modes/mode/perl";
 import { powerShell } from "@codemirror/legacy-modes/mode/powershell";
@@ -28,14 +26,14 @@ import { xml } from "@codemirror/legacy-modes/mode/xml";
 import { yaml } from "@codemirror/legacy-modes/mode/yaml";
 
 /** `mode`, with the names that match `words` colored as `kind`. Only names: a word in a string or comment stays as it is. */
-const coloring = (mode, words, kind) => ({
+export const coloring = (mode, words, kind) => ({
   ...mode,
   token(stream, state) {
     const style = mode.token(stream, state);
     return /^(variable|builtin|def|keyword)/.test(style || "") && words.test(stream.current()) ? kind : style;
   },
 });
-const TYPES = /^[A-Z]/;
+export const TYPES = /^[A-Z]/;
 const SCHEME_FORMS = /^(define(-\w+)*|lambda|let(\*|rec\*?)?|if|cond|case|else|begin|and|or|when|unless|do|set!|quote|struct|require|provide|module)$/;
 
 /** Assembly of any processor: which word is the instruction depends on its place in the line, not on a list. */
@@ -85,10 +83,8 @@ export const COLORED = [
   language("Go", ["go", "golang"], go, true),
   language("Haskell", ["haskell", "hs"], coloring(haskell, TYPES, "typeName"), true),
   language("JSON", ["json", "jsonc", "json5"], javascriptLanguage, true),
-  language("Julia", ["julia", "jl"], julia, true),
   language("LaTeX", ["latex", "tex"], stex, true),
   language("MATLAB", ["matlab", "octave", "m"], coloring(octave, /^(function|break)$/, "keyword"), true),
-  language("OCaml", ["ocaml", "ml", "mli"], coloring(oCaml, TYPES, "typeName"), true),
   language("Rust", ["rust", "rs"], rust, true),
   language("Shell", ["bash", "sh", "zsh", "shell"], shell, true),
   language("Verilog", ["verilog", "v", "systemverilog", "sv"], verilog, true),

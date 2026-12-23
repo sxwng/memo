@@ -112,7 +112,7 @@ struct Settings: Codable, Equatable {
     static let lastUsed = "last"
     /// The languages a new code block can have. The page's list is RUNNABLE in syntax.js.
     static let codeLanguages: [(id: String, label: String)] = [("python", "Python"), ("java", "Java"), ("c", "C"), ("cpp", "C++"), ("javascript", "JavaScript"), ("typescript", "TypeScript"),
-        ("html", "HTML"), ("css", "CSS"), ("r", "R"), ("sql", "SQL"), ("swift", "Swift"), ("ruby", "Ruby")]
+        ("html", "HTML"), ("css", "CSS"), ("r", "R"), ("sql", "SQL"), ("swift", "Swift"), ("ruby", "Ruby"), ("julia", "Julia"), ("ocaml", "OCaml")]
     static let codeIdleChoices = [30, 60, 120, 0], pdfTextSizes = 9...14
     static let versionMinuteChoices = [5, 10, 30, 60, 0], versionLimitChoices = [25, 50, 100, 200, 0]
 

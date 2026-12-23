@@ -286,12 +286,12 @@ private func near(_ pixel: NSColor?, _ color: NSColor) -> Bool {
         let theme = t.w.settings.theme, size = NSSize(width: 446, height: 420)
         @MainActor func list(open: Bool) -> some View { ProgramList(theme: theme, open: open).padding(22).frame(width: size.width, height: size.height, alignment: .top).background(theme.page) }
         let folded = await shown(list(open: false), size, "settings-missing-folded")
-        t.expect(folded.count == 4 && !folded.contains("Not installed"), "only the installed ones: \(folded)")
+        t.expect(folded.count == 6 && !folded.contains("Not installed"), "only the installed ones: \(folded)")
         let open = await shown(list(open: true), size, "settings-missing-open")
-        t.expect(open.count == 7 && open.suffix(3).allSatisfy { $0 == "Not installed" }, "the others after them: \(open)")
+        t.expect(open.count == 9 && open.suffix(3).allSatisfy { $0 == "Not installed" }, "the others after them: \(open)")
         // One whose location is wrong stays in sight.
         t.w.settings.value.programs = ["r": "/nowhere/Rscript"]
-        t.equal(await shown(list(open: false), size, "settings-missing-wrong").count, 5)
+        t.equal(await shown(list(open: false), size, "settings-missing-wrong").count, 7)
         t.app.showSetup()
         guard let setup = t.app.setupWindow else { throw TestFailure(message: "no setup window") }
         setup.model.page = 3
