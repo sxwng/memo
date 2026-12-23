@@ -102,7 +102,9 @@ struct HighlightColors: View {
 /// How large a note's text is.
 struct TextSizeSlider: View {
     @Binding var size: Double
+    /// With the number.
+    var width: CGFloat = 222
     var body: some View {
-        HStack { Slider(value: $size, in: 11...32, step: 1).frame(width: 190); Text("\(Int(size))").monospacedDigit().frame(width: 24, alignment: .trailing) }
+        HStack(spacing: 8) { Slider(value: $size, in: 11...32, step: 1).frame(width: width - 32); Text("\(Int(size))").monospacedDigit().frame(width: 24, alignment: .trailing) }
     }
 }

@@ -490,6 +490,21 @@ private func near(_ pixel: NSColor?, _ color: NSColor) -> Bool {
         }
         t.equal(seen.count, SettingsView.Page.allCases.count, "different pages")
     },
+    test("Settings", "the controls in Appearance are equally wide") { t in
+        let view = NSHostingView(rootView: SettingsView(page: .appearance).environmentObject(t.w).environmentObject(t.w.settings))
+        view.frame = NSRect(x: 0, y: 0, width: 660, height: 480)
+        let holder = TestWindow(contentRect: NSRect(x: -20000, y: 0, width: 660, height: 480), styleMask: .borderless, backing: .buffered, defer: false)
+        holder.isReleasedWhenClosed = false
+        holder.contentView = view
+        await t.pause(150)
+        @MainActor func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+        let choices = all(view).compactMap { $0 as? NSSegmentedControl }
+        t.equal(choices.count, 4, "mode, font, line spacing and page width")
+        for c in choices {
+            let place = c.convert(c.alignmentRect(forFrame: c.bounds), to: view)
+            t.expect(abs(place.width - SettingsView.controlWidth) <= 2 && abs(place.maxX - 638) <= 2, "\(c.label(forSegment: 0) ?? ""): \(place)")
+        }
+    },
 ]
 
 /// Spec 4 (Layout).
@@ -660,6 +675,45 @@ private func near(_ pixel: NSColor?, _ color: NSColor) -> Bool {
             t.expect(changed.count > 40, "\(id) shows a label")
             if id.hasPrefix("sidebar") { t.expect(CGFloat(changed.last ?? 0) / CGFloat(scale) < t.w.sidebarWidth, "\(id): inside the sidebar") }
         }
+    },
+    test("Layout", "tabs can be dragged to another place") { t in
+        for name in ["Alpha", "Beta", "A longer name", "Delta"] { try t.put(name + ".md", name); t.w.open(name, newTab: true, focus: nil) }
+        // In a window without a title bar, where clicks made by a test arrive.
+        let bar = NSWindow(contentRect: NSRect(x: -20000, y: 0, width: 700, height: 38), styleMask: [.borderless], backing: .buffered, defer: false)
+        bar.contentView = NSHostingView(rootView: TabBar(tips: Tips(), theme: t.w.settings.theme).environmentObject(t.w).environmentObject(t.w.settings).frame(width: 700, height: 38))
+        bar.orderFrontRegardless()
+        defer { bar.orderOut(nil) }
+        await t.pause(300)
+        @MainActor func order() -> [String] { t.w.tabs.map(\.path) }
+        @MainActor func widths() -> [CGFloat] { t.w.tabs.map { TabWidths.full($0.path, on: $0.id == t.w.activeID) } }
+        @MainActor func snap(_ name: String) {
+            let view = bar.contentView!
+            if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) { view.cacheDisplay(in: view.bounds, to: rep); t.save(rep, name) }
+        }
+        /// Presses on a tab, `from` points from its left edge, drags it by `by`, and lets go.
+        @MainActor func drag(_ i: Int, by: CGFloat, from: CGFloat = 15, during: (() -> Void)? = nil) async {
+            let x = 8 + TabWidths.left(i, widths()) + from
+            @MainActor func send(_ type: NSEvent.EventType, _ x: CGFloat) async {
+                bar.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 19), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: bar.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+                await t.pause(20)
+            }
+            await send(.leftMouseDown, x)
+            if by != 0 { for step in 1...10 { await send(.leftMouseDragged, x + by * CGFloat(step) / 10) }; await t.pause(200) }
+            during?()
+            await send(.leftMouseUp, x + by); await t.pause(300)
+        }
+        await drag(0, by: TabWidths.jump(of: 0, to: 2, widths()) - 5) { t.equal(order(), ["Alpha", "Beta", "A longer name", "Delta"], "until it is let go"); snap("tabs-dragging") }
+        snap("tabs-dragged")
+        t.equal(order(), ["Beta", "A longer name", "Alpha", "Delta"]); t.equal(t.w.activeTab?.path, "Delta", "dragging doesn't open another note")
+        await drag(3, by: -900); t.equal(order(), ["Delta", "Beta", "A longer name", "Alpha"], "past the end is the end"); t.equal(t.w.activeTab?.path, "Delta")
+        await drag(1, by: 12); t.equal(order(), ["Delta", "Beta", "A longer name", "Alpha"], "a little is not enough")
+        await drag(1, by: 150, from: widths()[1] - 12); t.equal(order(), ["Delta", "Beta", "A longer name", "Alpha"], "not by the close button")
+        await drag(2, by: 0); t.equal(t.w.activeTab?.path, "A longer name", "a click still opens one")
+        await drag(2, by: -200, from: widths()[2] - 12); t.equal(order(), ["Delta", "Beta", "A longer name", "Alpha"], "nor by the open tab's, which shows")
+        await drag(2, by: 0, from: widths()[2] - 12); t.equal(order(), ["Delta", "Beta", "Alpha"], "a click on it closes the tab")
+        await t.quit(); t.launch(); t.equal(order(), ["Delta", "Beta", "Alpha"], "the order is remembered")
+        let w: [CGFloat] = [100, 50, 80]
+        t.equal([-10, 20, 30, 60, 200].map { TabWidths.place(of: 0, at: $0, w) }, [0, 0, 1, 1, 2]); t.equal([0, 60, 140].map { TabWidths.place(of: 2, at: $0, w) }, [0, 1, 2])
     },
     test("Layout", "each tab keeps its own text, cursor and undo") { t in
         let a = try await t.open("A", "aa"), b = try await t.open("B", "bb")

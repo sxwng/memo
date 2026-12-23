@@ -263,6 +263,14 @@ final class Workspace: ObservableObject {
         if saving { editor.flush { editor.close() } } else { editor.close() }
         remember()
     }
+    /// Puts a tab in another place in the row. Which one is open stays the same.
+    func moveTab(_ id: UUID, to place: Int) {
+        guard let i = tabs.firstIndex(where: { $0.id == id }), i != place, tabs.indices.contains(place) else { return }
+        var order = tabs
+        order.insert(order.remove(at: i), at: place)
+        tabs = order
+        remember()
+    }
     private func step(_ by: Int) {
         guard let i = tabs.firstIndex(where: { $0.id == activeID }) else { return }
         activate(tabs[(i + by + tabs.count) % tabs.count].id)

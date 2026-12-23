@@ -88,6 +88,13 @@ struct TabBar: View {
     @EnvironmentObject var workspace: Workspace
     @ObservedObject var tips: Tips
     var theme: Theme
+    /// The tab being dragged, and where its left edge is in the row.
+    private struct Drag: Equatable { var id: UUID, left: CGFloat }
+    @State private var drag: Drag?
+    /// Turns false by itself, also when a drag ends without being let go.
+    @GestureState private var dragging = false
+    /// The tab that was let go, and how far it still has to go to its place.
+    @State private var settling: Drag?
 
     var body: some View {
         HStack(spacing: 4) {
@@ -96,15 +103,31 @@ struct TabBar: View {
                 let room = max(0, space.size.width - 28) // beside the + button
                 let full = workspace.tabs.map { TabWidths.full(Ref.note($0.path).name, on: $0.id == workspace.activeID) }
                 let widths = TabWidths.fit(full, active: workspace.tabs.firstIndex { $0.id == workspace.activeID }, in: room)
+                let moved = drag.flatMap { drag in workspace.tabs.firstIndex { $0.id == drag.id } }
+                let target = moved.map { TabWidths.place(of: $0, at: drag!.left, widths) }
                 HStack(spacing: TabWidths.gap) {
                     ScrollViewReader { scroll in
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: TabWidths.gap) {
-                                ForEach(Array(zip(workspace.tabs, zip(widths, full))), id: \.0.id) { tab, width in
-                                    TabButton(tab: tab, narrow: width.0 < width.1, theme: theme).frame(width: width.0).id(tab.id)
+                                ForEach(Array(zip(workspace.tabs, zip(widths, full)).enumerated()), id: \.1.0.id) { i, item in
+                                    let (tab, width) = item, lifted = i == moved
+                                    let shift = lifted ? drag!.left - TabWidths.left(i, widths) : TabWidths.shift(of: i, from: moved, to: target, widths)
+                                    TabButton(tab: tab, narrow: width.0 < width.1, lifted: lifted, theme: theme).frame(width: width.0)
+                                        .offset(x: shift + (settling?.id == tab.id ? settling!.left : 0))
+                                        // The others make room smoothly. Once the tab is let go they are in their new places already.
+                                        .animation(moved == nil || lifted ? nil : .easeOut(duration: 0.15), value: shift)
+                                        .zIndex(lifted || settling?.id == tab.id ? 1 : 0)
+                                        .simultaneousGesture(moving(tab, widths))
+                                        .id(tab.id)
                                 }
                             }
+                            .coordinateSpace(name: "tabs")
+                            // The row is in the window's title bar, where dragging would move the window.
+                            .onHover { workspace.window?.isMovable = !$0 }
+                            .onDisappear { workspace.window?.isMovable = true }
                         }
+                        // In a row that scrolls, the places beside the dragged tab come into view.
+                        .onChange(of: target) { if let target, let moved { withAnimation(.easeOut(duration: 0.15)) { scroll.scrollTo(workspace.tabs[target == moved ? moved : min(max(0, target + (target < moved ? -1 : 1)), widths.count - 1)].id) } } }
                         .frame(width: min(room, TabWidths.total(widths)))
                         .onChange(of: [workspace.activeID.map(\.uuidString) ?? "", "\(widths)", "\(room)"]) { if let id = workspace.activeID { scroll.scrollTo(id) } }
                     }
@@ -116,6 +139,29 @@ struct TabBar: View {
         .background(theme.side)
         .ruled(.bottom, theme)
         .tipLabels(tips, theme)
+        .onChange(of: dragging) { if !dragging { drag = nil } }
+    }
+
+    private func moving(_ tab: Workspace.Tab, _ widths: [CGFloat]) -> some Gesture {
+        DragGesture(minimumDistance: 5, coordinateSpace: .named("tabs"))
+            .updating($dragging) { _, on, _ in on = true }
+            .onChanged { value in
+                guard let i = workspace.tabs.firstIndex(where: { $0.id == tab.id }), widths.indices.contains(i) else { return }
+                if drag == nil {
+                    // Not by its close button, which would close it when it is let go.
+                    guard value.startLocation.x < TabWidths.left(i, widths) + widths[i] - 21 else { return }
+                    settling = nil
+                }
+                drag = Drag(id: tab.id, left: min(max(0, TabWidths.left(i, widths) + value.location.x - value.startLocation.x), TabWidths.total(widths) - widths[i]))
+            }
+            .onEnded { _ in
+                guard let last = drag, let i = workspace.tabs.firstIndex(where: { $0.id == last.id }), widths.indices.contains(i) else { drag = nil; return }
+                let target = TabWidths.place(of: i, at: last.left, widths)
+                drag = nil
+                workspace.moveTab(last.id, to: target)
+                settling = Drag(id: last.id, left: last.left - TabWidths.left(i, widths) - TabWidths.jump(of: i, to: target, widths))
+                DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.15)) { settling?.left = 0 } }
+            }
     }
 }
 
@@ -129,6 +175,23 @@ enum TabWidths {
         return min(most, ceil(text) + 1 + 37) // and the space around it and the close button
     }
     static func total(_ widths: [CGFloat]) -> CGFloat { widths.reduce(0, +) + gap * CGFloat(max(0, widths.count - 1)) }
+
+    /// Where a tab's left edge is in the row.
+    static func left(_ i: Int, _ widths: [CGFloat]) -> CGFloat { widths.prefix(i).reduce(0) { $0 + $1 + gap } }
+    /// How far tab `i` goes when it moves to place `target`.
+    static func jump(of i: Int, to target: Int, _ widths: [CGFloat]) -> CGFloat {
+        target > i ? widths[(i + 1)...target].reduce(0) { $0 + $1 + gap } : -widths[target..<i].reduce(0) { $0 + $1 + gap }
+    }
+    /// The place nearest to where tab `i` was dragged, by its left edge.
+    static func place(of i: Int, at x: CGFloat, _ widths: [CGFloat]) -> Int {
+        let start = left(i, widths)
+        return widths.indices.min { abs(start + jump(of: i, to: $0, widths) - x) < abs(start + jump(of: i, to: $1, widths) - x) } ?? i
+    }
+    /// How far tab `i` moves aside while another is dragged from one place to another.
+    static func shift(of i: Int, from: Int?, to: Int?, _ widths: [CGFloat]) -> CGFloat {
+        guard let from, let to, i != from else { return 0 }
+        return i > from && i <= to ? -(widths[from] + gap) : i < from && i >= to ? widths[from] + gap : 0
+    }
 
     static func fit(_ full: [CGFloat], active: Int?, in room: CGFloat) -> [CGFloat] {
         guard total(full) > room else { return full }
@@ -149,6 +212,8 @@ struct TabButton: View {
     var tab: Workspace.Tab
     /// Smaller than its name needs: the name has all the room until the pointer is there and the close button shows.
     var narrow = false
+    /// While it is dragged it is drawn above the others.
+    var lifted = false
     var theme: Theme
     @State private var hovering = false
 
@@ -164,8 +229,8 @@ struct TabButton: View {
             }
         }
         .padding(.leading, narrow ? 8 : 11).padding(.trailing, 5).frame(height: 27)
-        .background(on ? theme.page : hovering ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(theme.line, lineWidth: on ? 1 : 0))
+        .background(on ? theme.page : hovering || lifted ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(theme.line, lineWidth: on || lifted ? 1 : 0))
         .background(OpenTabPlace(workspace: workspace, on: on))
         .contentShape(Rectangle()).onTapGesture { workspace.activate(tab.id) }.onHover { hovering = $0 }
         .popover(isPresented: Binding(get: { workspace.exporting?.tab == tab.id }, set: { if !$0, workspace.exporting?.tab == tab.id { workspace.cancelExport() } }), arrowEdge: .bottom) {

@@ -21,6 +21,8 @@ struct SettingsView: View {
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var settings: SettingsStore
     @State var page = Page.appearance
+    /// Every control in Appearance.
+    static let controlWidth: CGFloat = 260
 
     var body: some View {
         let theme = settings.theme
@@ -50,13 +52,13 @@ struct SettingsView: View {
         switch page {
         case .appearance:
             form {
-                row("Mode") { picker(\.appearance, [(.system, "Match this Mac"), (.light, "Light"), (.dark, "Dark")]) }
-                row("Accent color") { AccentSlider(label: "Accent color", theme: theme, hex: $settings.value.accent).frame(width: 260) }
+                row("Mode") { wide(\.appearance, [(.system, "Match this Mac"), (.light, "Light"), (.dark, "Dark")]) }
+                row("Accent color") { AccentSlider(label: "Accent color", theme: theme, hex: $settings.value.accent).frame(width: Self.controlWidth) }
                 Divider()
-                row("Font") { picker(\.font, [(.system, "System"), (.serif, "Serif"), (.rounded, "Rounded")]) }
-                row("Text size") { TextSizeSlider(size: $settings.value.fontSize) }
-                row("Line spacing") { picker(\.lineSpacing, [(.compact, "Compact"), (.normal, "Normal"), (.relaxed, "Relaxed")]) }
-                row("Page width") { picker(\.pageWidth, [(.narrow, "Narrow"), (.normal, "Normal"), (.wide, "Wide"), (.full, "Full")]) }
+                row("Font") { wide(\.font, [(.system, "System"), (.serif, "Serif"), (.rounded, "Rounded")]) }
+                row("Text size") { TextSizeSlider(size: $settings.value.fontSize, width: Self.controlWidth) }
+                row("Line spacing") { wide(\.lineSpacing, [(.compact, "Compact"), (.normal, "Normal"), (.relaxed, "Relaxed")]) }
+                row("Page width") { wide(\.pageWidth, [(.narrow, "Narrow"), (.normal, "Normal"), (.wide, "Wide"), (.full, "Full")]) }
                 Text("PDFs use this font and line spacing too. Full uses the whole window.").note(theme)
             }
         case .editor:
@@ -158,9 +160,16 @@ struct SettingsView: View {
         SettingRow(label, control: content)
     }
     private func picker<T: Hashable>(_ path: WritableKeyPath<Settings, T>, _ choices: [(T, String)]) -> some View {
+        segments(path, choices).fixedSize()
+    }
+    /// As wide as the sliders beside it.
+    private func wide<T: Hashable>(_ path: WritableKeyPath<Settings, T>, _ choices: [(T, String)]) -> some View {
+        segments(path, choices).frame(width: Self.controlWidth)
+    }
+    private func segments<T: Hashable>(_ path: WritableKeyPath<Settings, T>, _ choices: [(T, String)]) -> some View {
         Picker("", selection: $settings.value[dynamicMember: path]) {
             ForEach(choices, id: \.0) { Text($0.1).tag($0.0) }
-        }.pickerStyle(.segmented).labelsHidden().fixedSize()
+        }.pickerStyle(.segmented).labelsHidden()
     }
     private func toggle(_ label: String, _ path: WritableKeyPath<Settings, Bool>, _ note: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 3) {
