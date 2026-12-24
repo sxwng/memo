@@ -12,7 +12,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import MemoShared
 
-let version = "1.0.0"
+let version = "1.1.0"
 /// Protocol versions with the initialize handshake that this understands, newest first.
 let protocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 
@@ -26,6 +26,20 @@ do {
 }
 
 let files = FileManager.default
+
+// MARK: staying up to date
+
+/// The Claude app keeps a copy of this program, which stays as it was when Memo gets a newer one. So the copy becomes the one in
+/// the Memo app, before anything is read: the Claude app notices nothing. Where there is none, the copy does the work itself.
+func handOver() {
+    guard let own = Bundle.main.executablePath, !ClaudeFiles.isInApp(own) else { return }
+    let usual = home.path == ClaudeFiles.standardHome.path ? ClaudeFiles.usualConnectors : [] // not in a test
+    for path in [ConnectorSettings.load(home)?.connector].compactMap({ $0 }) + usual where ClaudeFiles.isInApp(path) && files.isExecutableFile(atPath: path) {
+        var arguments = ([path] + CommandLine.arguments.dropFirst()).map { strdup($0) } + [nil]
+        execv(path, &arguments) // only comes back if it couldn't be started
+    }
+}
+handOver()
 
 // MARK: the notes
 

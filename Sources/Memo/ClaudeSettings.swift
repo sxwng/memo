@@ -76,6 +76,15 @@ struct ClaudeSettings: View {
                 }
                 if !compact { SettingRow("Claude can read my notes") { access(root).labelsHidden() } }
                 Text(lastRead).note(theme).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("claude-last-read")
+                if link.outdated {
+                    HStack(alignment: .top) {
+                        Text(link.waiting ? "Finish in Claude, in the window it opened."
+                             : "Claude has an older copy of Memo's connector. Update it once, and from then on it updates along with Memo.")
+                            .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button("Update…") { act { try link.connect() } }.controlSize(.small)
+                    }
+                }
                 if restart || (link.install == .config && link.activity.started == nil) {
                     HStack {
                         Text("Quit and reopen Claude so it finds Memo.").font(.system(size: 12))

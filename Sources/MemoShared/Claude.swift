@@ -19,6 +19,12 @@ public enum ClaudeFiles {
     }
     public static func settingsFile(_ home: URL) -> URL { home.appendingPathComponent("connector.json") }
     public static func activityFile(_ home: URL) -> URL { home.appendingPathComponent("activity.json") }
+    /// Whether a program is a Memo app's own connector, and not the copy that the Claude app keeps.
+    public static func isInApp(_ connector: String) -> Bool { connector.hasPrefix("/") && connector.hasSuffix(".app/Contents/MacOS/memo-connector") }
+    /// Where Memo is usually installed, for when it hasn't said where it is.
+    public static var usualConnectors: [String] {
+        ["", FileManager.default.homeDirectoryForCurrentUser.path].map { $0 + "/Applications/Memo.app/Contents/MacOS/memo-connector" }
+    }
     public static var standardNotes: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Memos", isDirectory: true)
     }
@@ -29,7 +35,9 @@ public struct ConnectorSettings: Codable, Equatable {
     public var notesFolder: String
     /// Off when the person turned Claude's access off in Memo's Settings.
     public var access: Bool
-    public init(notesFolder: String, access: Bool) { self.notesFolder = notesFolder; self.access = access }
+    /// Memo's own connector, which is as new as Memo. The copy that the Claude app keeps hands over to it.
+    public var connector: String?
+    public init(notesFolder: String, access: Bool, connector: String? = nil) { self.notesFolder = notesFolder; self.access = access; self.connector = connector }
 
     public static func load(_ home: URL) -> ConnectorSettings? {
         (try? Data(contentsOf: ClaudeFiles.settingsFile(home))).flatMap { try? JSONDecoder().decode(ConnectorSettings.self, from: $0) }

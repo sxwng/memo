@@ -227,6 +227,55 @@ import MemoShared
         t.expect(ClaudeLink.shared.activity.summary(time: time)?.hasPrefix("Claude last read your notes today at") == true, "Settings reads what the connector wrote")
         t.equal(ClaudeLink.projectInstructions(for: "MATH 1010"), "My notes for this are in Memo, in the folder “MATH 1010”. Before answering, use the Memo connector to look at that folder and read the notes that bear on my question.")
     },
+    test("Claude", "the Claude app's copy of the connector hands over to the one in Memo, and works without it") { t in
+        let link = ClaudeLink.shared, files = FileManager.default
+        try t.put("Math/N.md", "limits")
+        guard let own = link.connector else { throw TestFailure(message: "the connector isn't in the app") }
+        t.equal(ConnectorSettings.load(link.home)?.connector, own.path, "Memo says where its connector is")
+        let copy = t.folder.appendingPathComponent("Claude's copy/memo-connector")
+        try files.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true); try files.copyItem(at: own, to: copy)
+        // A newer Memo, whose connector writes down how it was started and then does its work.
+        let newer = t.folder.appendingPathComponent("New/Memo.app/Contents/MacOS/memo-connector"), seen = t.folder.appendingPathComponent("seen.txt")
+        try files.createDirectory(at: newer.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "#!/bin/sh\necho \"$@\" >> '\(seen.path)'\nexec '\(own.path)' \"$@\"\n".write(to: newer, atomically: true, encoding: .utf8)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: newer.path)
+        @MainActor func tell(_ connector: String?) throws { try ConnectorSettings(notesFolder: t.root.path, access: true, connector: connector).save(link.home) }
+        @MainActor func answers(_ program: URL) async throws -> Bool {
+            let got = try await ConnectorRun(program: program, home: link.home).send([["method": "initialize", "params": ["protocolVersion": "2025-11-25"]], ["method": "notifications/initialized"], ConnectorRun.call("read_note", ["path": "Math/N"])])
+            return got[0] != nil && ConnectorRun.text(got[2]).text.contains("limits")
+        }
+        func runs() -> Int { ((try? String(contentsOf: seen, encoding: .utf8)) ?? "").split(separator: "\n").count }
+        try tell(newer.path)
+        t.expect(try await answers(copy), "every message gets its answer from the newer one"); t.equal(runs(), 1)
+        t.equal(try String(contentsOf: seen, encoding: .utf8), "--home \(link.home.path)\n", "started in the same way")
+        t.expect(try await answers(own), "Memo's own doesn't hand over"); t.equal(runs(), 1)
+        // Memo is gone, was never there, can't be started, or something else is named: the copy does it.
+        let broken = t.folder.appendingPathComponent("Broken/Memo.app/Contents/MacOS/memo-connector")
+        try files.createDirectory(at: broken.deletingLastPathComponent(), withIntermediateDirectories: true); try Data([0xCF, 0xFA, 0xED, 0xFE, 1, 2]).write(to: broken)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: broken.path)
+        for place in [t.folder.path + "/Gone/Memo.app/Contents/MacOS/memo-connector", nil, broken.path, "/bin/echo", "relative.app/Contents/MacOS/memo-connector", ""] {
+            try tell(place); t.expect(try await answers(copy), "without Memo's: \(place ?? "nothing")")
+        }
+        t.equal(runs(), 1)
+        // Turning reading off and on, or opening another folder, keeps where Memo is.
+        link.setAccess(false, root: t.root); t.equal(ConnectorSettings.load(link.home)?.connector, own.path)
+        link.connector = URL(fileURLWithPath: "/private/var/folders/x/AppTranslocation/y/d/Memo.app/Contents/MacOS/memo-connector")
+        link.useNotes(t.root); t.equal(ConnectorSettings.load(link.home)?.connector, nil, "not a place that is gone later"); t.equal(ConnectorSettings.load(link.home)?.access, false)
+        link.connector = own; link.setAccess(true, root: t.root)
+        // One from before says so in Settings, until Claude has the new one.
+        let installed = link.extensionsFolder.appendingPathComponent("local.mcpb.memo.memo-notes/manifest.json")
+        try files.createDirectory(at: installed.deletingLastPathComponent(), withIntermediateDirectories: true)
+        @MainActor func install(_ version: String) throws { try Data(#"{"name": "memo-notes", "version": "\#(version)"}"#.utf8).write(to: installed); link.refresh() }
+        try install("1.0.0"); t.expect(link.install == .app && link.outdated, "an older one")
+        link.waiting = true; link.refresh(); t.expect(link.waiting, "still waiting for the new one")
+        t.w.showSettings = false
+        let view = NSHostingView(rootView: ClaudeSettings(library: t.library, theme: t.w.settings.theme).environmentObject(t.w).padding(22).frame(width: 446, height: 420, alignment: .top).background(t.w.settings.theme.page))
+        link.waiting = false; view.frame = NSRect(x: 0, y: 0, width: 446, height: 420); view.layoutSubtreeIfNeeded(); await t.pause(200)
+        if let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) { view.cacheDisplay(in: view.bounds, to: picture); t.save(picture, "claude-update") }
+        link.waiting = true
+        try install(ClaudeLink.extensionVersion); t.expect(link.install == .app && !link.outdated && !link.waiting, "the new one")
+        try install("1.10.0"); t.expect(!link.outdated, "versions are numbers")
+    },
     test("Claude", "connecting: the file the Claude app installs, or its settings file with a backup, and disconnecting") { t in
         let link = ClaudeLink.shared, files = FileManager.default
         var given: [URL] = []

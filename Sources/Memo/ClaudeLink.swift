@@ -15,6 +15,9 @@ final class ClaudeLink: ObservableObject {
     }
     static let claudeID = "com.anthropic.claudefordesktop"
     static let extensionName = "memo-notes"
+    /// Raised only when people have to install the extension again. Since 1.1.0 it runs the connector in the Memo app, so
+    /// that changes to the connector need no new one.
+    static let extensionVersion = "1.1.0"
 
     let home: URL
     /// The Claude app's folder of settings. The tests use a folder of their own.
@@ -26,10 +29,12 @@ final class ClaudeLink: ObservableObject {
     var connector: URL? = Bundle.main.url(forAuxiliaryExecutable: "memo-connector")
 
     @Published private(set) var install = Install.none
+    /// The Claude app has an extension from before it kept itself up to date.
+    @Published private(set) var outdated = false
     @Published private(set) var activity = ClaudeActivity()
     @Published private(set) var access = true
     @Published private(set) var claudeApp: URL?
-    /// Set after "Connect to Claude", until Claude has it.
+    /// Set after "Connect to Claude" or "Update", until Claude has it.
     @Published var waiting = false
 
     init(home: URL) { self.home = home }
@@ -52,31 +57,37 @@ final class ClaudeLink: ObservableObject {
     func refresh() {
         claudeApp = findClaude()
         let now = detect()
-        if install != now { install = now }
-        if install != .none { waiting = false }
+        if install != now.install { install = now.install }
+        if outdated != now.outdated { outdated = now.outdated }
+        if install != .none, !outdated { waiting = false }
         let read = ClaudeActivity.load(home)
         if read != activity { activity = read }
         let on = ConnectorSettings.load(home)?.access ?? true
         if on != access { access = on }
     }
 
-    private func detect() -> Install {
+    private func detect() -> (install: Install, outdated: Bool) {
         let files = FileManager.default
         for folder in (try? files.contentsOfDirectory(at: extensionsFolder, includingPropertiesForKeys: nil)) ?? [] {
             let manifest = folder.appendingPathComponent("manifest.json")
             if let data = try? Data(contentsOf: manifest), let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               json["name"] as? String == Self.extensionName { return .app }
+               json["name"] as? String == Self.extensionName {
+                return (.app, (json["version"] as? String ?? "0").compare(Self.extensionVersion, options: .numeric) == .orderedAscending)
+            }
         }
-        return isInConfig ? .config : .none
+        return (isInConfig ? .config : .none, false)
     }
 
-    /// Tells the connector where the notes are. Done whenever Memo opens a notes folder.
-    func useNotes(_ root: URL) {
-        let settings = ConnectorSettings(notesFolder: root.standardizedFileURL.path, access: ConnectorSettings.load(home)?.access ?? true)
+    /// Tells the connector where the notes are, and the Claude app's copy of it where Memo is. Done whenever Memo opens a notes folder.
+    func useNotes(_ root: URL) { tell(root, access: ConnectorSettings.load(home)?.access ?? true) }
+    private func tell(_ root: URL, access: Bool) {
+        // Not a place that is gone later: a disk image, or where macOS runs an app that was just downloaded.
+        let place = connector.flatMap { $0.path.hasPrefix("/Volumes/") || $0.path.contains("/AppTranslocation/") ? nil : $0.path }
+        let settings = ConnectorSettings(notesFolder: root.standardizedFileURL.path, access: access, connector: place)
         if ConnectorSettings.load(home) != settings { try? settings.save(home) }
     }
     func setAccess(_ on: Bool, root: URL) {
-        try? ConnectorSettings(notesFolder: root.standardizedFileURL.path, access: on).save(home)
+        tell(root, access: on)
         refresh()
     }
 
@@ -99,7 +110,7 @@ final class ClaudeLink: ObservableObject {
             "manifest_version": "0.3",
             "name": Self.extensionName,
             "display_name": "Memo",
-            "version": "1.0.0",
+            "version": Self.extensionVersion,
             "description": "Lets Claude read your Memo notes when they help answer a question. It can't change them, and it can't see folders you made Secret in Memo.",
             "long_description": "Claude can find a folder by name (such as a course, “MATH 1010”), list its notes with their headings, read the notes that matter, and search all notes. Graphs and diagrams come with their pictures. Turn it off, or make folders Secret, in Memo → Settings → Claude.",
             "author": ["name": "Memo"],
