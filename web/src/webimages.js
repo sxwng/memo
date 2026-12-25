@@ -39,7 +39,7 @@ export const versionOf = (path) => versions.get(nameOf(path)) || 0;
 export function boxHTML(src, live) {
   const address = plain(src), site = siteOf(address), state = states.get("save " + address);
   const text = state?.problem ?? (state ? `Saving the image from ${site}…` : `Image from ${site}`);
-  const button = live && !state?.busy ? ` <button type="button" data-save="${escapeHTML(address)}" title="Gets the image from ${escapeHTML(site)} and keeps it in imgs">${state ? "Try Again" : "Save a Copy"}</button>` : "";
+  const button = live && !state?.busy ? ` <button type="button" data-save="${escapeHTML(address)}" title="Gets the image from ${escapeHTML(site)} and keeps it in Memo's image storage">${state ? "Try Again" : "Save a Copy"}</button>` : "";
   return `<span class="md-image-web" title="${escapeHTML(address)}">${escapeHTML(text)}${button}</span>`;
 }
 /** The line above a saved image: where it is from, and Refresh. */

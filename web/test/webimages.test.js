@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { EditorState } from "@codemirror/state";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { memoMarkdown, counts } from "../src/syntax.js";
@@ -66,4 +67,14 @@ test("refreshing into another type of image leads to the new file", () => {
   const text = '![b|300](imgs/a.png "Chart https://a.com/x")';
   assert.deepEqual(saved(text, { src: "imgs/a.png", url: "https://a.com/x", address: "imgs/n_img2.jpg" }, imageRefreshed), [true, '![b|300](imgs/n_img2.jpg "Chart https://a.com/x")']);
   assert.deepEqual(saved(text, { src: "imgs/a.png", url: "https://a.com/x" }, imageRefreshed), [false, text], "of the same type, the note stays as it is");
+});
+
+test("people read about Memo's image storage, and its folder's name only once, where the Welcome note explains it", () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+  assert.equal(read("../src/welcome.md").split("imgs").length, 2);
+  assert.match(read("../src/welcome.md"), /stored in `\/imgs`, Memo's centralized image storage/);
+  // Texts in the app's own code: a word in quotes beside others, not a path or a name by itself.
+  const texts = (source) => source.split("\n").filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line) && /["`>][^"`]*\s(in|to|outside|called)\s+“?imgs\b/i.test(line));
+  for (const file of ["SettingsView", "Sidebar", "Workspace", "Library", "ImageOffer", "Setup", "ClaudeSettings", "WebImages"]) assert.deepEqual(texts(read(`../../Sources/Memo/${file}.swift`)), [], file);
+  assert.deepEqual(texts(read("../src/webimages.js")), []);
 });

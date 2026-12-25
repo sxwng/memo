@@ -34,7 +34,7 @@ The book at the right end of the bar above lists the terms this note uses and wh
 
 Drag a PDF onto a note, such as a lecture's slides, and it opens beside it. Headings that are also in the PDF get an icon that goes to their page, and pencils beside the pages go back to your notes. If a page is wrong, open the right one and choose it on the icon's card. Memo keeps the PDFs of each subject together in a folder called `docs`, and they only link to notes of that subject.
 
-Paste or drag in an image and it is saved in the `imgs` folder. One you add by its web address is copied there too, and Refresh above it gets the newest version from its site.
+Paste or drag in an image and it is stored in `/imgs`, Memo's centralized image storage. One you add by its web address is copied there too, and Refresh above it gets the newest version from its site.
 
 When you are done with a note or folder, right-click it and choose Archive. It leaves the sidebar, but nothing is erased: Search still finds it, and it can be put back.
 

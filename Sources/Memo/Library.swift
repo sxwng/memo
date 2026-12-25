@@ -43,7 +43,7 @@ struct Sorting: Equatable {
 /// (settings, folder colors, open tabs) is in the hidden .memo folder inside it.
 final class Library: ObservableObject {
     static let imageFolder = "imgs"
-    /// What messages call that folder.
+    /// What everything people read calls that folder. Only the Welcome note gives its name, once, to say what it is.
     static let imageStorage = "Memo's image storage"
     let root: URL
     @Published private(set) var items: [Item] = [] { didSet { documents = Set(all.filter { $0.ref.kind == .document }.map(\.ref.path)) } }
@@ -228,7 +228,7 @@ final class Library: ObservableObject {
         guard !name.contains("/"), !name.contains(":") else { throw MemoError("Names can't contain / or : because macOS uses them in file paths.") }
         guard !name.hasPrefix(".") else { throw MemoError("Names can't start with a period, because macOS hides those files.") }
         guard name.utf8.count <= 240 else { throw MemoError("That name is too long.") }
-        if folder.isEmpty, kind == .folder, name.folded == Self.imageFolder { throw MemoError("“imgs” is where Memo keeps images. Please pick another name.") }
+        if folder.isEmpty, kind == .folder, name.folded == Self.imageFolder { throw MemoError("\(Self.imageStorage) already uses that name. Please pick another one.") }
         return name
     }
     private func requireFree(_ ref: Ref, except old: Ref? = nil) throws {
