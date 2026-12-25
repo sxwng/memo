@@ -1,5 +1,6 @@
 #if MEMO_TESTS
 import AppKit
+import SwiftUI
 
 private func picture(_ url: URL) -> NSBitmapImageRep? { (try? Data(contentsOf: url)).flatMap { NSBitmapImageRep(data: $0) } }
 /// Whether a picture has something drawn on it besides white.
@@ -175,6 +176,13 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
         t.w.openWelcome()
         t.equal(t.library.notes.filter { $0.hasPrefix("Welcome") }, ["Welcome to Memo"])
         t.equal(NSApp.mainMenu?.items.last?.submenu?.items.map(\.title), ["Welcome Note", "Set Up Memo…"], "the Help menu")
+    },
+    test("Setup", "Back and Continue are the same size on every page") { t in
+        let theme = t.w.settings.theme
+        let back = NSHostingView(rootView: Button {} label: { SetupButtonLabel("Back") }.buttonStyle(OutlineButton(theme: theme))).fittingSize
+        for title in ["Continue", "Start Writing"] {
+            t.equal(NSHostingView(rootView: Button {} label: { SetupButtonLabel(title) }.buttonStyle(AccentButton(theme: theme))).fittingSize, back, title)
+        }
     },
     test("Setup", "the Claude page lists folders only when there are some") { t in
         @MainActor func page(compact: Bool) -> ClaudeSettings { ClaudeSettings(library: t.library, theme: t.w.settings.theme, compact: compact) }

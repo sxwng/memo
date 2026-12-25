@@ -138,9 +138,10 @@ private struct SetupPages: View {
                     }
                 }.accessibilityLabel("Step \(model.page + 1) of \(SetupModel.pages.count)")
                 Spacer()
-                if model.page > 0 { Button("Back") { model.back() }.disabled(model.working) }
-                Button(model.page == SetupModel.pages.count - 1 ? "Start Writing" : model.page == 0 && model.plan != .same ? (model.plan == .move ? "Move and Continue" : "Use This Folder") : "Continue") { model.next() }
-                    .buttonStyle(AccentButton(theme: theme)).keyboardShortcut(.defaultAction).disabled(model.working)
+                if model.page > 0 { Button { model.back() } label: { SetupButtonLabel("Back") }.buttonStyle(OutlineButton(theme: theme)).disabled(model.working) }
+                Button { model.next() } label: {
+                    SetupButtonLabel(model.page == SetupModel.pages.count - 1 ? "Start Writing" : model.page == 0 && model.plan != .same ? (model.plan == .move ? "Move and Continue" : "Use This Folder") : "Continue")
+                }.buttonStyle(AccentButton(theme: theme)).keyboardShortcut(.defaultAction).disabled(model.working)
             }
             .padding(.horizontal, 24).padding(.vertical, 16)
             .ruled(.top, theme)
@@ -246,6 +247,14 @@ private struct SetupPages: View {
             Toggle("", isOn: $settings.value[dynamicMember: path]).toggleStyle(.switch).controlSize(.small).labelsHidden()
         }
     }
+}
+
+/// The words on Back and Continue: equally wide on every page, so only color tells the two apart. The longer words
+/// on the first page, where there is no Back, may take more room.
+struct SetupButtonLabel: View {
+    var title: String
+    init(_ title: String) { self.title = title }
+    var body: some View { Text(title).lineLimit(1).frame(minWidth: 90) }
 }
 
 private struct SetupHeading: View {
