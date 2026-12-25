@@ -8,6 +8,8 @@ struct Notice: Identifiable {
     let id = UUID()
     var text: String
     var action: (label: String, run: () -> Void)?
+    /// Called when the person closes it with the ×.
+    var dismissed: (() -> Void)?
 }
 
 /// The window's state: open tabs, the sidebar, and every action the menus and buttons carry out.
@@ -24,6 +26,7 @@ final class Workspace: ObservableObject {
         var panel: String?; var panelWidth: Int?; var panelSort: String?, panelSortAll: String?
         var notesOpen: Bool?; var outlineOpen: Bool?; var outlineHeight: Double?
         var pdfFolder: String?, documentShare: Double?
+        var imageFolders: [String]?
     }
 
     let library: Library
@@ -36,6 +39,9 @@ final class Workspace: ObservableObject {
     let documentSearch = DocumentSearch()
     private var watching: AnyCancellable?
     private var filing: Filing?
+    private var imageOffer: ImageOffer?
+    /// The folders whose images stay where they are, because the person said so: see ImageOffer.
+    var settledImages: Set<String> = [] { didSet { if settledImages != oldValue { remember() } } }
     let resources: URL
     @Published private(set) var tabs: [Tab] = []
     @Published private(set) var activeID: UUID? { didSet { if activeID != oldValue { history = nil; showsLinkedFrom = false; cancelExport(); documentSearch.bar = false; documentSearch.look(for: .init()); DispatchQueue.main.async { [weak self] in self?.active?.sendViewed(); self?.active?.findAgain() } } } }
@@ -86,7 +92,7 @@ final class Workspace: ObservableObject {
     weak var openTabPlace: NSView?
     /// Which button of the formatting bar has its label showing.
     let tips = Tips()
-    @Published var notice: Notice?
+    @Published var notice: Notice? { didSet { if notice == nil, oldValue != nil { imageOffer?.look() } } }
     /// Raised to put the cursor in the search box.
     @Published var searchFocus = 0
     private(set) var editors: [UUID: EditorController] = [:]
@@ -118,6 +124,7 @@ final class Workspace: ObservableObject {
             guard let self else { return }
             editors.values.forEach { $0.sendTags(); $0.sendDefinitions() }
             if !search.query.isEmpty { search.refresh() }
+            imageOffer?.look()
         }
         documents.viewedChanged = { [weak self] in self?.active?.sendViewed() }
         documents.changed = { [weak self] in self?.editors.values.forEach { $0.findInDocuments() }; self?.documentSearch.readMore() }
@@ -126,6 +133,7 @@ final class Workspace: ObservableObject {
         restore()
         links.refresh()
         filing = Filing(self)
+        imageOffer = ImageOffer(self)
     }
 
     var active: EditorController? { activeID.flatMap { editors[$0] } }
@@ -147,6 +155,7 @@ final class Workspace: ObservableObject {
         outlineOpen = saved.outlineOpen ?? true
         outlineHeight = max(60, saved.outlineHeight ?? outlineHeight)
         lastPDFFolder = saved.pdfFolder
+        settledImages = Set(saved.imageFolders ?? [])
         documentShare = min(0.8, max(0.2, saved.documentShare ?? documentShare))
         panelWidth = min(480, max(200, saved.panelWidth ?? panelWidth))
         for path in saved.tabs where library.exists(.note(path)) { add(path, focus: nil) }
@@ -183,17 +192,21 @@ final class Workspace: ObservableObject {
 
     func remember() {
         guard !restoring, library.problem == nil else { return }
-        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth, order: sorting.order.rawValue, reversed: sorting.reversed, panel: showsDefinitions ? "definitions" : nil, panelWidth: panelWidth, panelSort: panelSort, panelSortAll: panelSortAll, notesOpen: notesOpen, outlineOpen: outlineOpen, outlineHeight: outlineHeight, pdfFolder: lastPDFFolder, documentShare: documentShare)
+        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth, order: sorting.order.rawValue, reversed: sorting.reversed, panel: showsDefinitions ? "definitions" : nil, panelWidth: panelWidth, panelSort: panelSort, panelSortAll: panelSortAll, notesOpen: notesOpen, outlineOpen: outlineOpen, outlineHeight: outlineHeight, pdfFolder: lastPDFFolder, documentShare: documentShare, imageFolders: settledImages.isEmpty ? nil : settledImages.sorted())
         try? JSONEncoder().encode(saved).write(to: stateFile, options: .atomic)
     }
 
     // MARK: telling the person something
 
     func notify(_ text: String, action: (String, () -> Void)? = nil) {
-        log?("notice: " + text)
         let fresh = Notice(text: text, action: action.map { (label: $0.0, run: $0.1) })
-        notice = fresh
+        say(fresh)
         DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in if self?.notice?.id == fresh.id { self?.notice = nil } }
+    }
+    /// Unlike notify, this stays until it is answered or something else is said.
+    func say(_ fresh: Notice) {
+        log?("notice: " + fresh.text)
+        notice = fresh
     }
     func show(_ error: Error) {
         log?("error: " + error.localizedDescription)
@@ -372,7 +385,10 @@ final class Workspace: ObservableObject {
                     tabs[i].path = Library.moved(tabs[i].path, from: old, to: new)
                     if let before = tabs[i].replaced { tabs[i].replaced = Library.moved(before, from: old, to: new) }
                 }
-                if old.isFolder { expanded = Set(expanded.map { Library.moved($0, from: old, to: new) }) }
+                if old.isFolder {
+                    expanded = Set(expanded.map { Library.moved($0, from: old, to: new) })
+                    settledImages = Set(settledImages.map { Library.moved($0, from: old, to: new) })
+                }
                 if selection == old { selection = new }
                 if options == old { options = nil }
                 search.moved(from: old, to: new)
@@ -418,10 +434,11 @@ final class Workspace: ObservableObject {
         search.refresh()
     }
 
-    /// Moves the images in a folder, or in all of Memos, to imgs, and has the notes that show them follow.
-    func fileImages(in folder: String = "") {
+    /// Moves the images in a folder, or in all of Memos, to imgs, and has the notes that show them follow. `only` leaves
+    /// out the others.
+    func fileImages(in folder: String = "", only: Set<String>? = nil) {
         flushAll { [self] in
-            let before = library.fileIndex, images = library.looseImages(in: folder)
+            let before = library.fileIndex, images = library.looseImages(in: folder).filter { only?.contains($0) ?? true }
             guard !images.isEmpty else { return }
             let filed: Library.FiledImages
             moving = true
@@ -431,7 +448,8 @@ final class Workspace: ObservableObject {
             moving = false
             showRewritten(changes)
             filesChanged()
-            notify("\(counted(filed.moves.count, "image")) moved to imgs.", action: ("Undo", { [weak self] in self?.unfileImages(filed, changes) }))
+            settledImages.subtract(filed.moves.keys.map(ImageOffer.folder)) // so later ones there are asked about
+            notify("\(counted(filed.moves.count, "image")) moved to \(Library.imageStorage).", action: ("Undo", { [weak self] in self?.unfileImages(filed, changes) }))
         }
     }
     private func unfileImages(_ filed: Library.FiledImages, _ changes: Library.Rewritten) {
@@ -439,6 +457,7 @@ final class Workspace: ObservableObject {
             let before = library.fileIndex
             moving = true
             let back = library.unfileImages(filed)
+            settledImages.formUnion(back.values.map(ImageOffer.folder))
             // Only when everything is back where it was does each note say again what it said.
             if back.count == filed.moves.count { restoreLinks(changes) }
             let rest = library.outdatedLinks(before, back)
@@ -446,7 +465,7 @@ final class Workspace: ObservableObject {
             moving = false
             showRewritten(changes.merging(rest) { a, _ in a })
             filesChanged()
-            if back.count < filed.moves.count { notify("\(counted(filed.moves.count - back.count, "image")) stayed in imgs, because there is another file in the old place now.") }
+            if back.count < filed.moves.count { notify("\(counted(filed.moves.count - back.count, "image")) stayed in \(Library.imageStorage), because there is another file in the old place now.") }
         }
     }
     /// Gives notes back the links they had. One that was edited meanwhile keeps the edits.

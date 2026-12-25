@@ -41,6 +41,8 @@ struct NoteScan {
     private(set) var links: [Link] = []
     /// Without the #, each once in any capitals.
     private(set) var tags: [String] = []
+    /// The image files it shows or links to, as written.
+    private(set) var images: [String] = []
 
     // Every line of every note goes through these, so they are made once.
     private static func pattern(_ text: String) -> NSRegularExpression { try! NSRegularExpression(pattern: text) }
@@ -84,6 +86,7 @@ struct NoteScan {
         }
         let own = Set(headings.map(Self.headingKey) + labels.map(Self.labelKey))
         for (number, line) in lines { read(line, number, own, &seen) }
+        images = Relinker.imageLinks(in: text)
     }
 
     private mutating func readLabels(_ line: String) {
@@ -171,7 +174,7 @@ final class NoteLinks: ObservableObject {
         /// How the page gets it.
         var message: [String: Any] { ["path": path, "line": line, "source": source, "created": created.timeIntervalSince1970] }
     }
-    private struct Found: Equatable { var definitions: [Definition] = [], sources: [String: [Source]] = [:], tags: [Tag] = [], tagged: [String: Set<String>] = [:] }
+    private struct Found: Equatable { var definitions: [Definition] = [], sources: [String: [Source]] = [:], tags: [Tag] = [], tagged: [String: Set<String>] = [:], images: Set<String> = [] }
 
     @Published private var found = Found()
     /// Every tag in use by name, with the ones above it: #math/calculus is also in #math.
@@ -180,6 +183,8 @@ final class NoteLinks: ObservableObject {
     var tagged: [String: Set<String>] { found.tagged }
     /// What is defined in all notes.
     var definitions: [Definition] { found.definitions }
+    /// The image files in Memos that notes show or link to.
+    var images: Set<String> { found.images }
     func sources(of path: String) -> [Source] { found.sources[path] ?? [] }
     var changed: (() -> Void)?
 
@@ -193,18 +198,19 @@ final class NoteLinks: ObservableObject {
     func refresh() {
         work?.cancel()
         let notes = library.all.filter { $0.ref.kind == .note }.map { ($0.ref.path, library.url($0.ref), $0.created) }
+        let files = library.fileIndex
         round += 1
         let id = round
         let fresh = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            let found = read(notes)
+            let found = read(notes, files)
             DispatchQueue.main.async { if self.round == id, self.found != found { self.found = found; self.changed?() } }
         }
         work = fresh
         queue.async(execute: fresh)
     }
 
-    private func read(_ notes: [(path: String, url: URL, created: Date)]) -> Found {
+    private func read(_ notes: [(path: String, url: URL, created: Date)], _ files: FileIndex) -> Found {
         var next: [String: (stamp: Date, scan: NoteScan)] = [:]
         for (path, url, _) in notes {
             guard let stamp = Library.stamp(url) else { continue }
@@ -219,6 +225,7 @@ final class NoteLinks: ObservableObject {
         for (path, _, created) in notes {
             guard let scan = next[path]?.scan else { continue }
             let folder = Ref.note(path).parent
+            found.images.formUnion(scan.images.compactMap { files.find($0, from: folder) })
             found.definitions += scan.definitions.map { Definition(path: path, line: $0.line, source: $0.source, created: created) }
             var links: [String: [NoteScan.Link]] = [:]
             for link in scan.links.map({ link in link.double ? index.labelled(link.target, from: folder).map { link.labelled($0.target, $0.rest) } ?? link : link }) { if let target = index.place(link.target, from: folder)?.note, target != path { links[target, default: []].append(link) } }

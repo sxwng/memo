@@ -311,7 +311,7 @@ struct SidebarRow: View {
                 let unfiled = Workspace.unfiled(in: item)
                 if !unfiled.isEmpty { Button(unfiled.count == 1 ? "Move PDF to docs" : "Move \(unfiled.count) PDFs to docs") { workspace.fileDocuments(unfiled) } }
                 let images = workspace.library.looseImages(in: ref.path).count
-                if images > 0 { Button(images == 1 ? "Move Image to imgs" : "Move \(images) Images to imgs") { workspace.fileImages(in: ref.path) } }
+                if images > 0 { Button(images == 1 ? "Move Image to Image Storage" : "Move \(images) Images to Image Storage") { workspace.fileImages(in: ref.path) } }
             } else if ref.kind == .document {
                 Button("Open") { workspace.showDocument(ref.path) }
                 Button("Replace with Another PDF…") { workspace.replaceDocument(ref.path) }

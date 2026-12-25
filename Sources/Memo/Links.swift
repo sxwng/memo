@@ -178,6 +178,22 @@ enum Relinker {
             return changed ? out : nil
         }
     }
+    /// The image files a text shows or links to, as written, outside code: the links that Files would change.
+    static func imageLinks(in text: String) -> [String] {
+        guard text.utf8.contains(UInt8(ascii: "[")) else { return [] }
+        var out: [String] = []
+        func add(_ link: String) { if !link.contains("://"), Library.imageTypes.contains((link as NSString).pathExtension.lowercased()) { out.append(link) } }
+        _ = eachPiece(text) { piece in
+            _ = replace(double, in: piece) { m, _, _ in add(m[1]!); return nil }
+            _ = replace(address, in: piece) { m, _, _ in
+                let address = m[1]!.hasPrefix("<") ? String(m[1]!.dropFirst().dropLast()) : m[1]!
+                add(address.removingPercentEncoding ?? address)
+                return nil
+            }
+            return piece
+        }
+        return out
+    }
     /// Markdown ends an address at a space or parenthesis.
     static func encoded(_ path: String) -> String {
         (path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path).replacingOccurrences(of: "(", with: "%28").replacingOccurrences(of: ")", with: "%29")

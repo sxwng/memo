@@ -363,7 +363,7 @@ struct NoticeView: View {
         HStack(spacing: 12) {
             Text(notice.text).font(.system(size: 12.5)).lineLimit(3)
             if let action = notice.action { Button(action.label) { action.run(); workspace.notice = nil }.buttonStyle(.plain).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.accentWords) }
-            Button { workspace.notice = nil } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(theme.muted) }.buttonStyle(.plain).accessibilityLabel("Dismiss")
+            Button { notice.dismissed?(); workspace.notice = nil } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(theme.muted) }.buttonStyle(.plain).accessibilityLabel("Dismiss")
         }
         .padding(.horizontal, 14).padding(.vertical, 9).frame(maxWidth: 560)
         .background(theme.side, in: RoundedRectangle(cornerRadius: 10))

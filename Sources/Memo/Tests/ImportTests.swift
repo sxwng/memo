@@ -69,7 +69,7 @@ import AppKit
         t.expect(before.count == 5 && !before.contains(-1), "\(before)")
         t.equal(t.library.looseImages(), ["Bio/near (1).png", "attachments/cell.png", "attachments/photo.png", "loose.png"]); t.equal(t.library.looseImages(in: "attachments").count, 2)
         t.w.fileImages()
-        try await t.wait("the images to move") { t.library.looseImages().isEmpty && t.said("4 images moved to imgs.") }
+        try await t.wait("the images to move") { t.library.looseImages().isEmpty && t.said("4 images moved to Memo's image storage.") }
         t.equal(t.library.images, ["imgs/cell.png", "imgs/loose.png", "imgs/near (1).png", "imgs/photo 2.png", "imgs/photo.png"])
         t.equal(t.saved("Bio/Cells.md"), "![[cell.png|90]] ![[imgs/photo 2.png|big]]\n\n![a](imgs/photo%202.png) ![](imgs/near%20%281%29.png) ![](imgs/near%20%281%29.png \"title\")\n\n`![[attachments/photo.png]]`\n```\n![](loose.png)\n```\nend")
         t.equal(t.saved("Top.md"), "![](imgs/photo.png) ![](imgs/loose.png) [open](imgs/cell.png)")
@@ -82,6 +82,46 @@ import AppKit
         t.equal(t.library.images.filter { $0.hasPrefix("imgs") }, ["imgs/photo.png"]); await idle(t)
         t.equal(await shownImages(t, editor), before)
         t.expect(t.library.notes.count == 3, "no copies of notes were made: \(t.library.notes)")
+    },
+    test("Import", "Memo offers to store images that notes use, once for each folder of them") { t in
+        ImageOffer.wait = 0.1; defer { ImageOffer.wait = 3600 }
+        @MainActor func asks(_ count: String) -> Bool { t.w.notice?.text.hasPrefix("\(count) in your notes ") == true && t.w.notice?.action != nil }
+        try putImage(t, "attachments/a.png"); try putImage(t, "attachments/b.png"); try putImage(t, "plot.png")
+        try t.put("Bio/N.md", "![[a.png|80]] ![](../attachments/b.png)\n\n`![[plot.png]]`"); t.library.refresh()
+        try await t.wait("the question") { asks("2 images") }
+        t.equal(t.w.notice?.text, "2 images in your notes are outside Memo's image storage. Moving them there won't change how your notes look.")
+        t.w.open("Bio/N", newTab: true); await t.pause(500)
+        let view = t.window.contentView!
+        view.layoutSubtreeIfNeeded()
+        if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) { view.cacheDisplay(in: view.bounds, to: rep); t.save(rep, "image-offer") }
+        // Something else said takes its place for a while, and it comes back.
+        t.w.notify("Something else"); await t.pause(400); t.equal(t.w.notice?.text, "Something else")
+        t.w.notice = nil; try await t.wait("the question again") { asks("2 images") }
+        t.w.notice?.action?.run()
+        try await t.wait("the move") { t.said("2 images moved to Memo's image storage.") }
+        t.equal(t.library.images, ["imgs/a.png", "imgs/b.png", "plot.png"], "what no note shows stays")
+        t.equal(t.saved("Bio/N.md"), "![[a.png|80]] ![](imgs/b.png)\n\n`![[plot.png]]`")
+        // Undo is a no.
+        t.w.notice?.action?.run(); try await t.wait("Undo") { t.has("attachments/b.png") }
+        await idle(t); t.w.notice = nil; await t.pause(600)
+        t.expect(t.w.notice == nil, "not asked again after Undo: \(t.w.notice?.text ?? "")")
+    },
+    test("Import", "a no to storing images is kept, also after a relaunch, and another folder is asked about") { t in
+        ImageOffer.wait = 0.1; defer { ImageOffer.wait = 3600 }
+        @MainActor func asks(_ start: String) -> Bool { t.w.notice?.text.hasPrefix(start) == true }
+        try t.put("N.md", "![[a.png]] ![[b.png]] ![[c.png]]"); try putImage(t, "files/a.png")
+        try await t.wait("the question") { asks("1 image in your notes is outside") }
+        t.w.notice?.dismissed?(); t.w.notice = nil
+        try putImage(t, "files/b.png"); await t.pause(600)
+        t.expect(t.w.notice == nil, "another one in that folder isn't asked about")
+        t.w.rename(.folder("files"), to: "media"); try await t.wait("the rename") { t.has("media/b.png") }
+        await t.quit(); t.launch(); await t.pause(800)
+        t.expect(t.w.notice == nil && t.library.looseImages().count == 2, "nor after a relaunch, by its new name")
+        try putImage(t, "more/c.png"); try await t.wait("the question about the other folder") { asks("1 image in your notes") }
+        // Moved by hand meanwhile: there is nothing left to ask.
+        try FileManager.default.removeItem(at: t.file("more/c.png")); t.library.refresh()
+        try await t.wait("the question to go") { t.w.notice == nil }
+        t.expect(t.has("media/a.png") && t.has("media/b.png"), "nothing moved")
     },
     test("Import", "Undo keeps what was typed after the images moved") { t in
         try putImage(t, "Bio/a.png")

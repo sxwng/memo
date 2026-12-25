@@ -334,7 +334,7 @@ private struct FolderSettings: View {
                 if !NotesFolder.same(root, Library.standardRoot) { Button("Move to This Mac…") { asking = Library.standardRoot } }
                 Button("Choose Folder…") { if let url = NotesFolder.choose(starting: root.deletingLastPathComponent()) { asking = url } }
             }
-            Text("Notes are ordinary .md files. Images are in imgs, and each subject's PDFs are in its docs folder; settings and earlier versions are in a hidden folder called .memo. In iCloud Drive, they are on your other devices too.").note(theme)
+            Text("Notes are ordinary .md files. Images are in \(Library.imageStorage), a folder called imgs, and each subject's PDFs are in its docs folder; settings and earlier versions are in a hidden folder called .memo. In iCloud Drive, they are on your other devices too.").note(theme)
             LooseImages(library: workspace.library, theme: theme)
             if let problem { Text(problem).font(.system(size: 12)).foregroundStyle(theme.error) }
         }
@@ -360,9 +360,9 @@ private struct LooseImages: View {
         let count = library.looseImages().count
         if count > 0 {
             HStack {
-                Text("\(counted(count, "image")) \(count == 1 ? "is" : "are") outside imgs. Moving \(count == 1 ? "it" : "them") there also updates the notes that use \(count == 1 ? "it" : "them").").note(theme).fixedSize(horizontal: false, vertical: true)
+                Text("\(counted(count, "image")) \(count == 1 ? "is" : "are") outside \(Library.imageStorage). Moving \(count == 1 ? "it" : "them") there also updates the notes that use \(count == 1 ? "it" : "them").").note(theme).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
-                Button(count == 1 ? "Move Image to imgs" : "Move Images to imgs") { workspace.fileImages() }.fixedSize()
+                Button(count == 1 ? "Move Image" : "Move Images") { workspace.fileImages() }.fixedSize()
             }
         }
     }

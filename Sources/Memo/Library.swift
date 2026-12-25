@@ -43,6 +43,8 @@ struct Sorting: Equatable {
 /// (settings, folder colors, open tabs) is in the hidden .memo folder inside it.
 final class Library: ObservableObject {
     static let imageFolder = "imgs"
+    /// What messages call that folder.
+    static let imageStorage = "Memo's image storage"
     let root: URL
     @Published private(set) var items: [Item] = [] { didSet { documents = Set(all.filter { $0.ref.kind == .document }.map(\.ref.path)) } }
     /// The PDFs in Memos, for the document viewer.

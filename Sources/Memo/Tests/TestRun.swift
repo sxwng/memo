@@ -40,6 +40,7 @@ struct TestFailure: Error { var message: String }
         ClaudeLink.shared = ClaudeLink.testing(out.appendingPathComponent("claude", isDirectory: true)) // nor the Claude app's
         NotesFolder.mayLook = { !NotesFolder.inside($0, FileManager.default.homeDirectoryForCurrentUser) || NotesFolder.inside($0, out) }
         Filing.wait = 3600 // most tests put PDFs where they need them; the ones about filing make it short
+        ImageOffer.wait = 3600 // so it doesn't come between a test and the message it waits for
         DocumentReader.cache = out.appendingPathComponent("read", isDirectory: true)
         Replacements.mac = { [:] }
         NotesFolder.defaults = UserDefaults(suiteName: shared)! // never the choices of a Memo in use
