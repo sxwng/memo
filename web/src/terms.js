@@ -1,4 +1,4 @@
-// Definitions, as in "Eigenvalue, $\lambda$:: a number …", and where the terms they define are used.
+// Definitions, as in "Eigenvalue, $\lambda$:: a number …" or "One-to-one|Injective:: …", and where the terms they define are used.
 // Everything here works on text; preview.js marks the uses in the editor and card.js shows the definition.
 import katex from "katex";
 import { parseLine } from "./syntax.js";
@@ -16,7 +16,8 @@ const MAX_NAMES = 10, MAX_LENGTH = 80, MAX_WORDS = 8;
 /**
  * The parts of a line that defines something, or null: where its names start and end, and where the meaning starts.
  * The :: needs a space or the end of the line after it, so std::vector is only text. Mirrored loosely by NoteScan in
- * NoteLinks.swift, which finds the lines that may be definitions.
+ * NoteLinks.swift, which finds the lines that may be definitions. `terms` holds the names of each term: more than one term
+ * when a | separates words that share the meaning.
  */
 export function splitDefinition(line) {
   if (!line.includes("::") || /^\s*\|/.test(line)) return null;
@@ -25,26 +26,34 @@ export function splitDefinition(line) {
   const at = line.replace(CODE, cover).replace(MATH, cover).search(/(?<!:)::(?=\s|$)/);
   if (at < 0) return null;
   const to = info.markTo + line.slice(info.markTo, at).trimEnd().length;
-  const names = readNames(line.slice(info.markTo, to));
-  return names && { from: info.markTo, to, at, body: at + 2 + /^\s*/.exec(line.slice(at + 2))[0].length, columns: info.columns, names };
+  const terms = readTerms(line.slice(info.markTo, to));
+  return terms && { from: info.markTo, to, at, body: at + 2 + /^\s*/.exec(line.slice(at + 2))[0].length, columns: info.columns, terms, names: terms.flat() };
 }
 
-/** Commas separate the names, except inside an equation or parentheses. Null when it reads as a sentence, not names. */
-function readNames(text) {
+/**
+ * The names of each term. A | separates terms, and commas the names of one, except inside an equation or parentheses, and for
+ * the | in code. Null when it reads as a sentence, not names.
+ */
+function readTerms(text, bars = true) {
   text = withoutDots(text);
-  const parts = [""];
-  let math = false, depth = 0;
+  const terms = [[""]];
+  let parts = terms[0], math = false, code = false, depth = 0;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (c == "\\") { parts[parts.length - 1] += c + (text[++i] ?? ""); continue; }
     if (c == "$") math = !math;
     else if (!math && c == "(") depth++;
     else if (!math && c == ")") depth--;
-    if (c == "," && !math && depth <= 0) parts.push(""); else parts[parts.length - 1] += c;
+    if (c == "`") code = !code;
+    if (c == "," && !math && depth <= 0) parts.push("");
+    else if (c == "|" && bars && !math && !code && depth <= 0) terms.push((parts = [""]));
+    else parts[parts.length - 1] += c;
   }
-  const names = parts.map((p) => p.trim()).filter(Boolean).map((p) => p.replace(/^(?:\*\*|__|==|`|\*)+|(?:\*\*|__|==|`|\*)+$/g, "").trim());
+  const read = terms.map((t) => t.map((p) => p.trim()).filter(Boolean).map((p) => p.replace(/^(?:\*\*|__|==|`|\*)+|(?:\*\*|__|==|`|\*)+$/g, "").trim()));
+  if (read.length > 1 && read.some((t) => !t.length)) return readTerms(text, false); // "Norm |x|" and "a || b" are one name
+  const names = read.flat();
   const fine = (n) => n.length <= MAX_LENGTH && n.split(/\s+/).length <= MAX_WORDS && /[\p{L}\p{N}$]/u.test(n) && !/[[\]]/.test(n.replace(MATH, ""));
-  return names.length && names.length <= MAX_NAMES && names.every(fine) ? names : null;
+  return names.length && names.length <= MAX_NAMES && names.every(fine) ? read : null;
 }
 
 /** Settings → Editor → Definitions. Off, :: is only text and nothing has a meaning. */
@@ -56,7 +65,7 @@ const columnsOf = (line) => parseLine(line).columns ?? 0;
 
 /**
  * A note's definitions, as {names, line (from 1), last, body}. What is indented under the line belongs to the meaning, and
- * so does an equation, code, a graph, a table or an image right below it.
+ * so does an equation, code, a graph, a table or an image right below it. Terms separated by a | are a definition each.
  */
 export function definitionsIn(text) {
   if (!text.includes("::")) return [];
@@ -90,7 +99,7 @@ export function definitionsIn(text) {
     const cut = Math.min(...indents, 99);
     const body = [lines[i].slice(head.body), ...under.map((l) => l.slice(Math.min(cut, /^\s*/.exec(l)[0].length)))];
     if (!body[0]) body.shift();
-    out.push({ names: head.names, line: i + 1, last: last + 1, body: body.join("\n").trimEnd() });
+    for (const names of head.terms) out.push({ names, line: i + 1, last: last + 1, body: body.join("\n").trimEnd() });
   }
   return out;
 }
@@ -268,9 +277,11 @@ export class Terms {
   /** A number that stands for these definitions, for as long as the page is open. Words and symbols count apart. */
   id(kind, at) {
     const key = kind + [...at].sort((a, b) => a - b);
-    if (!this.ids.has(key)) { this.ids.set(key, ++lastID); this.found.set(lastID, key.slice(1).split(",").map((i) => this.definitions[i])); }
+    if (!this.ids.has(key)) { this.ids.set(key, ++lastID); this.found.set(lastID, this.places(key.slice(1).split(",").map((i) => this.definitions[i]))); }
     return this.ids.get(key);
   }
+  /** The definitions without those that share a line with an earlier one, as in vertex|vertices, and so say the same. */
+  places(list) { return list.filter((d, i) => !list.slice(0, i).some((e) => e.line == d.line && e.path == d.path)); }
   /** The definitions an id stands for, nearest first. */
   get(id) { return this.found.get(Number(id)) || []; }
 
@@ -413,7 +424,8 @@ function withMathML(plain, html) {
 export function usesIn(lines, terms, own, isLink) {
   const out = new Map();
   if (terms.empty) return out;
-  const heads = new Map(own.map((d) => [d.line, d]));
+  const heads = new Map();
+  for (const d of own) if (heads.has(d.line)) heads.get(d.line).push(d); else heads.set(d.line, [d]);
   let seen = new Set(), fence = null, equation = null, inside = [], n = 0;
   const isOwn = (id) => { const d = terms.get(id)[0]; return d && inside.includes(d); };
   const first = (ids) => { const fresh = new Set(); for (const id of ids) if (!seen.has(id) && !isOwn(id)) { seen.add(id); fresh.add(id); } return fresh; };
@@ -439,7 +451,7 @@ export function usesIn(lines, terms, own, isLink) {
     const heading = /^#{1,6}[ \t]/.test(text);
     if (heading) seen = new Set();
     const head = heads.get(n), start = head ? splitDefinition(text)?.body ?? 0 : 0;
-    if (head) inside.push(head);
+    if (head) inside.push(...head);
     const found = terms.line(text);
     if (!found.ids.length) continue;
     if (!start && !inside.length && !found.brackets.length && (heading || found.ids.every((id) => seen.has(id)))) { out.set(n, found.again); continue; }

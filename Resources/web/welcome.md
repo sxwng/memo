@@ -28,7 +28,7 @@ Put two colons after a word or symbol to say what it means:
 
 Derivative, $f'$:: how fast a function changes at each point
 
-Then rest the pointer on it anywhere, in this note or another: the derivative of $f(x) = x^2$ is $f'(x) = 2x$.
+Then rest the pointer on it anywhere, in this note or another: the derivative of $f(x) = x^2$ is $f'(x) = 2x$. When two words mean the same, put a | between them, as in `one-to-one|injective:: meaning`, and each is listed as a term of its own.
 
 The book at the right end of the bar above lists the terms this note uses and what they mean. The headings of a note are listed under Outline, below your notes in the sidebar.
 

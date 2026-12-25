@@ -8,10 +8,8 @@ let current = null; // {terms, own, key, others}
 
 /** Reads what the app knows of the definitions in all notes: {path, line, source, created}. */
 export function readDefinitions(list) {
-  return list.flatMap(({ path, line, source, created }) => {
-    const [first] = definitionsIn(source);
-    return first?.line == 1 ? [{ path, created, names: first.names, body: first.body, line, last: line + first.last - 1 }] : [];
-  });
+  return list.flatMap(({ path, line, source, created }) =>
+    definitionsIn(source).filter((d) => d.line == 1).map((d) => ({ path, created, names: d.names, body: d.body, line, last: line + d.last - 1 })));
 }
 
 /** The definitions this note can see, its own as they are being typed. */

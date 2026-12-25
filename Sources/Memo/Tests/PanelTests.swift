@@ -262,6 +262,19 @@ private let course = "# Limits\nThe kernel is here.\n## One-sided $x \\to 0^+$\n
         await t.click(editor, "document.querySelector('.panel-from')")
         try await t.wait("where it is defined") { t.w.active?.path == "BIO/Cells" }
     },
+    test("Panel", "words that share a meaning are listed apart") { t in
+        try t.put("MATH/Terms.md", "One-to-one|Injective:: no two inputs share an output\n")
+        let editor = try await t.open("MATH/N", "An injective map.\nOnto|Surjective:: every output is reached\n\nend")
+        try await t.wait("the definitions") { await t.count(editor, ".md-term") == 1 }
+        await t.key("l", 37, [.command, .option]); await t.pause(200)
+        t.equal(await texts(t, editor, ".panel-term .card-names"), ["Injective", "Onto", "Surjective"], "only the word that is used, and both that are defined here")
+        t.equal(await texts(t, editor, ".panel-term .panel-meaning"), ["no two inputs share an output", "every output is reached", "every output is reached"])
+        if let page = await t.pagePicture(editor) { t.save(page, "panel-shared") }
+        await t.click(editor, "document.querySelectorAll('.panel-scope button')[1]")
+        t.equal(await texts(t, editor, ".panel-term .card-names"), ["Injective", "One-to-one", "Onto", "Surjective"])
+        await t.click(editor, "document.querySelector('.panel-from')")
+        try await t.wait("where it is defined") { t.w.active?.path == "MATH/Terms" }
+    },
     test("Panel", "definitions follow what is typed, and + starts one") { t in
         let editor = try await t.open("N", "a kernel\n\nend")
         t.w.perform(.definitions); await t.pause(150)

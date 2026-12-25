@@ -212,7 +212,7 @@ private let word = "[...document.querySelectorAll('.md-term')].find((e) => e.tex
         }
     },
     test("Definitions", "other notes see the same definitions as the note itself") { t in
-        let text = "One a, $x$ :: first\n    more\n\n    still\n\nnot\nTwo b:: second\nThree c::\n$$\ny\n$$\n- Four d:: 4\n    Five e:: 5\n```\nNo f:: x\n\nNo f:: x\n```\n$$\nNo g:: x\n$$\nstd::vector `No h:: x` a:::b\nSix i:: 6\n```graph\ny = x\n\nz = 1\n```\nafter\n# No j:: x\n| No k:: x |\nLast l::"
+        let text = "One a, $x$ :: first\n    more\n\n    still\n\nnot\nTwo b:: second\nThree c::\n$$\ny\n$$\n- Four d:: 4\n    Five e:: 5\n```\nNo f:: x\n\nNo f:: x\n```\n$$\nNo g:: x\n$$\nstd::vector `No h:: x` a:::b\nSix i:: 6\n```graph\ny = x\n\nz = 1\n```\nafter\n# No j:: x\n| No k:: x |\nSeven m|Eight n, $z$:: both\n    of them\nLast l::"
         try t.put("A.md", text)
         t.w.settings.value.savePictures = true
         let own = try await t.open("A"), other = try await t.open("B", "x")
@@ -221,7 +221,7 @@ private let word = "[...document.querySelectorAll('.md-term')].find((e) => e.tex
         let list = "return memo.test.definitions().map((d) => [d.names.join(','), String(d.line), String(d.last), d.body])"
         let here = await t.js(own, list) as? [[String]] ?? [], there = await t.js(other, list) as? [[String]] ?? []
         t.equal(here, there)
-        t.equal(here.map { $0[0] }, ["One a,$x$", "Two b", "Three c", "Four d", "Five e", "Six i", "Last l"])
+        t.equal(here.map { $0[0] }, ["One a,$x$", "Two b", "Three c", "Four d", "Five e", "Six i", "Seven m", "Eight n,$z$", "Last l"])
     },
     test("Definitions", "a long note with many definitions still types quickly") { t in
         let editor = try await t.open("Long", (0..<4000).map { "line \($0) with termaaa and termbca and $a_{\($0 % 1500)}^2$ and more words" }.joined(separator: "\n"))

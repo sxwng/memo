@@ -21,6 +21,29 @@ test("which lines define something", () => {
   assert.deepEqual([line.slice(d.from, d.to), line.slice(d.at, d.at + 2), line.slice(d.body)], ["Slope , $m$", "::", "steep"]);
 });
 
+test("words with a | between them are terms of their own with the same meaning", () => {
+  const terms = (line) => splitDefinition(line)?.terms ?? null;
+  assert.deepEqual(terms("One-to-one|Injective:: x"), [["One-to-one"], ["Injective"]]);
+  assert.deepEqual(terms("- **Kernel**, $k$ | Null space, $N$|`null` ::"), [["Kernel", "$k$"], ["Null space", "$N$"], ["null"]]);
+  assert.deepEqual(terms("**one|two**:: x"), [["one"], ["two"]]);
+  assert.deepEqual(terms("==🟣one|two==:: x"), [["one"], ["two"]]);
+  for (const [line, name] of [["$|x|$:: x", "$|x|$"], ["P(A|B):: x", "P(A|B)"], ["`a|b`:: x", "a|b"], ["Norm |x|:: x", "Norm |x|"], ["a || b:: x", "a || b"], ["one|:: x", "one|"], ["one\\|two:: x", "one\\|two"]]) assert.deepEqual(terms(line), [[name]], line);
+  for (const line of ["|one|two:: x", "one|two::x", "one|[two]:: x", "one|a much too long sentence that goes on and on:: x"]) assert.equal(terms(line), null, line);
+  const text = "One-to-one|Injective:: no two inputs share an output, so injective\n    more on one-to-one\nAn injective map is one-to-one.";
+  const own = definitionsIn(text);
+  assert.deepEqual(own.map((d) => [d.names, d.line, d.last]), [[["One-to-one"], 1, 2], [["Injective"], 1, 2]]);
+  assert.equal(own[0].body, own[1].body);
+  const mine = own.map((d) => ({ ...d, path: "N", created: 0 })), all = new Terms(mine, "N"), uses = usesIn(text.split("\n"), all, mine, () => false);
+  assert.deepEqual([...uses].map(([n, u]) => [n, u.words.map((w) => (w.first ? "!" : "") + all.get(w.id)[0].names[0])]), [[1, []], [2, []], [3, ["!Injective", "!One-to-one"]]], "neither is marked in their own meaning");
+});
+
+test("terms that share a line are one place on a card", () => {
+  const terms = make({ "Math/A": "Vertex|Vertices:: a corner\nPythagoras|Right triangles:: $a^2 + b^2 = c^2$", "Math/B": "Vertex:: a point" });
+  const at = (id) => terms.get(id).map((d) => [d.path, d.names[0]]);
+  assert.deepEqual(at(terms.inText("vertices")[0].id), [["Math/A", "Vertex"], ["Math/B", "Vertex"]]);
+  assert.deepEqual(at(terms.inMath("a^2+b^2=c^2").whole), [["Math/A", "Pythagoras"]]);
+});
+
 test("how far a meaning goes", () => {
   const body = (text) => definitionsIn(text)[0]?.body;
   assert.equal(body("A thing:: one\nafter"), "one");
