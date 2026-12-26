@@ -380,13 +380,14 @@ final class Library: ObservableObject {
 
     /// What a note said before and says after its links were rewritten.
     typealias Rewritten = [String: (before: String, after: String)]
-    /// The notes whose links have to change after files moved, {from: to}. Nothing is written yet.
-    func outdatedLinks(_ before: FileIndex, _ moves: [String: String]) -> Rewritten {
+    /// The notes whose links have to change after files moved, {from: to}. Nothing is written yet. `cameFrom` has the folders
+    /// that notes were in before, for those that moved too.
+    func outdatedLinks(_ before: FileIndex, _ moves: [String: String], cameFrom: [String: String] = [:]) -> Rewritten {
         let linked = Relinker.Files(old: before, new: fileIndex, notes: NoteIndex(notes), moved: { moves[$0] ?? $0 })
         var out: Rewritten = [:]
         for path in notes {
             let folder = Ref.note(path).parent
-            guard let text = try? read(path), let fixed = linked.update(text, oldFolder: folder, newFolder: folder) else { continue }
+            guard let text = try? read(path), let fixed = linked.update(text, oldFolder: cameFrom[path] ?? folder, newFolder: folder) else { continue }
             out[path] = (text, fixed)
         }
         return out

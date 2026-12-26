@@ -40,6 +40,7 @@ final class Workspace: ObservableObject {
     private var watching: AnyCancellable?
     private var filing: Filing?
     private var imageOffer: ImageOffer?
+    private var outsideMoves: OutsideMoves?
     /// The folders whose images stay where they are, because the person said so: see ImageOffer.
     var settledImages: Set<String> = [] { didSet { if settledImages != oldValue { remember() } } }
     let resources: URL
@@ -134,6 +135,7 @@ final class Workspace: ObservableObject {
         links.refresh()
         filing = Filing(self)
         imageOffer = ImageOffer(self)
+        outsideMoves = OutsideMoves(self)
     }
 
     var active: EditorController? { activeID.flatMap { editors[$0] } }
@@ -306,6 +308,7 @@ final class Workspace: ObservableObject {
         guard !moving else { return }
         documents.filesChanged()
         filing?.look()
+        outsideMoves?.look()
         for editor in editors.values { editor.sendNotes(); editor.reloadIfChanged(); editor.sendPanel(); editor.findInDocuments() }
         links.refresh()
         search.refresh()
@@ -381,6 +384,7 @@ final class Workspace: ObservableObject {
                 defer { moving = false }
                 let new = try work()
                 documents.moved(from: old, to: new)
+                outsideMoves?.moved(from: old, to: new)
                 for i in tabs.indices where old.kind != .document && (old.isFolder || tabs[i].path == old.path) {
                     tabs[i].path = Library.moved(tabs[i].path, from: old, to: new)
                     if let before = tabs[i].replaced { tabs[i].replaced = Library.moved(before, from: old, to: new) }
@@ -428,7 +432,7 @@ final class Workspace: ObservableObject {
             done(changes)
         }
     }
-    private func showRewritten(_ changes: Library.Rewritten) {
+    func showRewritten(_ changes: Library.Rewritten) {
         for editor in editors.values where changes[editor.path] != nil { editor.reloadIfChanged() }
         links.refresh()
         search.refresh()

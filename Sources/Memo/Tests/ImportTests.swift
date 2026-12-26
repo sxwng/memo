@@ -8,6 +8,12 @@ import AppKit
     try TestApp.imageData(width: width).write(to: file)
     t.library.refresh()
 }
+/// Moves something behind Memo's back.
+@MainActor private func inFinder(_ t: TestApp, _ from: String, _ to: String, refresh: Bool = true) throws {
+    try FileManager.default.createDirectory(at: t.file(to).deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.moveItem(at: t.file(from), to: t.file(to))
+    if refresh { t.library.refresh() }
+}
 /// The widths of the images that show in a note, and how many are missing.
 @MainActor private func shownImages(_ t: TestApp, _ editor: EditorController) async -> [Int] {
     await t.pause(400)
@@ -188,6 +194,70 @@ import AppKit
         await t.drop(t.board { $0.writeObjects([t.file("attachments/cell.png") as NSURL]) }, at: editor.web.convert(NSPoint(x: 100, y: 200), to: nil))
         try await t.wait("the links") { t.saved("Other.md").contains("imgs") }
         t.equal(t.saved("Other.md"), "![[imgs/bio_n_img1.png]] ![](imgs/bio_n_img1.png)"); t.expect(t.has("imgs/bio_n_img1.png"), "\(t.library.images)")
+    },
+    test("Import", "images moved or renamed in Finder keep showing, however the notes write them") { t in
+        OutsideMoves.wait = 0.1; defer { OutsideMoves.wait = 3600 }
+        try putImage(t, "imgs/a.png", width: 40); try putImage(t, "imgs/b.png", width: 50); try putImage(t, "Bio/near.png", width: 60); try putImage(t, "imgs/still.png", width: 70)
+        let text = "![x|200](imgs/a.png) ![[a.png|90]] ![[b.png]] ![](near.png \"t\") ![](imgs/still.png)\n\n`![[b.png]]`\n\nend"
+        try t.put("Bio/N.md", text); try t.put("Other.md", "nothing here")
+        await t.quit(); t.launch(); try await t.wait("the first look") { t.has(".memo/places.json") }
+        let past = Date(timeIntervalSinceNow: -86400 * 30)
+        try FileManager.default.setAttributes([.modificationDate: past], ofItemAtPath: t.file("Bio/N.md").path)
+        let editor = try await t.open("Bio/N"); await t.blur(editor)
+        let before = await shownImages(t, editor)
+        try inFinder(t, "imgs/a.png", "Pictures/2026/a.png"); try inFinder(t, "imgs/b.png", "imgs/cell wall.png"); try inFinder(t, "Bio/near.png", "Pictures/near.png")
+        try await t.wait("the links") { t.said("The links to them in 1 note were updated.") }
+        t.equal(t.saved("Bio/N.md"), "![x|200](Pictures/2026/a.png) ![[a.png|90]] ![[imgs/cell wall.png]] ![](Pictures/near.png \"t\") ![](imgs/still.png)\n\n`![[b.png]]`\n\nend")
+        t.expect(abs(t.library.dates("Bio/N")!.modified.timeIntervalSince(past)) < 2, "it isn't an edit by the person")
+        t.equal(await t.text(editor), t.saved("Bio/N.md")); t.equal(await shownImages(t, editor), before)
+        // And back again.
+        try inFinder(t, "Pictures/2026/a.png", "imgs/a.png")
+        try await t.wait("the link back") { t.saved("Bio/N.md").hasPrefix("![x|200](imgs/a.png)") }
+        t.equal(t.saved("Other.md"), "nothing here"); t.equal(t.library.notes.count, 2)
+    },
+    test("Import", "images and notes moved in Finder while Memo is closed are found again") { t in
+        OutsideMoves.wait = 0.1; defer { OutsideMoves.wait = 3600 }
+        try putImage(t, "Bio/pics/a.png", width: 40); try putImage(t, "imgs/b.png", width: 50)
+        try t.put("Bio/N.md", "![](pics/a.png) ![](../imgs/b.png)"); try t.put("Bio/M.md", "![](./pics/a.png)")
+        await t.quit(); t.launch(); try await t.wait("the first look") { t.saved(".memo/places.json").contains("M.md") }
+        // Edited since, which doesn't make it another note.
+        try t.library.write(t.saved("Bio/N.md") + " more", to: "Bio/N"); await t.pause(300)
+        await t.quit()
+        try inFinder(t, "Bio/N.md", "Old/Deep/N 1.md", refresh: false); try inFinder(t, "imgs/b.png", "imgs/c.png", refresh: false)
+        t.launch()
+        try await t.wait("the links") { t.saved("Old/Deep/N 1.md") == "![](Bio/pics/a.png) ![](imgs/c.png) more" }
+        // A whole folder: what is written from inside it still leads there and stays as it is.
+        try inFinder(t, "Bio", "Biology"); try await t.wait("the folder") { t.saved("Old/Deep/N 1.md").hasPrefix("![](Biology/pics/a.png)") }
+        t.equal(t.saved("Biology/M.md"), "![](./pics/a.png)")
+    },
+    test("Import", "an image that comes back later is found, and a copy or another image is not taken for it") { t in
+        OutsideMoves.wait = 0.1; defer { OutsideMoves.wait = 3600 }
+        try putImage(t, "imgs/a.png", width: 40); try putImage(t, "imgs/b.png", width: 50)
+        let text = "![](imgs/a.png) ![](imgs/b.png)"
+        try t.put("N.md", text)
+        await t.quit(); t.launch(); try await t.wait("the first look") { t.has(".memo/places.json") }
+        try FileManager.default.copyItem(at: t.file("imgs/a.png"), to: t.file("copy.png")); t.library.refresh(); await t.pause(500)
+        t.equal(t.saved("N.md"), text, "a copy")
+        try FileManager.default.moveItem(at: t.file("imgs/b.png"), to: t.folder.appendingPathComponent("b.png")); t.library.refresh(); await t.pause(500)
+        try putImage(t, "imgs/new.png", width: 90); await t.pause(500)
+        t.equal(t.saved("N.md"), text, "another image")
+        await t.quit(); t.launch(); await t.pause(500)
+        try FileManager.default.moveItem(at: t.folder.appendingPathComponent("b.png"), to: t.file("b.png")); t.library.refresh()
+        try await t.wait("the link") { t.saved("N.md") == "![](imgs/a.png) ![](b.png)" }
+        // Files with the same mark are told apart by name, or left alone.
+        t.equal(OutsideMoves.pairs(["x/a.png": "1", "x/b.png": "1"], ["y/a.png": "1", "y/b.png": "1"]), ["x/a.png": "y/a.png", "x/b.png": "y/b.png"])
+        t.equal(OutsideMoves.pairs(["x/a.png": "1", "x/b.png": "1"], ["y/c.png": "1"]), [:]); t.equal(OutsideMoves.pairs(["a.png": "1"], ["b.png": "2"]), [:])
+    },
+    test("Import", "what Memo moves itself isn't taken for a move in Finder") { t in
+        OutsideMoves.wait = 0.1; defer { OutsideMoves.wait = 3600 }
+        try putImage(t, "A/near.png", width: 40); try putImage(t, "B/near.png", width: 50); try t.put("A/N.md", "![](near.png)")
+        await t.quit(); t.launch(); try await t.wait("the first look") { t.has(".memo/places.json") }
+        t.w.move(.note("A/N"), into: "B"); try await t.wait("the move") { t.has("B/N.md") }; await t.pause(500)
+        t.equal(t.saved("B/N.md"), "![](A/near.png)")
+        t.w.rename(.folder("A"), to: "C"); try await t.wait("the rename") { t.has("C/near.png") }; await t.pause(500)
+        t.equal(t.saved("B/N.md"), "![](C/near.png)")
+        t.w.fileImages(); try await t.wait("the images") { t.library.looseImages().isEmpty }; await t.pause(500)
+        t.expect(t.saved("B/N.md").hasPrefix("![](imgs/near"), t.saved("B/N.md")); t.expect(!t.said("outside Memo."), "\(t.log)")
     },
     test("Import", "dragging a corner sets the width of an ![[image]] too") { t in
         try putImage(t, "cell.png", width: 200)
