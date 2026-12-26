@@ -380,14 +380,18 @@ final class Library: ObservableObject {
 
     /// What a note said before and says after its links were rewritten.
     typealias Rewritten = [String: (before: String, after: String)]
-    /// The notes whose links have to change after files moved, {from: to}. Nothing is written yet. `cameFrom` has the folders
-    /// that notes were in before, for those that moved too.
-    func outdatedLinks(_ before: FileIndex, _ moves: [String: String], cameFrom: [String: String] = [:]) -> Rewritten {
-        let linked = Relinker.Files(old: before, new: fileIndex, notes: NoteIndex(notes), moved: { moves[$0] ?? $0 })
+    /// The notes whose links have to change after files moved, {from: to}. Nothing is written yet. `movedNotes` are those
+    /// that moved too, written like "Bio/Cells".
+    func outdatedLinks(_ before: FileIndex, _ moves: [String: String], movedNotes: [String: String] = [:]) -> Rewritten {
+        let notes = notes, cameFrom = Dictionary(movedNotes.map { ($0.value, $0.key) }, uniquingKeysWith: { a, _ in a })
+        let newIndex = NoteIndex(notes), oldIndex = movedNotes.isEmpty ? newIndex : NoteIndex(notes.map { cameFrom[$0] ?? $0 })
+        let linked = Relinker.Files(old: before, new: fileIndex, notes: oldIndex, moved: { moves[$0] ?? $0 }), answers = Relinker.Answers()
         var out: Rewritten = [:]
         for path in notes {
-            let folder = Ref.note(path).parent
-            guard let text = try? read(path), let fixed = linked.update(text, oldFolder: cameFrom[path] ?? folder, newFolder: folder) else { continue }
+            let to = Ref.note(path).parent, from = cameFrom[path].map { Ref.note($0).parent } ?? to
+            guard let text = try? read(path) else { continue }
+            let noted = movedNotes.isEmpty ? nil : Relinker.update(text, oldFolder: from, newFolder: to, old: oldIndex, new: newIndex, answers: answers, moved: { movedNotes[$0] ?? $0 })
+            guard let fixed = linked.update(noted ?? text, oldFolder: from, newFolder: to) ?? noted else { continue }
             out[path] = (text, fixed)
         }
         return out

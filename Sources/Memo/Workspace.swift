@@ -414,6 +414,7 @@ final class Workspace: ObservableObject {
         do {
             let new = try library.file(ref, to: place)
             documents.moved(from: ref, to: new)
+            outsideMoves?.moved(from: ref, to: new)
             if selection == ref { selection = new }
             if options == ref { options = nil }
             return new

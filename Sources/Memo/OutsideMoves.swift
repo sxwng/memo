@@ -1,7 +1,7 @@
 import Foundation
 import MemoShared
 
-/// Keeps images showing after someone moves or renames them, or the notes they are in, outside Memo, such as in Finder. It
+/// Keeps links working after someone moves or renames notes, images or PDFs outside Memo, such as in Finder. It
 /// remembers where each file was, also while Memo isn't open, and knows it again by what a move doesn't change. What Memo
 /// moves itself, Library.relocate and Workspace.followFiles take care of.
 final class OutsideMoves {
@@ -29,10 +29,10 @@ final class OutsideMoves {
         look()
     }
 
-    /// A note's mark is when it was made, which stays when it is edited. An image's is its size and when it last changed.
+    /// A note's mark is when it was made, which stays when it is edited. An image's or PDF's is its size and when it last changed.
     private static func mark(created: Date) -> String { "n\(stamp(created))" }
-    private static func mark(_ image: URL) -> String? {
-        guard let v = try? image.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]), let size = v.fileSize, let changed = v.contentModificationDate else { return nil }
+    private static func mark(_ file: URL) -> String? {
+        guard let v = try? file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]), let size = v.fileSize, let changed = v.contentModificationDate else { return nil }
         return "\(size)-\(stamp(changed))"
     }
     private static func stamp(_ date: Date) -> Int { Int((date.timeIntervalSince1970 * 1000).rounded()) }
@@ -47,7 +47,7 @@ final class OutsideMoves {
     private func read() {
         waiting = false
         guard library.problem == nil else { return }
-        let images = library.images, urls = images.map { ($0, library.root.appendingPathComponent($0)) }
+        let files = Set(library.images + library.documents.map { Ref.document($0).file }), urls = files.map { ($0, library.root.appendingPathComponent($0)) }
         let notes = library.all.filter { $0.ref.kind == .note }.map { ($0.ref.file, Self.mark(created: $0.created)) }
         round += 1
         let id = round
@@ -56,7 +56,7 @@ final class OutsideMoves {
             DispatchQueue.main.async {
                 guard let self, self.round == id else { return }
                 // Something moved while the files were read.
-                guard self.library.images == images, marks.count == images.count else { return self.look() }
+                guard Set(self.library.images + self.library.documents.map { Ref.document($0).file }) == files, marks.count == files.count else { return self.look() }
                 self.compare(Dictionary(notes + marks, uniquingKeysWith: { a, _ in a }))
             }
         }
@@ -89,7 +89,7 @@ final class OutsideMoves {
         return out
     }
 
-    /// Memo moved a note or folder itself and has already changed the links.
+    /// Memo moved something itself and has already changed the links.
     func moved(from old: Ref, to new: Ref) {
         guard var now = places else { return }
         let place = { (path: String) in path == old.file ? new.file : old.isFolder ? Library.moved(path, from: old, to: new) : path }
@@ -109,13 +109,20 @@ final class OutsideMoves {
 extension Workspace {
     /// Has links follow what was moved outside Memo, {from: to}, and says so if any had to change.
     func followOutside(_ moves: [String: String]) {
-        let notes = moves.filter { $0.key.hasSuffix(".md") }, images = moves.filter { !$0.key.hasSuffix(".md") }
-        let arrived = Set(images.values)
-        let before = FileIndex(library.images.filter { !arrived.contains($0) } + images.keys.sorted() + library.documents.map { Ref.document($0).file })
-        let folders = Dictionary(notes.map { (String($0.value.dropLast(3)), ($0.key as NSString).deletingLastPathComponent) }, uniquingKeysWith: { a, _ in a })
-        guard !library.outdatedLinks(before, images, cameFrom: folders).isEmpty else { return }
+        var notes: [String: String] = [:], files: [String: String] = [:]
+        for (from, to) in moves {
+            // What is open beside a note, and the links between notes and PDFs made by hand, follow too.
+            if from.hasSuffix(".md") { notes[String(from.dropLast(3))] = String(to.dropLast(3)); documents.moved(from: .note(String(from.dropLast(3))), to: .note(String(to.dropLast(3)))) }
+            else {
+                files[from] = to
+                if from.lowercased().hasSuffix(".pdf") { documents.moved(from: .document(String(from.dropLast(4))), to: .document(String(to.dropLast(4)))) }
+            }
+        }
+        let arrived = Set(files.values)
+        let before = FileIndex((library.images + library.documents.map { Ref.document($0).file }).filter { !arrived.contains($0) } + files.keys)
+        guard !library.outdatedLinks(before, files, movedNotes: notes).isEmpty else { return }
         flushAll { [self] in
-            let changes = library.outdatedLinks(before, images, cameFrom: folders)
+            let changes = library.outdatedLinks(before, files, movedNotes: notes)
             guard !changes.isEmpty else { return }
             library.writeLinks(changes)
             showRewritten(changes)

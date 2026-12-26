@@ -248,6 +248,29 @@ import AppKit
         t.equal(OutsideMoves.pairs(["x/a.png": "1", "x/b.png": "1"], ["y/a.png": "1", "y/b.png": "1"]), ["x/a.png": "y/a.png", "x/b.png": "y/b.png"])
         t.equal(OutsideMoves.pairs(["x/a.png": "1", "x/b.png": "1"], ["y/c.png": "1"]), [:]); t.equal(OutsideMoves.pairs(["a.png": "1"], ["b.png": "2"]), [:])
     },
+    test("Import", "links to PDFs and between notes follow moves in Finder") { t in
+        OutsideMoves.wait = 0.1; defer { OutsideMoves.wait = 3600 }
+        for (i, name) in ["Bio/docs/slides.pdf", "Bio/docs/reading.pdf"].enumerated() {
+            let page = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100 + 50 * i))
+            try FileManager.default.createDirectory(at: t.file(name).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try page.dataWithPDF(inside: page.bounds).write(to: t.file(name))
+        }
+        try t.put("Bio/Cells.md", "# Walls\n\n[Water] [[slides.pdf#page=3]]"); try t.put("Bio/Water.md", "[Cells#Walls]"); await t.pause(20)
+        try t.put("Top.md", "[Bio/Cells#Walls] [[Bio/Cells|the cells]] [c](Bio/Cells) [Water] [s](Bio/docs/slides.pdf#page=2) [[Bio/docs/reading.pdf]]\n\n`[Bio/Cells]`")
+        await t.quit(); t.launch(); try await t.wait("the first look") { t.saved(".memo/places.json").contains("slides.pdf") }
+        let editor = try await t.open("Top")
+        t.w.documents.attach("Bio/docs/slides", to: "Top"); t.w.showDocument("Bio/docs/slides"); await t.pause(200)
+        try inFinder(t, "Bio/Cells.md", "Chem/Cell parts.md"); try inFinder(t, "Bio/docs/slides.pdf", "Bio/docs/Lecture 1.pdf")
+        try await t.wait("the links") { t.saved("Top.md").contains("Cell parts") && t.saved("Top.md").contains("Lecture%201") }
+        await idle(t)
+        t.equal(t.saved("Top.md"), "[Chem/Cell parts#Walls] [[Chem/Cell parts|the cells]] [c](Chem/Cell%20parts) [Water] [s](Bio/docs/Lecture%201.pdf#page=2) [[Bio/docs/reading.pdf]]\n\n`[Bio/Cells]`")
+        t.equal(t.saved("Bio/Water.md"), "[Chem/Cell parts#Walls]"); t.equal(t.saved("Chem/Cell parts.md"), "# Walls\n\n[Water] [[Bio/docs/Lecture 1.pdf#page=3]]")
+        t.equal(await t.text(editor), t.saved("Top.md")); t.equal(t.w.shownDocument, "Bio/docs/Lecture 1", "the open PDF stays open")
+        // A whole folder, while Memo is closed.
+        await t.quit(); try inFinder(t, "Bio", "Biology", refresh: false); t.launch()
+        try await t.wait("the folder") { t.saved("Top.md").contains("[[Biology/docs/reading.pdf]]") }
+        t.expect(t.saved("Top.md").contains("[Water] [s](Biology/docs/Lecture%201.pdf#page=2)"), t.saved("Top.md")); t.equal(t.library.notes.count, 3)
+    },
     test("Import", "what Memo moves itself isn't taken for a move in Finder") { t in
         OutsideMoves.wait = 0.1; defer { OutsideMoves.wait = 3600 }
         try putImage(t, "A/near.png", width: 40); try putImage(t, "B/near.png", width: 50); try t.put("A/N.md", "![](near.png)")
