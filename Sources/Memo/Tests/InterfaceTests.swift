@@ -489,7 +489,7 @@ func near(_ pixel: NSColor?, _ color: NSColor) -> Bool {
         t.equal(Hotkey("\t", [.control, .shift]).label, "⌃⇧⇥")
     },
     test("Settings", "each category's page opens") { t in
-        t.equal(SettingsView.Page.allCases.map(\.rawValue), ["Appearance", "Editor", "Replacements", "Code", "PDF", "Date & Time", "Shortcuts", "Storage", "Claude"])
+        t.equal(SettingsView.Page.allCases.map(\.rawValue), ["Appearance", "Sidebar", "Editor", "Replacements", "Code", "PDF", "Date & Time", "Shortcuts", "Storage", "Claude"])
         var seen = Set<Data>()
         for page in SettingsView.Page.allCases {
             let view = NSHostingView(rootView: SettingsView(page: page).environmentObject(t.w).environmentObject(t.w.settings))

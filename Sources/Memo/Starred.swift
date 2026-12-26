@@ -35,6 +35,8 @@ extension Workspace {
 /// The parts of the sidebar that can be left out. The notes always stay.
 enum SidebarPart: String, CaseIterable {
     case starred = "Starred", outline = "Outline"
+    /// For Settings and the setup window.
+    var about: String { switch self { case .starred: "Notes, folders and PDFs you star, at the top. It appears once you star something."; case .outline: "The open note's headings, below your notes. Click one to go to it." } }
     var shown: ReferenceWritableKeyPath<Workspace, Bool> { switch self { case .starred: \.showsStarredPart; case .outline: \.showsOutlinePart } }
 }
 
@@ -43,11 +45,12 @@ struct SidebarParts: View {
     @EnvironmentObject var workspace: Workspace
     var body: some View {
         Section("Show in Sidebar") {
-            ForEach(SidebarPart.allCases, id: \.self) { part in
-                Toggle(part.rawValue, isOn: Binding(get: { workspace[keyPath: part.shown] }, set: { workspace[keyPath: part.shown] = $0 }))
-            }
+            ForEach(SidebarPart.allCases, id: \.self) { Toggle($0.rawValue, isOn: workspace.shows($0)) }
         }
     }
+}
+extension Workspace {
+    func shows(_ part: SidebarPart) -> Binding<Bool> { Binding(get: { self[keyPath: part.shown] }, set: { self[keyPath: part.shown] = $0 }) }
 }
 
 /// The starred notes, folders and PDFs, in the order they were dragged to.

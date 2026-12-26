@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// A short setup on the first launch: where notes are kept, how Memo looks, how it helps with writing, and which
+/// A short setup on the first launch: where notes are kept, how Memo and its sidebar look, how it helps with writing, and which
 /// languages can run. Everything in it is also in Settings.
 final class SetupWindow: NSObject, NSWindowDelegate {
     let window: NSWindow
@@ -211,6 +211,9 @@ private struct SetupPages: View {
             }
             row("Accent color") { AccentSlider(label: "Accent color", theme: theme, hex: $settings.value.accent).frame(width: 260) }
             row("Text size") { TextSizeSlider(size: $settings.value.fontSize) }
+            Divider()
+            Text("Sidebar").font(.system(size: 14, weight: .semibold))
+            SetupSidebar(theme: theme).environmentObject(model.workspace)
         }
     }
 
@@ -238,13 +241,29 @@ private struct SetupPages: View {
         HStack { Text(label).font(.system(size: 13)).frame(width: 110, alignment: .leading); content(); Spacer(minLength: 0) }
     }
     private func toggle(_ title: String, _ example: String, _ path: WritableKeyPath<Settings, Bool>, _ theme: Theme) -> some View {
+        SetupToggle(title: title, example: example, isOn: $settings.value[dynamicMember: path], theme: theme)
+    }
+}
+
+/// The parts of the sidebar that can be left out.
+private struct SetupSidebar: View {
+    @EnvironmentObject var workspace: Workspace
+    var theme: Theme
+    var body: some View { ForEach(SidebarPart.allCases, id: \.self) { SetupToggle(title: $0.rawValue, example: $0.about, isOn: workspace.shows($0), theme: theme) } }
+}
+
+private struct SetupToggle: View {
+    var title: String, example: String
+    @Binding var isOn: Bool
+    var theme: Theme
+    var body: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 13, weight: .medium))
                 Text(example).note(theme)
             }
             Spacer()
-            Toggle("", isOn: $settings.value[dynamicMember: path]).toggleStyle(.switch).controlSize(.small).labelsHidden()
+            Toggle("", isOn: $isOn).toggleStyle(.switch).controlSize(.small).labelsHidden()
         }
     }
 }

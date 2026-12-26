@@ -3,10 +3,11 @@ import SwiftUI
 
 struct SettingsView: View {
     enum Page: String, CaseIterable {
-        case appearance = "Appearance", editor = "Editor", replace = "Replacements", code = "Code", pdf = "PDF", time = "Date & Time", shortcuts = "Shortcuts", storage = "Storage", claude = "Claude"
+        case appearance = "Appearance", sidebar = "Sidebar", editor = "Editor", replace = "Replacements", code = "Code", pdf = "PDF", time = "Date & Time", shortcuts = "Shortcuts", storage = "Storage", claude = "Claude"
         var symbol: String {
             switch self {
             case .appearance: "paintpalette"
+            case .sidebar: "sidebar.left"
             case .editor: "text.cursor"
             case .replace: "arrow.left.arrow.right"
             case .code: "curlybraces"
@@ -60,6 +61,11 @@ struct SettingsView: View {
                 row("Line spacing") { wide(\.lineSpacing, [(.compact, "Compact"), (.normal, "Normal"), (.relaxed, "Relaxed")]) }
                 row("Page width") { wide(\.pageWidth, [(.narrow, "Narrow"), (.normal, "Normal"), (.wide, "Wide"), (.full, "Full")]) }
                 Text("PDFs use this font and line spacing too. Full uses the whole window.").note(theme)
+            }
+        case .sidebar:
+            form {
+                ForEach(SidebarPart.allCases, id: \.self) { toggle($0.rawValue, workspace.shows($0), $0.about) }
+                Text("Your notes always show. Right-clicking a title in the sidebar, such as Notes, offers the same choices.").note(theme)
             }
         case .editor:
             form {

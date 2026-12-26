@@ -1,5 +1,6 @@
 #if MEMO_TESTS
 import AppKit
+import SwiftUI
 
 @MainActor let starTests: [TestCase] = [
     test("Starred", "notes, folders and PDFs can be starred, put in order, and stay so") { t in
@@ -40,6 +41,30 @@ import AppKit
         t.w.trash(.note("D/kk")); try await t.wait("the Trash") { !t.has("D/kk.md") }; t.equal(t.library.starred, ["D", "D/B/n.md"])
         try FileManager.default.removeItem(at: t.file("D/B/n.md")); t.library.refresh(); t.equal(t.w.starredItems.map(\.ref), [.folder("D")])
         _ = try t.library.createNote(in: "D/B", name: "n"); t.equal(t.w.starredItems.map(\.ref), [.folder("D")], "a new note doesn't have an old one's star")
+    },
+    test("Starred", "Settings and the setup window have switches for the sidebar's parts") { t in
+        @MainActor func switches(_ v: NSView) -> [NSSwitch] { ((v as? NSSwitch).map { [$0] } ?? []) + v.subviews.flatMap(switches) }
+        let settings = NSHostingView(rootView: SettingsView(page: .sidebar).environmentObject(t.w).environmentObject(t.w.settings))
+        settings.frame = NSRect(x: 0, y: 0, width: 660, height: 480)
+        let holder = TestWindow(contentRect: NSRect(x: -20000, y: 0, width: 660, height: 480), styleMask: .borderless, backing: .buffered, defer: false)
+        holder.isReleasedWhenClosed = false; holder.contentView = settings
+        t.app.showSetup(); guard let setup = t.app.setupWindow else { throw TestFailure(message: "no setup window") }
+        setup.model.page = 1; await t.pause(300)
+        for (name, view) in [("Settings", settings as NSView), ("setup", setup.window.contentView!)] {
+            t.w.showsStarredPart = true; t.w.showsOutlinePart = true; await t.pause(200)
+            let found = switches(view)
+            t.equal(found.map(\.state), [.on, .on], name); guard found.count == 2 else { continue }
+            found[1].performClick(nil); await t.pause(200)
+            t.expect(t.w.showsStarredPart && !t.w.showsOutlinePart, "\(name): Outline is off")
+            found[0].performClick(nil); await t.pause(200); t.expect(!t.w.showsStarredPart, "\(name): Starred is off")
+            // Changed elsewhere, the switches follow.
+            t.w.showsOutlinePart = true; await t.pause(200); t.equal(switches(view).map(\.state), [.off, .on], name)
+        }
+        t.w.showsStarredPart = true; await t.pause(200)
+        for (name, view) in [("sidebar-settings", settings as NSView), ("sidebar-setup", setup.window.contentView!)] {
+            view.layoutSubtreeIfNeeded()
+            if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) { view.cacheDisplay(in: view.bounds, to: rep); t.save(rep, name) }
+        }
     },
     test("Starred", "the sidebar's parts can be left out, from the menus, and it looks right") { t in
         for path in ["Bio/Cells", "Bio/Water", "Math/Limits"] { try t.put(path + ".md", "# One\n## Two\ntext") }
