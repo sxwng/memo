@@ -19,20 +19,29 @@ struct Sidebar: View {
             SidebarTop(tips: workspace.tips, theme: theme).zIndex(1) // its labels hang over the search field
             searchBox(theme)
             GeometryReader { space in
-                let both = workspace.notesOpen && workspace.outlineOpen
+                let title = SidebarSection<EmptyView>.height, outline = workspace.showsOutlinePart, both = workspace.notesOpen && workspace.outlineOpen
+                let stars = workspace.showsStarredPart ? workspace.starredItems : [], starred = StarredList.height(stars.count, in: space.size.height)
+                // What the notes and the outline share.
+                let room = space.size.height - (outline ? 2 : 1) * title - (stars.isEmpty ? 0 : title + (workspace.starredOpen ? starred : 0))
                 VStack(spacing: 0) {
+                    if !stars.isEmpty {
+                        SidebarSection(title: "Starred", open: $workspace.starredOpen, theme: theme) { EmptyView() }
+                        if workspace.starredOpen { StarredList(items: stars, theme: theme).frame(height: starred) }
+                    }
                     SidebarSection(title: "Notes", open: $workspace.notesOpen, theme: theme) {
                         if !search.isActive { SortMenu(sorting: $workspace.sorting, theme: theme) }
-                    }
+                    }.overlay(alignment: .top) { if !stars.isEmpty { Color.clear.frame(height: 1).ruled(.top, theme) } }
                     if workspace.notesOpen { notes(theme).frame(maxHeight: .infinity) }
-                    SidebarSection(title: "Outline", open: $workspace.outlineOpen, theme: theme) { EmptyView() }
-                        .ruled(.top, theme)
-                        .overlay(alignment: .top) { if both { SectionGrip(height: $workspace.outlineHeight, most: space.size.height - 2 * SidebarSection<EmptyView>.height - 120) } }
-                    if workspace.outlineOpen {
-                        OutlineList(theme: theme).frame(height: both ? min(max(60, workspace.outlineHeight), max(60, space.size.height - 2 * SidebarSection<EmptyView>.height - 120)) : nil)
-                            .frame(maxHeight: both ? nil : .infinity, alignment: .top)
+                    if outline {
+                        SidebarSection(title: "Outline", open: $workspace.outlineOpen, theme: theme) { EmptyView() }
+                            .ruled(.top, theme)
+                            .overlay(alignment: .top) { if both { SectionGrip(height: $workspace.outlineHeight, most: max(60, room - 120)) } }
+                        if workspace.outlineOpen {
+                            OutlineList(theme: theme).frame(height: both ? min(max(60, workspace.outlineHeight), max(60, room - 120)) : nil)
+                                .frame(maxHeight: both ? nil : .infinity, alignment: .top)
+                        }
                     }
-                    if !workspace.notesOpen && !workspace.outlineOpen { Spacer(minLength: 0) }
+                    if !workspace.notesOpen && !(outline && workspace.outlineOpen) { Spacer(minLength: 0) }
                 }
             }.padding(.top, 6)
             HStack {
@@ -70,7 +79,7 @@ struct Sidebar: View {
     private func tree(_ theme: Theme) -> some View {
         let rows = rows(library.items)
         return GeometryReader { space in
-            ScrollView {
+            ScrollViewReader { scroll in ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
                     ForEach(rows) { SidebarRow(item: $0.item, depth: $0.depth, theme: theme, color: library.colors[$0.item.ref.path]) }
                     if rows.isEmpty {
@@ -92,6 +101,11 @@ struct Sidebar: View {
                 .padding(EdgeInsets(top: 2, leading: 8, bottom: 8, trailing: 8))
             }
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(theme.accent, lineWidth: rootTargeted ? 2 : 0).padding(4).allowsHitTesting(false))
+            // A moment later, when the folders around it have opened.
+            .onChange(of: workspace.scrollTo, initial: true) {
+                guard let ref = workspace.scrollTo else { return }
+                DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.14)) { scroll.scrollTo(ref, anchor: .top) }; workspace.scrollTo = nil }
+            } }
         }
     }
 }
@@ -152,7 +166,7 @@ struct SidebarSection<Extra: View>: View {
             .help(open ? "Hide \(title.lowercased())" : "Show \(title.lowercased())")
             .accessibilityLabel(title).accessibilityValue(open ? "shown" : "hidden").accessibilityAddTraits(.isHeader)
             if open { extra }
-        }.padding(.leading, 12).padding(.trailing, 10).frame(height: Self.height) // its right edge is the search field's
+        }.padding(.leading, 12).padding(.trailing, 10).frame(height: Self.height).contextMenu { SidebarParts() } // its right edge is the search field's
     }
 }
 
@@ -281,6 +295,7 @@ struct SidebarRow: View {
                 .foregroundStyle(ref.isFolder ? color.map(theme.visible) ?? theme.accent : beside ? theme.accent : theme.muted).frame(width: 17)
             Text(item.name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).foregroundStyle(theme.text)
             Spacer(minLength: 0)
+            if workspace.library.isStarred(ref) { Image(systemName: "star.fill").font(.system(size: 8.5)).foregroundStyle(theme.muted).help("Starred").accessibilityLabel("Starred") }
             if ref.kind == .document { Text("PDF").font(.system(size: 9.5, weight: .medium)).foregroundStyle(theme.muted) }
             if ref.isFolder, workspace.library.secrets.contains(ref.path) {
                 Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(theme.muted).help("Secret: the Claude app can't see this folder")
@@ -292,7 +307,7 @@ struct SidebarRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture(perform: click)
-        .simultaneousGesture(TapGesture(count: 2).onEnded { workspace.options = ref })
+        .simultaneousGesture(TapGesture(count: 2).onEnded { workspace.showOptions(ref) })
         .draggable(ref.token) { Label(item.name, systemImage: ref.kind.symbol).padding(6) }
         // Dropping on a folder puts things in it; dropping on a note puts them beside it.
         .dropDestination(for: Dropped.self) { things, _ in
@@ -300,10 +315,31 @@ struct SidebarRow: View {
             if ref.isFolder, dropped { workspace.expanded.insert(ref.path) }
             return dropped
         } isTargeted: { targeted = $0 && ref.isFolder }
-        .popover(isPresented: Binding(get: { workspace.options == ref }, set: { if !$0, workspace.options == ref { workspace.options = nil } }), arrowEdge: .trailing) {
+        .popover(isPresented: workspace.optionsShown(ref), arrowEdge: .trailing) {
             ItemOptions(item: item, color: color, theme: theme)
         }
-        .contextMenu {
+        .contextMenu { ItemMenu(item: item) }
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+    }
+
+    private func click() {
+        workspace.selection = item.ref
+        if item.ref.isFolder {
+            if workspace.expanded.contains(item.ref.path) { workspace.expanded.remove(item.ref.path) } else { workspace.expanded.insert(item.ref.path) }
+        } else if item.ref.kind == .document { workspace.showDocument(item.ref.path) }
+        else if workspace.activeTab?.path != item.ref.path { workspace.open(item.ref.path, newTab: false, focus: nil) }
+    }
+}
+
+/// What a right-click on a note, folder or PDF offers, among the notes or under Starred.
+struct ItemMenu: View {
+    @EnvironmentObject var workspace: Workspace
+    var item: Item
+    var starred = false
+
+    var body: some View {
+        let ref = item.ref
+        Group {
             if ref.isFolder {
                 Button("New Note Here") { workspace.newNote(in: ref.path) }
                 Button("New Folder Here") { workspace.newFolder(in: ref.path) }
@@ -320,7 +356,7 @@ struct SidebarRow: View {
                 Button("Export as PDF…") { workspace.exportPDF(ref.path) }
             }
             Divider()
-            Button(ref.isFolder ? "Rename or Change Color…" : "Rename…") { workspace.options = ref }
+            Button(ref.isFolder ? "Rename or Change Color…" : "Rename…") { workspace.showOptions(ref, starred: starred) }
             Button("Show in Finder") { workspace.showInFinder(ref) }
             if ref.isFolder {
                 Divider()
@@ -329,18 +365,10 @@ struct SidebarRow: View {
                 Button("Copy Instructions for a Claude Project") { NSPasteboard.put(ClaudeLink.projectInstructions(for: ref.path)) }.disabled(library.isSecret(ref.path))
             }
             Divider()
+            Button(workspace.library.isStarred(ref) ? "Unstar" : "Star") { workspace.toggleStar(ref) }
             Button("Archive") { workspace.archive(ref) }
             Button("Move to Trash") { workspace.trash(ref) }
         }
-        .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
-    }
-
-    private func click() {
-        workspace.selection = item.ref
-        if item.ref.isFolder {
-            if workspace.expanded.contains(item.ref.path) { workspace.expanded.remove(item.ref.path) } else { workspace.expanded.insert(item.ref.path) }
-        } else if item.ref.kind == .document { workspace.showDocument(item.ref.path) }
-        else if workspace.activeTab?.path != item.ref.path { workspace.open(item.ref.path, newTab: false, focus: nil) }
     }
 }
 
@@ -364,6 +392,7 @@ struct ItemOptions: View {
             Divider()
             if ref.kind == .note { action("Open in New Tab", "plus.square.on.square") { workspace.open(ref.path, newTab: true) } }
             action("Show in Finder", "folder") { workspace.showInFinder(ref) }
+            action(workspace.library.isStarred(ref) ? "Unstar" : "Star", workspace.library.isStarred(ref) ? "star.slash" : "star") { workspace.toggleStar(ref) }
             action("Archive", "archivebox") { workspace.archive(ref) }
             action("Move to Trash", "trash") { workspace.trash(ref) }
             Divider()

@@ -143,6 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         guard let name = sender.representedObject as? String, let command = Command(rawValue: name) else { return }
         workspace.perform(command)
     }
+    @objc func togglePart(_ sender: NSMenuItem) { if let part = sender.representedObject as? SidebarPart { workspace[keyPath: part.shown].toggle() } }
     @objc func selectTab(_ sender: NSMenuItem) { workspace.selectTab(sender.tag) }
     /// Undo, Redo and Select All go to the note's editor, or to a text field when one is being typed in.
     private func edit(_ command: String, _ standard: Selector) {
@@ -156,6 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func selectEverything(_ sender: Any?) { edit("selectAll", #selector(NSText.selectAll(_:))) }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if let part = item.representedObject as? SidebarPart { item.state = workspace[keyPath: part.shown] ? .on : .off; return !workspace.showSettings }
         guard let name = item.representedObject as? String, let command = Command(rawValue: name) else {
             return item.action != #selector(selectTab(_:)) || item.tag == 9 || item.tag <= workspace.tabs.count
         }

@@ -109,6 +109,7 @@ final class OutsideMoves {
 extension Workspace {
     /// Has links follow what was moved outside Memo, {from: to}, and says so if any had to change.
     func followOutside(_ moves: [String: String]) {
+        library.moveStars(moves)
         var notes: [String: String] = [:], files: [String: String] = [:]
         for (from, to) in moves {
             // What is open beside a note, and the links between notes and PDFs made by hand, follow too.

@@ -59,6 +59,8 @@ final class Library: ObservableObject {
     /// What was archived: it stays where it is, with everything that belongs to it, and only the sidebar leaves it out.
     /// Written as files are, "Math/Lecture 1.md"; everything in an archived folder is archived too.
     @Published private(set) var archived: Set<String> = []
+    /// What is starred, written the same way and in the order the sidebar lists it.
+    @Published private(set) var starred: [String] = []
     var changed: (() -> Void)?
 
     private let files = FileManager.default
@@ -93,6 +95,7 @@ final class Library: ObservableObject {
         colors = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: colorsFile))) ?? [:]
         (items, images) = Self.list(root)
         secrets = findSecrets()
+        starred = (try? JSONDecoder().decode([String].self, from: Data(contentsOf: starredFile))) ?? []
         archived = ((try? JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: archiveFile))) ?? []).filter { files.fileExists(atPath: root.appendingPathComponent($0).path) }
         watch()
     }
@@ -186,7 +189,38 @@ final class Library: ObservableObject {
         return root
     }
     /// Something new has this place now, which isn't what was archived there once.
-    private func isNew(_ ref: Ref) { unarchive(ref) }
+    private func isNew(_ ref: Ref) { unarchive(ref); unstar(ref) }
+
+    // MARK: stars
+
+    private var starredFile: URL { dataFolder.appendingPathComponent("starred.json") }
+    private func setStarred(_ now: [String]) {
+        guard now != starred else { return }
+        starred = now
+        try? JSONEncoder().encode(now).write(to: starredFile, options: .atomic)
+    }
+    func isStarred(_ ref: Ref) -> Bool { starred.contains(ref.file) }
+    /// Stars something, or moves it above another that is starred. Without one it comes last.
+    func star(_ ref: Ref, before place: Ref? = nil) {
+        guard !ref.path.isEmpty, ref != place else { return }
+        var now = starred.filter { $0 != ref.file }
+        now.insert(ref.file, at: place.flatMap { now.firstIndex(of: $0.file) } ?? now.count)
+        setStarred(now)
+    }
+    func unstar(_ ref: Ref) { setStarred(starred.filter { $0 != ref.file }) }
+    /// Stars follow what was moved outside Memo, {from: to}. Only files are known to have moved, so where a folder is now
+    /// shows from what was in it.
+    func moveStars(_ moves: [String: String]) {
+        setStarred(starred.map { star in
+            if let to = moves[star] { return to }
+            guard !files.fileExists(atPath: root.appendingPathComponent(star).path) else { return star }
+            for (from, to) in moves where from.hasPrefix(star + "/") {
+                let rest = from.dropFirst(star.count)
+                if to.hasSuffix(rest), to.count > rest.count, exists(.folder(String(to.dropLast(rest.count)))) { return String(to.dropLast(rest.count)) }
+            }
+            return star
+        })
+    }
 
     private func flat(_ items: [Item]) -> [Item] { items.flatMap { [$0] + flat($0.children) } }
     var all: [Item] { flat(items) }
@@ -332,7 +366,9 @@ final class Library: ObservableObject {
         try requireFree(new, except: old)
         let before = notes, filesBefore = images + documents.map { Ref.document($0).file }
         try files.moveItem(at: url(old), to: url(new))
-        setArchived(Set(archived.map { $0 == old.file ? new.file : old.isFolder && $0.hasPrefix(old.path + "/") ? new.path + $0.dropFirst(old.path.count) : $0 }))
+        let follow = { (file: String) in file == old.file ? new.file : old.isFolder && file.hasPrefix(old.path + "/") ? new.path + file.dropFirst(old.path.count) : file }
+        setArchived(Set(archived.map(follow)))
+        setStarred(starred.map(follow))
         if old.kind == .document {
             if relinking { relink(before, filesBefore, old: old, new: new) }
             refresh()
@@ -458,7 +494,9 @@ final class Library: ObservableObject {
 
     func trash(_ ref: Ref) throws {
         try discard(url(ref))
-        setArchived(archived.filter { $0 != ref.file && !(ref.isFolder && $0.hasPrefix(ref.path + "/")) })
+        let stays = { (file: String) in file != ref.file && !(ref.isFolder && file.hasPrefix(ref.path + "/")) }
+        setArchived(archived.filter(stays))
+        setStarred(starred.filter(stays))
         if ref.isFolder { colors = colors.filter { $0.key != ref.path && !$0.key.hasPrefix(ref.path + "/") }; saveColors() }
         refresh()
     }

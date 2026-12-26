@@ -27,6 +27,7 @@ final class Workspace: ObservableObject {
         var notesOpen: Bool?; var outlineOpen: Bool?; var outlineHeight: Double?
         var pdfFolder: String?, documentShare: Double?
         var imageFolders: [String]?
+        var starredOpen: Bool?, starredPart: Bool?, outlinePart: Bool?
     }
 
     let library: Library
@@ -37,7 +38,7 @@ final class Workspace: ObservableObject {
     let documents: Documents
     /// Finds words in the PDF that shows.
     let documentSearch = DocumentSearch()
-    private var watching: AnyCancellable?
+    private var watching: AnyCancellable?, watchingStars: AnyCancellable?
     private var filing: Filing?
     private var imageOffer: ImageOffer?
     private var outsideMoves: OutsideMoves?
@@ -52,12 +53,16 @@ final class Workspace: ObservableObject {
     @Published var savingVersion = false
     @Published var expanded: Set<String> = [] { didSet { remember() } }
     @Published var sidebarVisible = true { didSet { if sidebarVisible != oldValue { sidebarChanged() } } }
-    /// The sidebar's two parts, one above the other, and each can be folded away: the notes, and the open note's outline,
-    /// which its page sends. When both are open, the outline is this high.
+    /// The sidebar's parts, one above the other, and each can be folded away: what is starred, the notes, and the open
+    /// note's outline, which its page sends. When the notes are open too, the outline is this high.
+    @Published var starredOpen = true { didSet { if starredOpen != oldValue { remember() } } }
     @Published var notesOpen = true { didSet { if notesOpen != oldValue { remember() } } }
     @Published var outlineOpen = true { didSet { if outlineOpen != oldValue { sidebarChanged() } } }
     @Published var outlineHeight = 240.0
-    var showsOutline: Bool { sidebarVisible && outlineOpen }
+    /// Whether a part is there at all: see SidebarPart. Starred also needs something with a star.
+    @Published var showsStarredPart = true { didSet { if showsStarredPart != oldValue { remember() } } }
+    @Published var showsOutlinePart = true { didSet { if showsOutlinePart != oldValue { sidebarChanged() } } }
+    var showsOutline: Bool { sidebarVisible && showsOutlinePart && outlineOpen }
     private func sidebarChanged() {
         remember()
         editors.values.forEach { $0.sendOutline() }
@@ -83,6 +88,14 @@ final class Workspace: ObservableObject {
     @Published var selection: Ref?
     /// The row whose options are showing.
     @Published var options: Ref?
+    /// Whether they show at its row under Starred, not at the one among the notes.
+    private var optionsAtStar = false
+    func showOptions(_ ref: Ref, starred: Bool = false) { optionsAtStar = starred; options = ref }
+    func optionsShown(_ ref: Ref, starred: Bool = false) -> Binding<Bool> {
+        Binding(get: { self.options == ref && self.optionsAtStar == starred }, set: { if !$0, self.options == ref, self.optionsAtStar == starred { self.options = nil } })
+    }
+    /// A row the list of notes should scroll to.
+    @Published var scrollTo: Ref?
     @Published var showSettings = false
     /// The list of notes that link to the open one.
     @Published var showsLinkedFrom = false
@@ -120,6 +133,8 @@ final class Workspace: ObservableObject {
         search = SearchModel(library: library, links: links)
         documents = Documents(library: library)
         watching = documents.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        // Rows, tabs and their menus show who has a star.
+        watchingStars = library.$starred.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
         library.changed = { [weak self] in self?.filesChanged() }
         links.changed = { [weak self] in
             guard let self else { return }
@@ -155,6 +170,9 @@ final class Workspace: ObservableObject {
         panelSortAll = saved.panelSortAll == "folder" ? "folder" : "name"
         notesOpen = saved.notesOpen ?? true
         outlineOpen = saved.outlineOpen ?? true
+        starredOpen = saved.starredOpen ?? true
+        showsStarredPart = saved.starredPart ?? true
+        showsOutlinePart = saved.outlinePart ?? true
         outlineHeight = max(60, saved.outlineHeight ?? outlineHeight)
         lastPDFFolder = saved.pdfFolder
         settledImages = Set(saved.imageFolders ?? [])
@@ -194,7 +212,7 @@ final class Workspace: ObservableObject {
 
     func remember() {
         guard !restoring, library.problem == nil else { return }
-        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth, order: sorting.order.rawValue, reversed: sorting.reversed, panel: showsDefinitions ? "definitions" : nil, panelWidth: panelWidth, panelSort: panelSort, panelSortAll: panelSortAll, notesOpen: notesOpen, outlineOpen: outlineOpen, outlineHeight: outlineHeight, pdfFolder: lastPDFFolder, documentShare: documentShare, imageFolders: settledImages.isEmpty ? nil : settledImages.sorted())
+        let saved = Saved(tabs: tabs.map(\.path), active: tabs.firstIndex { $0.id == activeID }, expanded: expanded.sorted(), sidebar: sidebarVisible, width: sidebarWidth, order: sorting.order.rawValue, reversed: sorting.reversed, panel: showsDefinitions ? "definitions" : nil, panelWidth: panelWidth, panelSort: panelSort, panelSortAll: panelSortAll, notesOpen: notesOpen, outlineOpen: outlineOpen, outlineHeight: outlineHeight, pdfFolder: lastPDFFolder, documentShare: documentShare, imageFolders: settledImages.isEmpty ? nil : settledImages.sorted(), starredOpen: starredOpen, starredPart: showsStarredPart, outlinePart: showsOutlinePart)
         try? JSONEncoder().encode(saved).write(to: stateFile, options: .atomic)
     }
 
@@ -358,7 +376,7 @@ final class Workspace: ObservableObject {
             selection = ref
             if !sidebarVisible { sidebarVisible = true }
             notesOpen = true
-            options = ref
+            showOptions(ref)
         } catch { show(error) }
     }
 
@@ -817,9 +835,10 @@ final class Workspace: ObservableObject {
         case .history: if history == nil { showHistory() } else { closeHistory() }
         case .saveVersion: savingVersion = true
         case .archive: showArchive()
+        case .star: if let path = activeTab?.path { toggleStar(.note(path)) }
         case .search: sidebarVisible = true; notesOpen = true; searchFocus += 1
         case .toggleSidebar: withAnimation(.easeOut(duration: 0.16)) { sidebarVisible.toggle() }
-        case .outline: if showsOutline { outlineOpen = false } else { outlineOpen = true; if !sidebarVisible { withAnimation(.easeOut(duration: 0.16)) { sidebarVisible = true } } }
+        case .outline: if showsOutline { outlineOpen = false } else { showsOutlinePart = true; outlineOpen = true; if !sidebarVisible { withAnimation(.easeOut(duration: 0.16)) { sidebarVisible = true } } }
         case .definitions:
             if definitionsShown { showsDefinitions = false } else { if shownDocument != nil { hideDocument() }; showsDefinitions = true }
         case .settings: showSettings.toggle()

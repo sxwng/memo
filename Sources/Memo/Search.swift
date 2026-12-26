@@ -191,7 +191,10 @@ struct SearchResults: View {
                 Button("Show in Finder") { workspace.showInFinder(result.ref) }
                 Divider()
                 if let root = result.archived { Button(root == result.ref ? "Unarchive" : "Unarchive “\(root.name)”") { workspace.unarchive(root) } }
-                else { Button("Archive") { workspace.archive(result.ref) } }
+                else {
+                    Button(workspace.library.isStarred(result.ref) ? "Unstar" : "Star") { workspace.toggleStar(result.ref) }
+                    Button("Archive") { workspace.archive(result.ref) }
+                }
             }
     }
     private func open(_ result: SearchModel.Result) {

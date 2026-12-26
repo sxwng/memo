@@ -50,7 +50,7 @@ extension Hotkey {
 
 /// Everything in Memo's menus. Each can be given another shortcut in Settings.
 enum Command: String, CaseIterable {
-    case newNote, newFolder, closeTab, nextTab, previousTab, addPDF, exportPDF, saveVersion, history
+    case newNote, newFolder, closeTab, nextTab, previousTab, addPDF, exportPDF, saveVersion, history, star
     case search, find, archive, toggleSidebar, outline, definitions, document, settings
     case bold, italic, underline, highlight, strike, code, link
     case heading1, heading2, heading3, body, bullets, numbers, checkbox, quote, fold, foldAll
@@ -61,7 +61,7 @@ enum Command: String, CaseIterable {
 
     var group: Group {
         switch self {
-        case .newNote, .newFolder, .closeTab, .nextTab, .previousTab, .addPDF, .exportPDF, .saveVersion, .history: .notes
+        case .newNote, .newFolder, .closeTab, .nextTab, .previousTab, .addPDF, .exportPDF, .saveVersion, .history, .star: .notes
         case .search, .find, .archive, .toggleSidebar, .outline, .definitions, .document, .settings: .find
         case .bold, .italic, .underline, .highlight, .strike, .code, .link: .format
         case .heading1, .heading2, .heading3, .body, .bullets, .numbers, .checkbox, .quote, .fold, .foldAll: .lines
@@ -81,6 +81,7 @@ enum Command: String, CaseIterable {
         case .exportPDF: "Export as PDF…"
         case .saveVersion: "Save Version Now"
         case .history: "Version History"
+        case .star: "Star or Unstar Note"
         case .search: "Search Notes"
         case .find: "Find"
         case .archive: "Show Archive"
@@ -131,6 +132,7 @@ enum Command: String, CaseIterable {
         case .exportPDF: Hotkey("e", [.command, .shift])
         case .saveVersion: Hotkey("s", [.command, .option])
         case .history: Hotkey("y")
+        case .star: Hotkey("s", [.command, .shift])
         case .search: Hotkey("f", [.command, .shift])
         case .find: Hotkey("f")
         case .archive: .none
@@ -177,5 +179,5 @@ enum Command: String, CaseIterable {
         default: self == .find || self == .runBlock || self == .runAll
         }
     }
-    var needsNote: Bool { isEditing || [.closeTab, .nextTab, .previousTab, .exportPDF, .saveVersion, .history, .definitions, .stop, .restart].contains(self) }
+    var needsNote: Bool { isEditing || [.closeTab, .nextTab, .previousTab, .exportPDF, .saveVersion, .history, .star, .definitions, .stop, .restart].contains(self) }
 }

@@ -241,6 +241,7 @@ struct TabButton: View {
             Button("Close Tab") { workspace.close(tab.id) }
             Button("Close Other Tabs") { workspace.tabs.filter { $0.id != tab.id }.forEach { workspace.close($0.id) } }
             Divider()
+            Button(workspace.library.isStarred(.note(tab.path)) ? "Unstar" : "Star") { workspace.toggleStar(.note(tab.path)) }
             Button("Export as PDF…") { workspace.exportPDF(tab.path) }
             Button("Show in Finder") { workspace.showInFinder(.note(tab.path)) }
         }

@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor private func window(_ t: TestApp, width: CGFloat) { t.window.setContentSize(NSSize(width: width, height: 800)); t.window.setFrameOrigin(NSPoint(x: -20000, y: 0)) }
 
 /// Whether a pixel of a window's picture, whose numbers are the screen's, is a color of the theme.
-private func near(_ pixel: NSColor?, _ color: NSColor) -> Bool {
+func near(_ pixel: NSColor?, _ color: NSColor) -> Bool {
     guard let pixel, let color = color.usingColorSpace(.sRGB) else { return false }
     return abs(pixel.redComponent - color.redComponent) + abs(pixel.greenComponent - color.greenComponent) + abs(pixel.blueComponent - color.blueComponent) < 0.02
 }
